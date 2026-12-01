@@ -1,0 +1,356 @@
+#!/usr/bin/env python3
+"""
+[로봇(Pinky Pro)에서 실행] 오케스트레이터 v1 — Nav2 ↔ 비전 주행 전환
+
+경로 파일(YAML)의 구간을 차례로 실행:  nav(Nav2) → align(제자리 회전) → vision(비전 주행) → nav ...
+판단 로직은 orch_core.py, 이 파일은 ROS 연결(액션·TF·토픽)과 기록만 담당.
+
+미리 띄워 둘 것 (로봇 터미널 각각):
+  ① ros2 launch pinky_bringup bringup_robot.launch.xml
+  ② ros2 launch pinky_navigation bringup_launch.xml map:=<맵>.yaml   (+ RViz 등에서 초기 위치 지정)
+  ③ ros2 launch pinky_aruco_parking picamera2.launch.xml
+  ④ cd ~/path_follow && python3 path_follow_onboard.py --model path_v4.onnx --scan-front-deg 180 --robot-half-width 0.05
+     (※ --max-time 쓰지 말 것. 하트비트는 이제 오케스트레이터가 보냄 → PC의 pc_monitor Space 누르지 말 것)
+
+사용법:
+  python3 orchestrator.py route.yaml --check        # 연결 확인만 (TF 위치, Nav2, 비전 노드)
+  python3 orchestrator.py route.yaml                # 계획 출력 → Enter 로 시작, Ctrl+C 로 중단
+  python3 orchestrator.py route.yaml --start-at 3   # 3번 구간부터
+  python3 orchestrator.py route_sim.yaml --sim      # Gazebo (PC ~/pinky/sim_farm, 가짜 비전 노드)
+
+토픽:
+  발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
+        /orch/status (String)
+  구독  /path_follow/status, /dock/status (String)
+  액션  navigate_to_pose (Nav2)   서비스  /global_costmap/clear_entirely_global_costmap, /local_costmap/...
+기록:
+  orch_trace/run_XX.csv (0.1초마다 위치·구간·비전 상태), orch_runs.csv (회차 요약)
+"""
+import argparse
+import csv
+import math
+import os
+import signal
+import threading
+import time
+from datetime import datetime
+
+import rclpy
+import rclpy.time
+from action_msgs.msg import GoalStatus
+from geometry_msgs.msg import Twist
+from nav2_msgs.action import NavigateToPose
+from nav2_msgs.srv import ClearEntireCostmap
+from rclpy.action import ActionClient
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.node import Node
+from rclpy.parameter import Parameter
+from std_msgs.msg import Bool, String
+from tf2_ros import Buffer, TransformListener
+
+import orch_core as core
+
+NAV_STATUS = {GoalStatus.STATUS_SUCCEEDED: 'SUCCEEDED', GoalStatus.STATUS_ABORTED: 'ABORTED',
+              GoalStatus.STATUS_CANCELED: 'CANCELED'}
+
+
+class RosIO(Node):
+    def __init__(self, map_frame, base_frame, cmd_topic, sim=False):
+        # --sim: Gazebo 시계(/clock)를 씀 → Nav2 목표 시각 등이 시뮬레이터와 맞음
+        super().__init__('orchestrator',
+                         parameter_overrides=[Parameter('use_sim_time', Parameter.Type.BOOL, bool(sim))])
+        self.sim = bool(sim)
+        self.map_frame, self.base_frame = map_frame, base_frame
+        self.lock = threading.Lock()
+        self.tf_buf = Buffer()
+        self.tf_listener = TransformListener(self.tf_buf, self)
+        self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        self.goal_handle = None
+        self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
+        self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
+        self.en_pub = self.create_publisher(Bool, '/path_follow/enable', 10)
+        self.st_pub = self.create_publisher(String, '/orch/status', 10)
+        self.v_text, self.v_t = None, 0.0
+        self.create_subscription(String, '/path_follow/status', self.on_vstatus, 10)
+        self.dock_en_pub = self.create_publisher(Bool, '/dock/enable', 10)
+        self.d_text, self.d_t = None, 0.0
+        self.create_subscription(String, '/dock/status', self.on_dstatus, 10)
+        self.clear_clients = [self.create_client(ClearEntireCostmap, s) for s in
+                              ('/global_costmap/clear_entirely_global_costmap',
+                               '/local_costmap/clear_entirely_local_costmap')]
+
+    # ---- 위치 ----
+    def pose(self):
+        try:
+            t = self.tf_buf.lookup_transform(self.map_frame, self.base_frame, rclpy.time.Time())
+        except Exception:
+            return None
+        tr, q = t.transform.translation, t.transform.rotation
+        yaw = math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))
+        return tr.x, tr.y, yaw
+
+    def odom_pose(self):
+        """odom 기준 위치 (기록용). Gazebo 에서는 거의 정답 → AMCL 오차 확인에 씀."""
+        try:
+            t = self.tf_buf.lookup_transform('odom', self.base_frame, rclpy.time.Time())
+        except Exception:
+            return None
+        return t.transform.translation.x, t.transform.translation.y
+
+    # ---- Nav2 ----
+    def nav_ready(self):
+        return self.nav.server_is_ready()
+
+    def nav_send(self, x, y, yaw):
+        g = NavigateToPose.Goal()
+        g.pose.header.frame_id = self.map_frame
+        g.pose.header.stamp = self.get_clock().now().to_msg()
+        g.pose.pose.position.x, g.pose.pose.position.y = float(x), float(y)
+        g.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        g.pose.pose.orientation.w = math.cos(yaw / 2.0)
+        with self.lock:
+            self.nav_state, self.goal_handle = 'PENDING', None
+        self.nav.send_goal_async(g).add_done_callback(self._on_goal)
+
+    def _on_goal(self, fut):
+        gh = fut.result()
+        with self.lock:
+            if not gh.accepted:
+                self.nav_state = 'REJECTED'
+                return
+            self.goal_handle, self.nav_state = gh, 'ACTIVE'
+        gh.get_result_async().add_done_callback(self._on_result)
+
+    def _on_result(self, fut):
+        st = fut.result().status
+        with self.lock:
+            self.nav_state = NAV_STATUS.get(st, f'STATUS_{st}')
+
+    def nav_result(self):
+        with self.lock:
+            return None if self.nav_state in (None, 'PENDING', 'ACTIVE') else self.nav_state
+
+    def nav_cancel(self):
+        with self.lock:
+            gh = self.goal_handle
+        if gh is not None:
+            gh.cancel_goal_async()
+            self.log('Nav2 목표 취소 요청')
+
+    def clear_costmaps(self):
+        for c in self.clear_clients:
+            if c.service_is_ready():
+                c.call_async(ClearEntireCostmap.Request())
+            else:
+                self.log(f'costmap 비우기 서비스 없음: {c.srv_name}')
+
+    # ---- 비전 ----
+    def on_vstatus(self, msg):
+        with self.lock:
+            self.v_text, self.v_t = msg.data, time.monotonic()
+
+    def vision_status(self):
+        with self.lock:
+            if self.v_text is None:
+                return None, math.inf
+            return self.v_text, time.monotonic() - self.v_t
+
+    def vision_enable(self, on):
+        self.en_pub.publish(Bool(data=bool(on)))
+
+    # ---- 도킹 ----
+    def on_dstatus(self, msg):
+        with self.lock:
+            self.d_text, self.d_t = msg.data, time.monotonic()
+
+    def dock_status(self):
+        with self.lock:
+            if self.d_text is None:
+                return None, math.inf
+            return self.d_text, time.monotonic() - self.d_t
+
+    def dock_enable(self, on):
+        self.dock_en_pub.publish(Bool(data=bool(on)))
+
+    # ---- 기타 ----
+    def cmd(self, lin, ang):
+        t = Twist()
+        t.linear.x, t.angular.z = float(lin), float(ang)
+        self.cmd_pub.publish(t)
+
+    def publish_status(self, text):
+        self.st_pub.publish(String(data=text))
+
+    def log(self, text):
+        self.get_logger().info(text)
+
+
+check_needs = {}   # main 에서 경로에 있는 구간 종류로 채움 (vision / dock)
+
+
+def check(io, timeout=5.0):
+    """연결 확인: TF 위치, Nav2 액션 서버, costmap 비우기 서비스, 비전 노드 상태."""
+    t0 = time.monotonic()
+    pose = None
+    while time.monotonic() - t0 < timeout:
+        pose = io.pose()
+        if pose and io.nav_ready() and (io.vision_status()[0] is not None or not check_needs.get('vision', True)) \
+                and (io.dock_status()[0] is not None or not check_needs.get('dock')):
+            break
+        time.sleep(0.2)
+    ok = True
+
+    def line(good, text, required=True):
+        nonlocal ok
+        if required:
+            ok &= good
+        print(('  [OK]   ' if good else ('  [없음] ' if required else '  [주의] ')) + text)
+
+    print('연결 확인')
+    line(pose is not None, f'TF {io.map_frame}→{io.base_frame}' +
+         (f'  x={pose[0]:.2f} y={pose[1]:.2f} yaw={math.degrees(pose[2]):.0f}°' if pose else
+          '  (Nav2·AMCL 실행 + 초기 위치 지정 필요)'))
+    line(io.nav_ready(), 'Nav2 액션 서버 navigate_to_pose')
+    for c in io.clear_clients:
+        line(c.service_is_ready(), f'서비스 {c.srv_name} (없어도 동작, 앞 구간 장애물이 costmap 에 남을 수 있음)',
+             required=False)
+    text, age = io.vision_status()
+    line(text is not None, '비전 노드 /path_follow/status' + (f'  "{text[:60]}" ({age:.1f}s 전)' if text else
+                                                         '  (path_follow_onboard.py 실행 필요)'),
+         required=check_needs.get('vision', True))
+    if check_needs.get('dock'):
+        dt, da = io.dock_status()
+        line(dt is not None, '도킹 노드 /dock/status' + (f'  "{dt[:60]}" ({da:.1f}s 전)' if dt else
+                                                       '  (dock.py --remote 실행 필요)'))
+    # 같은 프레임 TF 를 두 곳에서 보내면 TF_OLD_DATA (예: 같은 도메인의 실제 로봇, 안 꺼진 Gazebo)
+    for topic, expect_one in (('/clock', True), ('/tf', False)):
+        try:
+            names = sorted({i.node_namespace.rstrip('/') + '/' + i.node_name
+                            for i in io.get_publishers_info_by_topic(topic)})
+        except Exception:
+            continue
+        good = len(names) >= 1 and (len(names) == 1 or not expect_one)
+        line(good, f'{topic} 발행 노드 {len(names)}개: {", ".join(names) or "-"}', required=expect_one and io.sim)
+    print('  ※ /tf 목록에 실제 핑키 노드가 보이거나 /clock 이 2개 이상이면 → 다른 로봇·시뮬레이터가 같은 도메인에 있음')
+    return ok
+
+
+def next_run_id(trace_dir):
+    os.makedirs(trace_dir, exist_ok=True)
+    n = 1
+    while os.path.exists(os.path.join(trace_dir, f'run_{n:02d}.csv')):
+        n += 1
+    return n
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('route', help='경로 파일 (YAML)')
+    ap.add_argument('--check', action='store_true', help='연결 확인만 하고 종료')
+    ap.add_argument('--start-at', type=int, default=1, help='N번 구간부터 시작 (1부터)')
+    ap.add_argument('--yes', action='store_true', help='Enter 기다리지 않고 바로 시작')
+    ap.add_argument('--rate', type=float, default=10.0, help='판단 주기 (Hz)')
+    ap.add_argument('--cmd-topic', default='/cmd_vel', help='align·정지 명령 토픽')
+    ap.add_argument('--trace-dir', default='orch_trace')
+    ap.add_argument('--sim', action='store_true', help='Gazebo 시뮬레이션 (use_sim_time)')
+    ap.add_argument('--force', action='store_true', help='연결 확인에 [없음] 이 있어도 시작')
+    args = ap.parse_args()
+
+    frames, segs = core.load_route(args.route)   # 오타는 ROS 켜기 전에 바로 에러
+    if not 1 <= args.start_at <= len(segs):
+        raise SystemExit(f'--start-at 은 1~{len(segs)}')
+    print(f'경로 {args.route}  (frame {frames["map"]} → {frames["base"]})')
+    for s in segs:
+        mark = '  ' if s.idx + 1 >= args.start_at else '건너뜀 '
+        print(f'  {mark}{s.idx + 1}. {s.kind:6s} {s.name}: {core.describe(s)}')
+
+    kinds = {s.kind for s in segs}
+    check_needs.update(vision='vision' in kinds, dock='dock' in kinds)
+    rclpy.init()
+    io = RosIO(frames['map'], frames['base'], args.cmd_topic, sim=args.sim)
+    executor = SingleThreadedExecutor()
+    executor.add_node(io)
+    spin_thread = threading.Thread(target=executor.spin, daemon=True)
+    spin_thread.start()
+
+    stop_flag = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
+
+    mission = None
+    try:
+        if args.check:
+            ok = check(io)
+            print('준비 완료' if ok else '빠진 것이 있음')
+            return
+        if not args.yes:
+            if not check(io, timeout=3.0) and not args.force:
+                print('\n[없음] 항목이 있어서 시작하지 않음. 고친 뒤 다시 실행 (무시하고 시작: --force)')
+                return
+            input('\nEnter 로 시작 (Ctrl+C 취소) ')
+
+        run_id = next_run_id(args.trace_dir)
+        trace_path = os.path.join(args.trace_dir, f'run_{run_id:02d}.csv')
+        started = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        mission = core.Mission(segs, start_at=args.start_at - 1)
+        period = 1.0 / args.rate
+        t_start = time.monotonic()
+        io.log(f'run {run_id:02d} 시작 → {trace_path}')
+        with open(trace_path, 'w', newline='') as f:
+            w = csv.writer(f)
+            w.writerow(['t', 'seg', 'type', 'name', 'phase', 'x', 'y', 'yaw_deg', 'vision', 'note', 'odom_x', 'odom_y'])
+            result = core.RUNNING
+            try:
+                while rclpy.ok() and not stop_flag.is_set():
+                    now = time.monotonic()
+                    result = mission.tick(io, now)
+                    io.publish_status(mission.status_text())
+                    pose = io.pose()
+                    c = mission.cur
+                    vtext, vage = io.vision_status()
+                    xy = [f'{pose[0]:.3f}', f'{pose[1]:.3f}', f'{math.degrees(pose[2]):.1f}'] if pose else ['', '', '']
+                    w.writerow([f'{now - t_start:.2f}',
+                                c.idx + 1 if c else '', c.kind if c else '', c.name if c else '',
+                                c.phase if c else '', *xy,
+                                ' '.join(vtext.split()[:2]) if vtext and vage < 1.0 else '',
+                                c.note if c else '',
+                                *([f'{v:.3f}' for v in op] if (op := io.odom_pose()) else ['', ''])])
+                    if result != core.RUNNING:
+                        break
+                    time.sleep(max(0.0, period - (time.monotonic() - now)))
+            except KeyboardInterrupt:
+                print('\nCtrl+C')
+            if result == core.RUNNING:
+                mission.abort(io)
+                result = 'ABORT'
+                io.log('중단 — 현재 구간 정지')
+        total = time.monotonic() - t_start
+        print(f'\n결과: {result}  ({total:.1f}s)')
+        for idx, kind, name, r, dt, note in mission.results:
+            print(f'  {idx + 1}. {kind:6s} {name}: {r} {dt:.1f}s {note}')
+        failed = next((x for x in mission.results if x[3] != core.DONE), None)
+        new = not os.path.exists('orch_runs.csv')
+        with open('orch_runs.csv', 'a', newline='') as f:
+            w = csv.writer(f)
+            if new:
+                w.writerow(['run', 'started', 'route', 'start_at', 'result', 'total_s', 'stopped_at', 'note'])
+            w.writerow([f'{run_id:02d}', started, args.route, args.start_at, result, f'{total:.1f}',
+                        f'{failed[0] + 1}.{failed[1]} {failed[2]}' if failed else '',
+                        failed[5] if failed else ''])
+    except KeyboardInterrupt:
+        if mission is not None and mission.state == core.RUNNING:
+            mission.abort(io)
+            print('\n중단 — 현재 구간 정지')
+    finally:
+        for _ in range(5):              # 무엇을 하던 중이든 정지
+            io.vision_enable(False)
+            io.dock_enable(False)
+            io.cmd(0.0, 0.0)
+            time.sleep(0.05)
+        executor.shutdown(timeout_sec=1.0)   # 수신 스레드를 먼저 멈춤 (안 하면 종료 때 core dump)
+        spin_thread.join(timeout=1.0)
+        io.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()

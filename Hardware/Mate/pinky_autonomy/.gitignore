@@ -1,0 +1,32 @@
+# 파이썬 캐시
+__pycache__/
+*.pyc
+
+# 폴더 정리용 1회성 스크립트 (절대 경로가 들어 있음)
+reorganize.sh
+undo_reorganize.sh
+
+# PC마다 다른 절대 경로 — train_yolo.py 가 실행할 때 다시 만듦
+vision/dataset/*/data_local.yaml
+
+# ── 용량 줄이기 (전체 약 300MB → 약 50MB) ──────────────────
+# 주행 녹화 영상 (약 145MB) — 필요하면 드라이브 등으로 따로 공유
+vision/runs/drive/*.mp4
+
+# 옛 모델과 검증 기록 — 현재 모델은 path_v4 (vision/README.md 참고)
+vision/runs/segment/path_v1/
+vision/runs/segment/path_v2/
+vision/runs/segment/path_v3/
+vision/runs/segment/val*/
+# 마지막 에폭 가중치 (best.pt / best.onnx 만 올림)
+vision/runs/segment/*/weights/last.pt
+
+# 옛 데이터셋 — path_seg_v3 에 같은 사진이 모두 들어 있음
+vision/dataset/path_seg/
+vision/dataset/path_seg_v2/
+
+# 사전학습 모델 — ultralytics 가 처음 학습할 때 자동으로 받음
+vision/yolo11n-seg.pt
+
+# 오프라인 시험 결과 이미지 — offline_test.py 로 다시 만들 수 있음
+vision/offline_result*/
