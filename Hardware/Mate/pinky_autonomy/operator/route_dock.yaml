@@ -1,0 +1,39 @@
+# Gazebo SMART FARM 충전소 도킹 시험 경로 (2026-11-30)
+#   출발점(0.43, 0.20) → C2 준비 지점(라이다–꼭짓점 60cm, V 반대쪽을 봄) → 정렬 → 도킹(dock.py --remote)
+#   → 충전 대기 → 30cm 앞으로 빠져나오기 → 출발점 복귀
+# 다른 칸: C1 x 1.7612 / C2 1.9438 / C3 2.1263 / C4 2.3087 (준비 지점 y 2.328, yaw -90)
+
+frames:
+  map: map
+  base: base_footprint
+
+segments:
+  - type: nav
+    name: C2 준비 지점
+    x: 1.9438
+    y: 2.328
+    yaw: -90
+
+  - type: align
+    name: C2 정렬
+    yaw: -90
+
+  - type: dock
+    name: C2 도킹
+    target: C2
+    timeout: 90
+
+  - type: wait
+    name: 충전
+    sec: 3
+
+  # 도킹 뒤 로봇은 V 반대쪽(창고 쪽)을 봄 → 앞으로 30cm 나와서 Nav2 가 돌 수 있는 곳으로
+  - type: drive
+    name: 충전소 빠져나오기
+    dist: 0.30
+
+  - type: nav
+    name: 출발점 복귀
+    x: 0.428
+    y: 0.20
+    yaw: 0

@@ -1,0 +1,13 @@
+run,started,route,start_at,result,total_s,stopped_at,note
+01,2026-11-27 15:40:24,route_sim.yaml,1,FAIL,24.8,1.nav 통로2 아래 입구,Nav2 결과 ABORTED
+02,2026-11-27 15:47:00,route_sim.yaml,1,FAIL,29.9,1.nav 통로2 아래 입구,Nav2 결과 ABORTED
+03,2026-11-27 16:01:37,route_sim.yaml,1,FAIL,98.2,6.nav 통로3 위 입구,Nav2 결과 ABORTED
+04,2026-11-27 16:12:09,route_sim.yaml,1,FAIL,102.0,6.nav 통로3 위 입구,Nav2 결과 ABORTED
+05,2026-11-27 16:18:23,route_sim.yaml,1,DONE,124.1,,
+06,2026-11-30 10:20:59,route_dock.yaml,1,FAIL,0.6,1.nav C2 준비 지점,Nav2 결과 ABORTED
+07,2026-11-30 10:22:24,route_dock.yaml,1,FAIL,0.6,1.nav C2 준비 지점,Nav2 결과 REJECTED
+08,2026-11-30 10:24:19,route_dock.yaml,1,FAIL,0.5,1.nav C2 준비 지점,Nav2 결과 ABORTED
+09,2026-11-30 10:25:08,route_dock.yaml,1,FAIL,0.6,1.nav C2 준비 지점,Nav2 결과 ABORTED
+10,2026-11-30 10:29:13,route_dock.yaml,1,FAIL,65.0,3.dock C2 도킹,도킹 FAIL: /scan 끊김
+11,2026-11-30 10:41:54,route_dock.yaml,1,FAIL,30.5,3.dock C2 도킹,도킹 FAIL: 하트비트 끊김
+12,2026-11-30 10:53:47,route_dock.yaml,1,DONE,80.9,,
