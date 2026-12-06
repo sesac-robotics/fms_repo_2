@@ -1,0 +1,6 @@
+# 장치별 설정과 비밀값, 생성물은 올리지 않는다(예시 파일만 버전 관리).
+config/*.yaml
+!config/*.example.yaml
+*.key
+logs/
+dist/

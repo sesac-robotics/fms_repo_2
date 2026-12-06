@@ -1,0 +1,16 @@
+sources:
+  - id: usb_camera
+    name: USB Camera
+    mode: usb
+    source: 0
+    same_camera_profile: false
+  - id: http_mjpeg
+    name: HTTP MJPEG
+    mode: mjpeg
+    source: http://127.0.0.1:5000/video_feed
+    same_camera_profile: false
+  - id: rtsp_camera
+    name: RTSP Camera
+    mode: rtsp
+    source: rtsp://127.0.0.1:8554/camera
+    same_camera_profile: false

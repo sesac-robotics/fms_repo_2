@@ -1,0 +1,718 @@
+
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import yaml
+import numpy as np
+import pandas as pd
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+from tune_tracking import (
+    validate_run,
+    DETECTIONS,
+    DATA_DIR,
+    EVALUATOR,
+)
+
+from analyze_tuning import analyze_run
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+RESULTS = ROOT / "results/tracking/tuning"
+
+PREVIOUS_MANIFEST = (
+    RESULTS / "track_buffer/tuning_manifest.json"
+)
+
+OUTPUT = RESULTS / "match_thresh"
+
+CONFIG_DIR = (
+    ROOT / "experiments/tracking/configs/tuning/match_thresh"
+)
+
+ANALYSIS = OUTPUT / "analysis"
+MANIFEST = OUTPUT / "tuning_manifest.json"
+
+THRESHOLDS = [0.6, 0.7, 0.8, 0.9]
+
+SELECTED_BUFFERS = {
+    "bytetrack": 30,
+    "fasttrack": 30,
+    "deepocsort": 60,
+}
+
+LABELS = {
+    "bytetrack": "ByteTrack",
+    "fasttrack": "FastTracker",
+    "deepocsort": "Deep OC-SORT",
+}
+
+SCENARIOS = [
+    "crossing",
+    "forward_backward",
+    "left_right",
+    "reappearance",
+    "robot_moving",
+    "rotation",
+]
+
+
+def load_json(path):
+    with open(path, encoding="utf-8") as f:
+        return json.load(f)
+
+
+def save_manifest(manifest):
+    temp = MANIFEST.with_suffix(".tmp")
+
+    temp.write_text(
+        json.dumps(
+            manifest,
+            indent=2,
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    temp.replace(MANIFEST)
+
+
+def get_baselines():
+    previous = load_json(PREVIOUS_MANIFEST)
+
+    baselines = {}
+
+    for tracker, buffer in SELECTED_BUFFERS.items():
+        candidates = [
+            entry for entry in previous["runs"]
+            if entry["tracker"] == tracker
+            and entry["track_buffer"] == buffer
+        ]
+
+        if len(candidates) != 1:
+            raise RuntimeError(
+                f"Invalid baseline: {tracker}, buffer={buffer}"
+            )
+
+        entry = candidates[0]
+        run_dir = Path(entry["result_dir"])
+
+        config = validate_run(
+            run_dir,
+            entry["tracker_config"],
+        )
+
+        if config["track_buffer"] != buffer:
+            raise RuntimeError("Track buffer mismatch")
+
+        if config["match_thresh"] != 0.8:
+            raise RuntimeError("Baseline match_thresh must be 0.8")
+
+        if config.get("with_reid", False):
+            raise RuntimeError("Re-ID must be disabled")
+
+        baselines[tracker] = {
+            "result_dir": run_dir,
+            "config": config,
+        }
+
+    return baselines
+
+
+def evaluate(config_path, name, save_video):
+    command = [
+        sys.executable,
+        "-u",
+        str(EVALUATOR),
+        "--detections", str(DETECTIONS),
+        "--data-dir", str(DATA_DIR),
+        "--config", str(config_path),
+        "--scenario", "all",
+    ]
+
+    if save_video:
+        command.append("--save-video")
+
+    result_dir = None
+
+    log_path = OUTPUT / "logs" / f"{name}.log"
+
+    with open(log_path, "w", encoding="utf-8") as log:
+        process = subprocess.Popen(
+            command,
+            cwd=ROOT,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            text=True,
+            bufsize=1,
+        )
+
+        for line in process.stdout:
+            print(line, end="", flush=True)
+            log.write(line)
+
+            if line.strip().startswith("Results:"):
+                result_dir = Path(
+                    line.split("Results:", 1)[1].strip()
+                )
+
+        return_code = process.wait()
+
+    if return_code != 0:
+        raise RuntimeError(f"Evaluation failed: {name}")
+
+    if result_dir is None:
+        raise RuntimeError("Result directory not found")
+
+    if not result_dir.is_absolute():
+        result_dir = ROOT / result_dir
+
+    return result_dir
+
+
+def run_sweep(save_video):
+    baselines = get_baselines()
+
+    manifest = {
+        "experiment": "match_thresh_sweep",
+        "detection_csv": str(DETECTIONS),
+        "selected_buffers": SELECTED_BUFFERS,
+        "thresholds": THRESHOLDS,
+        "runs": [],
+    }
+
+    total = len(SELECTED_BUFFERS) * len(THRESHOLDS)
+
+    for tracker, buffer in SELECTED_BUFFERS.items():
+
+        baseline = baselines[tracker]
+
+        for threshold in THRESHOLDS:
+
+            name = (
+                f"{tracker}_buffer{buffer}"
+                f"_match{threshold:.2f}"
+            )
+
+            # Preserve every parameter except match_thresh.
+            config = dict(baseline["config"])
+            config["match_thresh"] = threshold
+
+            config_path = CONFIG_DIR / f"{name}.yaml"
+
+            with open(
+                config_path, "w", encoding="utf-8"
+            ) as f:
+                yaml.safe_dump(
+                    config,
+                    f,
+                    sort_keys=False,
+                )
+
+            print("\n" + "=" * 70)
+            print(f"Tracker: {tracker}")
+            print(f"Track Buffer: {buffer}")
+            print(f"Match Threshold: {threshold}")
+            print("=" * 70)
+
+            if threshold == 0.8:
+                run_dir = baseline["result_dir"]
+                validate_run(run_dir, config)
+
+                print(f"[Reuse Baseline] {name}")
+
+            else:
+                run_dir = OUTPUT / "runs" / name
+
+                if run_dir.exists():
+                    validate_run(run_dir, config)
+                    print(f"[Skip Completed] {name}")
+
+                else:
+                    source = evaluate(
+                        config_path,
+                        name,
+                        save_video,
+                    )
+
+                    validate_run(source, config)
+
+                    # Prevent tuning runs from mixing with baseline.
+                    shutil.move(
+                        str(source),
+                        str(run_dir),
+                    )
+
+            manifest["runs"].append({
+                "tracker": tracker,
+                "track_buffer": buffer,
+                "match_thresh": threshold,
+                "is_baseline": threshold == 0.8,
+                "result_dir": str(run_dir),
+                "config_path": str(config_path),
+                "tracker_config": config,
+            })
+
+            save_manifest(manifest)
+
+            print(
+                f"[Progress] "
+                f"{len(manifest['runs'])}/{total}"
+            )
+
+    print("\nMatch Threshold Sweep Completed")
+    print(f"Manifest: {MANIFEST}")
+
+
+def finish_plot(fig, filename):
+    fig.tight_layout()
+
+    fig.savefig(
+        ANALYSIS / filename,
+        dpi=200,
+        bbox_inches="tight",
+    )
+
+    plt.close(fig)
+
+
+def line_plot(df, metric, title, ylabel, filename):
+    fig, ax = plt.subplots(figsize=(9, 5))
+
+    for tracker in SELECTED_BUFFERS:
+        group = df[
+            df["tracker"] == tracker
+        ].sort_values("match_thresh")
+
+        ax.plot(
+            group["match_thresh"],
+            group[metric],
+            marker="o",
+            linewidth=2,
+            label=LABELS[tracker],
+        )
+
+    ax.axvline(
+        0.8,
+        linestyle="--",
+        color="gray",
+        alpha=0.5,
+        label="Baseline",
+    )
+
+    ax.set_title(title)
+    ax.set_xlabel("Matching Threshold")
+    ax.set_ylabel(ylabel)
+    ax.set_xticks(THRESHOLDS)
+    ax.grid(alpha=0.25)
+    ax.legend()
+
+    finish_plot(fig, filename)
+
+
+def heatmap(df, metric, title, filename):
+    labels = []
+    matrix = []
+
+    for tracker in SELECTED_BUFFERS:
+        for threshold in THRESHOLDS:
+
+            selected = df[
+                (df["tracker"] == tracker)
+                & (df["match_thresh"] == threshold)
+            ].set_index("scope")
+
+            labels.append(
+                f"{LABELS[tracker]} / {threshold:.1f}"
+            )
+
+            matrix.append([
+                selected.loc[scenario, metric]
+                for scenario in SCENARIOS
+            ])
+
+    matrix = np.asarray(matrix, dtype=float)
+
+    fig, ax = plt.subplots(figsize=(11, 8))
+
+    cmap = (
+        "RdYlGn_r"
+        if "gap" in metric
+        else "RdYlGn"
+    )
+
+    limits = (
+        {"vmin": 0, "vmax": 100}
+        if metric.endswith("percent")
+        else {}
+    )
+
+    image = ax.imshow(
+        matrix,
+        cmap=cmap,
+        aspect="auto",
+        **limits,
+    )
+
+    ax.set_xticks(range(len(SCENARIOS)))
+    ax.set_xticklabels(
+        SCENARIOS,
+        rotation=30,
+        ha="right",
+    )
+
+    ax.set_yticks(range(len(labels)))
+    ax.set_yticklabels(labels)
+
+    for i in range(matrix.shape[0]):
+        for j in range(matrix.shape[1]):
+            ax.text(
+                j,
+                i,
+                f"{matrix[i, j]:.1f}",
+                ha="center",
+                va="center",
+                fontsize=9,
+            )
+
+    ax.set_title(title)
+    fig.colorbar(image, ax=ax)
+
+    finish_plot(fig, filename)
+
+
+def tradeoff_plot(df):
+    fig, ax = plt.subplots(figsize=(10, 6))
+
+    for tracker in SELECTED_BUFFERS:
+        group = df[df["tracker"] == tracker]
+
+        ax.scatter(
+            group["avg_tracking_ms"],
+            group["initial_id_retention_percent"],
+            s=70,
+            label=LABELS[tracker],
+        )
+
+        for row in group.itertuples():
+            ax.annotate(
+                f"M{row.match_thresh:.1f}",
+                (
+                    row.avg_tracking_ms,
+                    row.initial_id_retention_percent,
+                ),
+                xytext=(5, 5),
+                textcoords="offset points",
+                fontsize=8,
+            )
+
+    ax.set_title("Initial ID Retention vs. Latency")
+    ax.set_xlabel("Mean Tracking Latency (ms)")
+    ax.set_ylabel("Initial ID Retention (%)")
+    ax.grid(alpha=0.25)
+    ax.legend()
+
+    finish_plot(
+        fig,
+        "10_retention_latency_tradeoff.png",
+    )
+
+
+def create_delta_summary(dynamic):
+    rows = []
+
+    for tracker in SELECTED_BUFFERS:
+
+        group = dynamic[
+            dynamic["tracker"] == tracker
+        ]
+
+        baseline = group[
+            group["match_thresh"] == 0.8
+        ].iloc[0]
+
+        for row in group.itertuples():
+            rows.append({
+                "tracker": tracker,
+                "track_buffer": row.track_buffer,
+                "match_thresh": row.match_thresh,
+                "retention_delta_pp": (
+                    row.initial_id_retention_percent
+                    - baseline.initial_id_retention_percent
+                ),
+                "coverage_delta_pp": (
+                    row.tracking_coverage_percent
+                    - baseline.tracking_coverage_percent
+                ),
+                "unique_ids_delta": (
+                    row.unique_track_count
+                    - baseline.unique_track_count
+                ),
+                "recovery_delta": (
+                    row.initial_id_recovery_count
+                    - baseline.initial_id_recovery_count
+                ),
+                "target_gap_delta_frames": (
+                    row.max_target_gap_frames
+                    - baseline.max_target_gap_frames
+                ),
+                "latency_delta_ms": (
+                    row.avg_tracking_ms
+                    - baseline.avg_tracking_ms
+                ),
+            })
+
+    return pd.DataFrame(rows)
+
+
+def analyze_sweep():
+    manifest = load_json(MANIFEST)
+    entries = manifest["runs"]
+
+    expected = {
+        (tracker, buffer, threshold)
+        for tracker, buffer in SELECTED_BUFFERS.items()
+        for threshold in THRESHOLDS
+    }
+
+    observed = {
+        (
+            entry["tracker"],
+            entry["track_buffer"],
+            entry["match_thresh"],
+        )
+        for entry in entries
+    }
+
+    if observed != expected or len(entries) != len(expected):
+        raise RuntimeError(
+            f"Incomplete sweep. Missing: {expected - observed}"
+        )
+
+    baselines = get_baselines()
+
+    reference = pd.read_csv(manifest["detection_csv"])
+
+    reference = reference[
+        reference["category"].isin(
+            ["dynamic", "negative"]
+        )
+    ][
+        ["video", "frame_index", "num_persons"]
+    ].rename(columns={
+        "num_persons": "reference_detections"
+    })
+
+    overall_rows = []
+    scenario_rows = []
+    video_rows = []
+
+    for entry in entries:
+        tracker = entry["tracker"]
+        buffer = entry["track_buffer"]
+        threshold = entry["match_thresh"]
+
+        expected_config = dict(
+            baselines[tracker]["config"]
+        )
+
+        expected_config["match_thresh"] = threshold
+
+        validate_run(
+            Path(entry["result_dir"]),
+            expected_config,
+        )
+
+        print(
+            f"[Analyze] {tracker} "
+            f"buffer={buffer} match={threshold}"
+        )
+
+        # Reuse the previous analysis implementation.
+        overall, scenarios, videos = analyze_run(
+            entry,
+            reference,
+        )
+
+        for row in overall + scenarios + videos:
+            row["match_thresh"] = threshold
+
+        overall_rows.extend(overall)
+        scenario_rows.extend(scenarios)
+        video_rows.extend(videos)
+
+    overall = pd.DataFrame(overall_rows)
+    scenarios = pd.DataFrame(scenario_rows)
+    videos = pd.DataFrame(video_rows)
+
+    dynamic = overall[
+        overall["scope"] == "dynamic"
+    ].copy()
+
+    overall.to_csv(
+        ANALYSIS / "overall_summary.csv",
+        index=False,
+    )
+
+    scenarios.to_csv(
+        ANALYSIS / "scenario_comparison.csv",
+        index=False,
+    )
+
+    videos.to_csv(
+        ANALYSIS / "video_comparison.csv",
+        index=False,
+    )
+
+    deltas = create_delta_summary(dynamic)
+
+    deltas.to_csv(
+        ANALYSIS / "baseline_delta.csv",
+        index=False,
+    )
+
+    plots = [
+        (
+            "initial_id_retention_percent",
+            "Initial ID Retention",
+            "Initial ID Retention (%)",
+            "01_initial_id_retention.png",
+        ),
+        (
+            "tracking_coverage_percent",
+            "Tracking Coverage",
+            "Tracking Coverage (%)",
+            "02_tracking_coverage.png",
+        ),
+        (
+            "initial_id_recovery_count",
+            "Initial ID Recovery Count",
+            "Recovery Count",
+            "03_initial_id_recovery.png",
+        ),
+        (
+            "unique_track_count",
+            "Unique Track Count",
+            "Track IDs",
+            "04_unique_track_count.png",
+        ),
+        (
+            "avg_tracking_ms",
+            "Mean Tracking Latency",
+            "Latency (ms)",
+            "05_mean_latency.png",
+        ),
+        (
+            "p99_tracking_ms",
+            "P99 Tracking Latency",
+            "Latency (ms)",
+            "06_p99_latency.png",
+        ),
+        (
+            "short_lived_track_ratio_percent",
+            "Short-lived Track Ratio",
+            "Short-lived Tracks (%)",
+            "07_short_lived_track_ratio.png",
+        ),
+    ]
+
+    for metric, title, ylabel, filename in plots:
+        line_plot(
+            dynamic,
+            metric,
+            title,
+            ylabel,
+            filename,
+        )
+
+    heatmap(
+        scenarios,
+        "initial_id_retention_percent",
+        "Scenario Initial ID Retention (%)",
+        "08_scenario_retention_heatmap.png",
+    )
+
+    heatmap(
+        scenarios,
+        "max_target_gap_frames",
+        "Scenario Maximum Initial ID Gap (Frames)",
+        "09_target_gap_heatmap.png",
+    )
+
+    tradeoff_plot(dynamic)
+
+    columns = [
+        "tracker",
+        "track_buffer",
+        "match_thresh",
+        "tracking_coverage_percent",
+        "initial_id_retention_percent",
+        "initial_id_recovery_count",
+        "unique_track_count",
+        "max_target_gap_frames",
+        "avg_tracking_ms",
+        "p99_tracking_ms",
+    ]
+
+    print("\n" + "=" * 70)
+    print("Matching Threshold Sweep Analysis")
+    print("=" * 70)
+
+    print(
+        dynamic[columns].round(4).to_string(
+            index=False
+        )
+    )
+
+    print("\n[Changes from Baseline]")
+    print(
+        deltas.round(4).to_string(index=False)
+    )
+
+    print("\n" + "=" * 70)
+    print("Analysis Completed")
+    print(f"Configurations: {len(dynamic)}")
+    print(f"PNG Files: {len(list(ANALYSIS.glob('*.png')))}")
+    print(f"Results: {ANALYSIS}")
+
+
+def main():
+    parser = argparse.ArgumentParser()
+
+    parser.add_argument(
+        "--save-video",
+        action="store_true",
+    )
+
+    parser.add_argument(
+        "--analyze-only",
+        action="store_true",
+    )
+
+    args = parser.parse_args()
+
+    for directory in [
+        OUTPUT,
+        OUTPUT / "runs",
+        OUTPUT / "logs",
+        CONFIG_DIR,
+        ANALYSIS,
+    ]:
+        directory.mkdir(parents=True, exist_ok=True)
+
+    if not args.analyze_only:
+        run_sweep(args.save_video)
+
+    analyze_sweep()
+
+
+if __name__ == "__main__":
+    main()

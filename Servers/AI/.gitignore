@@ -1,0 +1,26 @@
+data/
+results/
+models/
+/tmp/
+
+# Device-local deployment settings (examples stay versioned)
+/person_following/sensor_fusion/mate1*.yaml
+/person_following/sensor_fusion/camera_calibration.yaml
+/person_following/streams.yaml
+/person_following/ros_streams.yaml
+*.local.yaml
+
+!/experiments/reid/models/
+/experiments/reid/models/*
+!/experiments/reid/models/adapters.py
+
+# Weights, engines, keys and local outputs (prepared locally, never committed)
+*.pt
+*.pth
+*.ckpt
+*.onnx
+*.engine
+*.safetensors
+*.key
+/person_following/sensor_fusion/*_calibration.yaml
+/person_following/logs/

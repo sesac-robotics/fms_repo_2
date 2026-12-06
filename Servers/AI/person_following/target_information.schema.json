@@ -1,0 +1,811 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Phase 8/9 Target Information",
+  "type": "object",
+  "properties": {
+    "robot_id": {
+      "type": "string",
+      "minLength": 1
+    },
+    "timestamp": {
+      "type": "number",
+      "minimum": 0
+    },
+    "timestamp_basis": {
+      "enum": [
+        "media_frame_index_divided_by_fps_s",
+        "stream_receipt_elapsed_s",
+        "ros_header_epoch_s"
+      ]
+    },
+    "capture_utc": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "frame_index": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "target_state": {
+      "enum": [
+        "UNINITIALIZED",
+        "TRACKING",
+        "LOST",
+        "RECOVERY_CANDIDATE"
+      ]
+    },
+    "target_visible": {
+      "type": "boolean"
+    },
+    "track_id": {
+      "type": [
+        "integer",
+        "null"
+      ]
+    },
+    "bbox": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      ]
+    },
+    "initial_bbox": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "number"
+          },
+          "minItems": 4,
+          "maxItems": 4
+        }
+      ]
+    },
+    "center_x": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "center_y": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "normalized_center_error": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": -1,
+      "maximum": 1
+    },
+    "image_region": {
+      "enum": [
+        "LEFT",
+        "CENTER",
+        "RIGHT",
+        null
+      ]
+    },
+    "bearing_deg": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": -90,
+      "maximum": 90
+    },
+    "bearing_valid": {
+      "type": "boolean"
+    },
+    "bearing_reference": {
+      "enum": [
+        "camera_optical_right_positive",
+        "robot_base_left_positive"
+      ]
+    },
+    "distance_m": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "exclusiveMinimum": 0
+    },
+    "distance_valid": {
+      "type": "boolean"
+    },
+    "distance_method": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "distance_invalid_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "desired_distance_m": {
+      "type": "number",
+      "exclusiveMinimum": 0
+    },
+    "distance_error_m": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "lost_direction": {
+      "enum": [
+        "LEFT",
+        "RIGHT",
+        "UNKNOWN"
+      ]
+    },
+    "loss_reason": {
+      "type": "string"
+    },
+    "loss_direction_reference": {
+      "const": "camera_relative"
+    },
+    "last_seen": {
+      "type": [
+        "object",
+        "null"
+      ],
+      "required": [
+        "frame_index",
+        "timestamp",
+        "bbox",
+        "last_valid_distance"
+      ],
+      "properties": {
+        "frame_index": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "timestamp": {
+          "type": "number"
+        },
+        "bbox": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "type": "array",
+              "items": {
+                "type": "number"
+              },
+              "minItems": 4,
+              "maxItems": 4
+            }
+          ]
+        },
+        "last_valid_distance": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "required": [
+            "distance_m",
+            "timestamp",
+            "method"
+          ],
+          "properties": {
+            "distance_m": {
+              "type": "number",
+              "exclusiveMinimum": 0
+            },
+            "timestamp": {
+              "type": "number"
+            },
+            "method": {
+              "type": "string"
+            }
+          }
+        }
+      }
+    },
+    "data_age_ms": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "distance_age_ms": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "source_mode": {
+      "enum": [
+        "offline",
+        "ros",
+        "usb",
+        "mjpeg",
+        "rtsp",
+        "mjpeg_lidar"
+      ]
+    },
+    "stale": {
+      "type": "boolean"
+    },
+    "alignment_needed": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "distance_reduction_needed": {
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
+    "control_input_valid": {
+      "type": "boolean"
+    },
+    "control_status": {
+      "enum": [
+        "STOP",
+        "ALIGN",
+        "REDUCE_DISTANCE",
+        "HOLD"
+      ]
+    },
+    "control_stop_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "camera_bearing_deg": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "sync_difference_ms": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "target_x_m": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "target_y_m": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "scan_time_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "time_increment_s": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "camera_input_fps": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "lidar_frequency_hz": {
+      "type": [
+        "number",
+        "null"
+      ]
+    },
+    "target_frame_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "camera_clock_domain": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "scan_frame_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "fusion_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "camera_capture_ns": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "camera_receive_ns": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "scan_representative_ns": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]+$"
+    },
+    "observation_scan_ns": {
+      "type": ["string", "null"],
+      "pattern": "^[0-9]+$"
+    },
+    "observation_age_ms": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "observation_expired": {
+      "type": "boolean"
+    },
+    "scan_use": {
+      "enum": ["new", "reused", null]
+    },
+    "matched_scan_use": {
+      "enum": ["new", "reused", null]
+    },
+    "association_debug": {
+      "type": ["object", "null"]
+    },
+    "distance_valid_coverage": {
+      "type": "object"
+    },
+    "continuous_stop_s": {
+      "type": ["number", "null"],
+      "minimum": 0
+    },
+    "scan_header_ns": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "scan_receive_ns": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "scan_bridge_receive_ns": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[0-9]+$"
+    },
+    "camera_frame_id": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "sensor_sync_valid": {
+      "type": "boolean"
+    },
+    "lidar_point_count": {
+      "type": "integer",
+      "minimum": 0
+    },
+    "lidar_raw_ranges_m": {
+      "type": "array",
+      "items": {"type": "number", "minimum": 0}
+    },
+    "lidar_debug": {
+      "type": ["object", "null"]
+    },
+    "lidar_overlay": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "minItems": 4,
+        "maxItems": 4,
+        "prefixItems": [
+          {
+            "type": "integer",
+            "minimum": 0
+          },
+          {
+            "type": "number"
+          },
+          {
+            "type": "number"
+          },
+          {
+            "enum": [
+              0,
+              1,
+              2,
+              3
+            ]
+          }
+        ]
+      }
+    },
+    "extrinsic_source": {
+      "enum": [
+        "tf2",
+        "mate1_static",
+        null
+      ]
+    },
+    "control_state": {
+      "enum": [
+        "STOP",
+        "FOLLOW_READY"
+      ]
+    },
+    "last_valid_robot_observation": {
+      "type": [
+        "object",
+        "null"
+      ]
+    }
+  },
+  "required": [
+    "robot_id",
+    "timestamp",
+    "timestamp_basis",
+    "capture_utc",
+    "frame_index",
+    "target_state",
+    "target_visible",
+    "track_id",
+    "bbox",
+    "initial_bbox",
+    "center_x",
+    "center_y",
+    "normalized_center_error",
+    "image_region",
+    "bearing_deg",
+    "bearing_valid",
+    "bearing_reference",
+    "distance_m",
+    "distance_valid",
+    "distance_method",
+    "distance_invalid_reason",
+    "desired_distance_m",
+    "distance_error_m",
+    "lost_direction",
+    "loss_reason",
+    "loss_direction_reference",
+    "last_seen",
+    "data_age_ms",
+    "distance_age_ms",
+    "source_mode",
+    "stale",
+    "alignment_needed",
+    "distance_reduction_needed",
+    "control_input_valid",
+    "control_status",
+    "control_stop_reason"
+  ],
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "target_visible": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "track_id": {
+            "type": "null"
+          },
+          "bbox": {
+            "type": "null"
+          },
+          "center_x": {
+            "type": "null"
+          },
+          "center_y": {
+            "type": "null"
+          },
+          "normalized_center_error": {
+            "type": "null"
+          },
+          "image_region": {
+            "type": "null"
+          },
+          "bearing_deg": {
+            "type": "null"
+          },
+          "distance_m": {
+            "type": "null"
+          },
+          "distance_method": {
+            "type": "null"
+          },
+          "distance_error_m": {
+            "type": "null"
+          },
+          "bearing_valid": {
+            "const": false
+          },
+          "distance_valid": {
+            "const": false
+          },
+          "control_input_valid": {
+            "const": false
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "distance_valid": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "distance_m": {
+            "type": "null"
+          },
+          "distance_error_m": {
+            "type": "null"
+          },
+          "distance_method": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "distance_valid": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "distance_m": {
+            "type": "number"
+          },
+          "distance_error_m": {
+            "type": "number"
+          },
+          "distance_method": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "bearing_valid": {
+            "const": false
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bearing_deg": {
+            "type": "null"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "bearing_valid": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "bearing_deg": {
+            "type": "number"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "control_input_valid": {
+            "const": true
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "source_mode": {
+            "enum": [
+              "ros",
+              "mjpeg_lidar"
+            ]
+          },
+          "target_visible": {
+            "const": true
+          },
+          "target_state": {
+            "const": "TRACKING"
+          },
+          "bearing_valid": {
+            "const": true
+          },
+          "distance_valid": {
+            "const": true
+          },
+          "stale": {
+            "const": false
+          },
+          "distance_method": {
+            "const": "camera_lidar_fusion"
+          },
+          "control_stop_reason": {
+            "type": "null"
+          },
+          "control_status": {
+            "enum": [
+              "ALIGN",
+              "REDUCE_DISTANCE",
+              "HOLD"
+            ]
+          }
+        }
+      },
+      "else": {
+        "properties": {
+          "control_status": {
+            "const": "STOP"
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "source_mode": {
+            "const": "mjpeg_lidar"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "camera_bearing_deg",
+          "sensor_sync_valid",
+          "fusion_reason",
+          "lidar_point_count",
+          "target_x_m",
+          "target_y_m",
+          "target_frame_id",
+          "control_state"
+        ],
+        "properties": {
+          "bearing_reference": {
+            "const": "robot_base_left_positive"
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "properties": {
+                "distance_valid": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "sensor_sync_valid": {
+                  "const": true
+                },
+                "bearing_valid": {
+                  "const": true
+                },
+                "target_x_m": {
+                  "type": "number"
+                },
+                "target_y_m": {
+                  "type": "number"
+                },
+                "target_frame_id": {
+                  "type": "string"
+                },
+                "lidar_point_count": {
+                  "minimum": 1
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "target_x_m": {
+                  "type": "null"
+                },
+                "target_y_m": {
+                  "type": "null"
+                },
+                "target_frame_id": {
+                  "type": "null"
+                },
+                "bearing_deg": {
+                  "type": "null"
+                }
+              }
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "control_input_valid": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "properties": {
+                "control_state": {
+                  "const": "FOLLOW_READY"
+                }
+              }
+            },
+            "else": {
+              "properties": {
+                "control_state": {
+                  "const": "STOP"
+                }
+              }
+            }
+          }
+        ]
+      }
+    }
+  ]
+}

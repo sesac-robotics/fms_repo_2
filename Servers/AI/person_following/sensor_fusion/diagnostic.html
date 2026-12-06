@@ -1,0 +1,26 @@
+<!doctype html><meta charset="utf-8"><title>mate1 Manual ROI</title>
+<style>body{font:16px system-ui;margin:24px}canvas{max-width:100%;display:block;touch-action:none}button{margin:8px 8px 8px 0}pre{white-space:pre-wrap}</style>
+<h1>mate1 Manual ROI</h1>
+<p>정지 상태에서 영상의 작업자 전체를 드래그해 지정하세요. 관측은 진단 전용입니다.</p>
+<button id="refresh">프레임 새로 받기</button><label><input id="ai" type="checkbox"> 같은 입력에서 AI 단계 비교</label>
+<label><input id="sweep" type="checkbox" checked> Detector Confidence 비교</label>
+<label>추종 진단 <select id="tracking"><option value="">측정 안 함</option><option>0.15</option><option>0.25</option><option>0.30</option><option>0.35</option><option>0.45</option></select></label>
+<label>거리 기준(m) <input id="reference" type="number" value="1.00" step=".01" min=".1" max="20"></label>
+<label><input id="other" type="checkbox"> 두 번째 작업자 상자 그리기</label>
+<button id="run" disabled>10초 측정</button><canvas id="view"></canvas><pre id="result"></pre>
+<script>
+const view=document.querySelector("#view"), ctx=view.getContext("2d"),img=new Image(),out=document.querySelector("#result"),run=document.querySelector("#run"),refresh=document.querySelector("#refresh");
+let start,box,otherBox,drawOther;
+function paint(){ctx.drawImage(img,0,0);if(box){ctx.strokeStyle="#00e4bc";ctx.lineWidth=3;ctx.strokeRect(box[0],box[1],box[2]-box[0],box[3]-box[1]);}if(otherBox){ctx.strokeStyle="#fbbf24";ctx.lineWidth=3;ctx.strokeRect(otherBox[0],otherBox[1],otherBox[2]-otherBox[0],otherBox[3]-otherBox[1]);}}
+function point(e){const r=view.getBoundingClientRect();return [Math.max(0,Math.min(view.width,(e.clientX-r.left)*view.width/r.width)),Math.max(0,Math.min(view.height,(e.clientY-r.top)*view.height/r.height))];}
+view.onpointerdown=e=>{start=point(e);drawOther=document.querySelector("#other").checked;view.setPointerCapture(e.pointerId);};
+view.onpointermove=e=>{if(!start)return;const p=point(e);const rect=[Math.min(start[0],p[0]),Math.min(start[1],p[1]),Math.max(start[0],p[0]),Math.max(start[1],p[1])];if(drawOther)otherBox=rect;else box=rect;paint();};
+view.onpointerup=()=>{start=null;run.disabled=!box||box[2]-box[0]<8||box[3]-box[1]<8;};
+img.onload=()=>{view.width=img.naturalWidth;view.height=img.naturalHeight;box=otherBox=null;run.disabled=true;paint();};
+img.onerror=()=>{out.textContent="카메라 프레임을 받을 수 없습니다.";};
+refresh.onclick=()=>{img.src="/diagnostic/frame?t="+Date.now();};
+run.onclick=async()=>{run.disabled=refresh.disabled=true;out.textContent="같은 위치에서 10초간 정지해 주세요.";
+try{const r=await fetch("/diagnostic/measure",{method:"POST",headers:{"Content-Type":"application/json","X-Follow-Token":"__TOKEN__"},body:JSON.stringify({box,compare_ai:document.querySelector("#ai").checked,confidence_sweep:document.querySelector("#sweep").checked,tracking_threshold:Number(document.querySelector("#tracking").value)||null,reference_m:Number(document.querySelector("#reference").value),other_box:otherBox||null})});const data=await r.json();out.textContent=JSON.stringify(data,null,2);}
+catch(error){out.textContent=error.message;}finally{run.disabled=refresh.disabled=false;}};
+refresh.click();
+</script>

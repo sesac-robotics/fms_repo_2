@@ -1,0 +1,34 @@
+# Pinky 로봇 프로필 예시. 복사해서 로봇에 맞게 채운다(예: ~/person_following/sensor_fusion/mate1.yaml).
+# 실제 프로필, 보정 파일, 카메라 키는 장치별 파일이며 저장소에 올리지 않는다.
+# 주소, 보정값, 좌표 변환은 해당 로봇에서 직접 확인한 값만 쓴다. 추정값이나 기본값으로 채우지 않는다.
+sources:
+  - id: mate1-fusion                # AI Server의 스트림 설정(FOLLOW_STREAM_CONFIG)에 같은 ID가 있어야 한다
+    name: mate1 Camera–LiDAR
+    mode: mjpeg_lidar
+    robot_id: mate1                 # 로봇 호스트의 짧은 이름과 같아야 한다(모터·컨트롤러가 확인한다)
+    robot_host: ""                  # AI Server에서 본 카메라 호스트 이름 또는 주소(로컬에서 지정)
+    camera_port: 5000
+    camera_path: /video_feed
+    ros_domain_id: 11
+    ros_namespace: /mate1
+    odom_frame: odom
+    scan_topic: /mate1/scan
+    tf_topic: /mate1/tf
+    tf_static_topic: /mate1/tf_static
+    odom_topic: /mate1/odom
+    follow_command_topic: /mate1/follow_cmd
+    scan_frame: rplidar_link
+    camera_frame: front_camera_link
+    base_frame: base_link
+    calibration_yaml: mate1_calibration.yaml   # 같은 디렉토리의 카메라 보정 파일(로컬 생성)
+    max_sync_difference_ms: 100
+    max_camera_age_ms: 300
+    max_scan_age_ms: 300
+    scan_buffer_size: 24
+    sync_wait_ms: 75
+    # AI Server와 로봇의 시스템 시계를 확인한 뒤에만 true로 한다.
+    system_clocks_verified: false
+    # 선택: 읽기 전용 스캔 브리지. 로봇에서는 127.0.0.1에만 바인딩되므로 전용 터널을 통해 연결한다.
+    scan_bridge_url: null
+    static_extrinsic:
+      enabled: false                # 실측한 camera_from_scan, base_from_scan(4x4)을 넣은 뒤에만 켠다

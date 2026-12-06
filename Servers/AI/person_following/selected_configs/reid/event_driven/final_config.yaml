@@ -1,0 +1,38 @@
+detector:
+  name: deimv2-pico
+  imgsz: 480
+  confidence: 0.15
+device: cuda:0
+reid: osnet_x1_0
+phase4_run: 20261128T143437985633Z
+tracker_config: results/tracking/tuning/final_optimization/final_configs/deepocsort.yaml
+phase5_config: results/reid/recovery_optimization/selected_config.yaml
+camera_calibration: null
+target_seed:
+  iou: 0.5
+  margin: 0.1
+distance:
+  min_confidence: 0.5
+  edge_px: 3
+  shape_ratio:
+  - 0.18
+  - 0.85
+  min_height_px: 24
+  support_tolerance: 0.05
+motion:
+  alpha: 0.45
+  deadband_px_s: 12
+  distance_deadband_m_s: 0.15
+  max_gap_s: 0.5
+loss:
+  edge_fraction: 0.12
+  min_outward_px_s: 25
+stream_max_age_s: 0.5
+reid_execution:
+  mode: hybrid
+  overlap_iou: 0.2
+  center_proximity: 0.1
+  hold_s: 0.25
+  verify_s: 1.0
+  cost_margin: 0.08
+  cost_headroom: 0.1
