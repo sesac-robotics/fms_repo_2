@@ -1,0 +1,42 @@
+
+name: Publish Mate Deployment
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'Hardware/Mate/**'
+      - '.github/workflows/deploy-mate.yml'
+
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: deploy-mate
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Publish deployment branch
+        run: |
+          DEPLOY_SHA=$(git subtree split \
+            --prefix=Hardware/Mate HEAD)
+
+          echo "Main SHA: $(git rev-parse HEAD)"
+          echo "Deploy SHA: $DEPLOY_SHA"
+
+          git push origin \
+            "$DEPLOY_SHA:refs/heads/deploy/mate"
