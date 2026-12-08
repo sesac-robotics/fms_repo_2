@@ -1,0 +1,47 @@
+<?xml version='1.0'?>
+<!--
+  SLAM(지도 만들기)을 /mate{N} 이름표로 켠다. Pinky 원본(pinky_navigation)은 고치지 않는다.
+  mate_nav2.launch.xml 과 같은 방식: 바깥에서 이름표만 씌운다.
+
+    ros2 launch mate_slam.launch.xml ns:=mate1 params_file:=/tmp/nav2_mate1.yaml
+    → 지도 만들기(slam_toolbox) + 주행(Nav2, amcl · 지도 파일 없이)
+    지도 저장: ros2 run nav2_map_server map_saver_cli -f ~/새지도 -r map:=/mate1/map
+
+  params_file 은 make_mate_nav2_params.py 로 만든 Nav2 설정 (start_mate.sh 와 같은 것)
+-->
+<launch>
+    <arg name="ns"/>
+    <arg name="params_file"/>
+    <arg name="slam_params_file" default="$(find-pkg-share farmmate_navigation)/params/slam_params_mate.yaml"/>
+    <arg name="use_sim_time" default="False"/>   <!-- 가제보 가상 로봇으로 시험할 때만 True -->
+    <arg name="nav" default="True"/>             <!-- False = 지도만 만들기 (키보드로 몰기, 가벼움). 실제 로봇은 False -->
+
+    <group>
+        <push-ros-namespace namespace="$(var ns)"/>
+        <set_remap from="/tf" to="tf"/>
+        <set_remap from="/tf_static" to="tf_static"/>
+
+        <!-- 지도 만들기: 원본 map_building.launch.xml (slam_toolbox) -->
+        <include file="$(find-pkg-share pinky_navigation)/launch/map_building.launch.xml">
+            <arg name="slam_params_file" value="$(var slam_params_file)"/>
+            <arg name="use_sim_time" value="$(var use_sim_time)"/>
+        </include>
+
+        <group if="$(var nav)">
+        <!-- 주행: 원본 navigation_launch.xml 을 원본 bringup 처럼 한 프로그램(nav2_container)에 모아 실행 -->
+        <node pkg="rclcpp_components" exec="component_container_isolated" name="nav2_container" output="screen">
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </node>
+        <include file="$(find-pkg-share pinky_navigation)/launch/navigation_launch.xml">
+            <arg name="params_file" value="$(var params_file)"/>
+            <arg name="use_sim_time" value="$(var use_sim_time)"/>
+            <arg name="use_composition" value="True"/>
+            <arg name="container_name" value="/$(var ns)/nav2_container"/>   <!-- 전체 이름으로 (mate_nav2.launch.xml 설명 참고) -->
+            <arg name="lifecycle_nodes" value="['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother']"/>
+        </include>
+        </group>
+    </group>
+</launch>

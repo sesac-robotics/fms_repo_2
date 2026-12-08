@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>farmmate_navigation</name>
+  <version>0.1.0</version>
+  <description>Nav2 · SLAM 을 /mate{N} 이름표로 (원본 pinky_navigation 을 밖에서 감쌈) + 설정 · 지도</description>
+  <maintainer email="farmmate@example.com">farmmate</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>pinky_navigation</exec_depend>
+  <exec_depend>nav2_bringup</exec_depend>
+  <exec_depend>slam_toolbox</exec_depend>
+  <exec_depend>python3-yaml</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

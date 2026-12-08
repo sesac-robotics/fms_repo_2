@@ -1,0 +1,118 @@
+#!/bin/bash
+# 실제 Pinky 를 mate{N} 으로 켠다 (보통은 ~/mateN/start.sh 가 부름, 끄기: Ctrl+C).
+#
+#   ① bringup   모터 · 라이다 · 배터리 (Pinky 원본에 /mate{N} 이름표만)       farmmate_bringup/launch/mate_bringup.launch.xml
+#   ② Nav2      주행 · 위치 (MAP 이 있을 때만)                                farmmate_navigation/launch/mate_nav2.launch.xml
+#   ③ 보고 노드  로봇 → FM: 배터리 MB · 위치 MP · 이벤트 ME                   farmmate_robot/launch/report.launch.py
+#
+#   ros2 run farmmate_bringup start_mate
+#
+# 로봇마다 다른 값 = 환경 변수 (start.sh 가 mate.env 에서 읽어 넘김):
+#   MATE_NS=mate1  ROS_DOMAIN_ID=11  ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
+#   (선택) MAP=25cm_new_pinky_1cm_5     이미지 안 지도 이름, 또는 .yaml 전체 경로
+#   (선택) NAV2_PARAMS=/경로/설정.yaml   없으면 Pinky 원본 pinky_navigation/params/nav2_params.yaml (설치된 것)
+#   (선택) PARTS=bringup,nav2,report   켤 것만 (기본 셋 다)
+#   (선택) START_POSE="x y yaw"        켤 때 로봇이 있는 자리 (지도 m, rad). 주면 RViz 로 위치 찍을 필요 없음 (예: 충전 자리)
+#   (선택) SLAM=1                      ② 를 Nav2 대신 지도 만들기(slam_toolbox)로. 키보드로 몰고 PC 에서 저장
+#   (선택) USE_SIM_TIME=true            가제보 가상 로봇으로 시험할 때만 (PARTS=nav2,report 와 같이)
+
+set -u
+MATE_NS="${MATE_NS:-$(hostname | grep -o 'mate[0-9]\+' || true)}"
+[ -n "$MATE_NS" ] || { echo "[farmmate] MATE_NS 없음 (예: MATE_NS=mate1)" >&2; exit 1; }
+export ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}"
+export ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}"
+PARTS=",${PARTS:-bringup,nav2,report},"
+SIM="${USE_SIM_TIME:-false}"; [[ $SIM == [Tt]rue ]] && SIM=True || SIM=False
+NAV="$(ros2 pkg prefix farmmate_navigation)/share/farmmate_navigation"
+# Nav2 설정 = Pinky 원본(설치된 것)을 켤 때마다 그대로 읽는다 (복사본 없음). 원래 Pinky Nav2 가 읽는 것과 같은 파일.
+# 주행팀이 ~/pinky_pro/src 의 원본을 고치면 ~/pinky_pro 에서 colcon build → 다음에 켤 때 반영
+PINKY_PARAMS="$(ros2 pkg prefix pinky_navigation)/share/pinky_navigation/params/nav2_params.yaml"
+
+# 지도: 이름만 주면 이미지 안 maps/ 에서
+MAP="${MAP:-}"
+if [ -n "$MAP" ] && [ ! -f "$MAP" ]; then
+  for f in "$NAV/maps/$MAP" "$NAV/maps/$MAP.yaml" "$NAV/maps/$(basename "$MAP")"; do [ -f "$f" ] && { MAP="$f"; break; }; done
+fi
+
+# 원래 Pinky bringup 이 켜져 있으면 멈춤 (모터 · 라이다를 서로 잡고, 이름표 없는 /scan 이 섞인다)
+if [[ $PARTS == *,bringup,* ]] && pgrep -f "sllidar_node|pinky_bringup/bringup|bringup_robot.launch" >/dev/null; then
+  echo "[farmmate] bringup 또는 라이다가 이미 켜져 있습니다 (원래 bringup · 이전 start.sh · 다른 사람):" >&2
+  pgrep -af "sllidar_node|pinky_bringup/bringup|bringup_robot.launch" | cut -c1-120 >&2
+  echo "[farmmate] 켜 둔 창에서 Ctrl+C, 또는 ~/$MATE_NS/stop.sh 로 끈 뒤 다시" >&2; exit 1
+fi
+echo "[farmmate] ns=$MATE_NS domain=$ROS_DOMAIN_ID map=${MAP:-없음} parts=${PARTS//,/ } sim_time=$SIM"
+# 끌 때: 하위 프로그램에 Ctrl+C(SIGINT)를 보내고 다 꺼질 때까지 기다린다.
+#   강제 종료(SIGTERM)로 죽이면 Pinky bringup 이 모터 토크를 못 끄고 포트도 안 닫혀 → 모터 잠김 · 다음에 켤 때 포트 충돌
+#   bash 는 & 로 띄운 프로그램이 Ctrl+C 를 무시하게 만든다 → set -m 으로 launch 마다 자기 그룹을 주고, 끌 때 그룹째 SIGINT
+set -m
+#   순서: 모두 Ctrl+C (bringup 은 여기서 모터 토크를 끄고 꺼짐) → 10초 → SIGTERM → 5초 → 남은 것 (보통 Nav2 묶음, 모터와 무관) SIGKILL
+stop_all() { trap - INT TERM HUP; echo "[farmmate] 끄는 중 (모터 토크 끄기 포함, 최대 15초)…"
+  local sig t
+  for sig in INT TERM KILL; do
+    for j in $(jobs -p); do kill -$sig -- -"$j" 2>/dev/null; done
+    t=$([ $sig = INT ] && echo 10 || echo 5)
+    for i in $(seq 1 $t); do [ -z "$(jobs -pr)" ] && break; sleep 1; done
+    [ -z "$(jobs -pr)" ] && break
+  done
+  echo "[farmmate] 꺼짐"; exit 0; }
+trap stop_all INT TERM HUP
+
+# ① bringup → /$MATE_NS/...
+if [[ $PARTS == *,bringup,* ]]; then
+  echo "[farmmate] ① bringup"
+  ros2 launch farmmate_bringup mate_bringup.launch.xml ns:="$MATE_NS" &
+fi
+
+# ② 지도 만들기 (SLAM=1): Nav2 대신 slam_toolbox. 지도는 /$MATE_NS/map → PC 에서 저장
+if [[ $PARTS == *,nav2,* ]] && [ "${SLAM:-0}" = 1 ]; then
+  sleep 5
+  echo "[farmmate] ② 지도 만들기 (SLAM). 로봇이 지금 있는 자리 = 지도 원점(0,0), 바라보는 방향 = x 축"
+  ros2 launch farmmate_navigation mate_slam.launch.xml ns:="$MATE_NS" params_file:="$PINKY_PARAMS" nav:=False use_sim_time:=$SIM &
+  PARTS="${PARTS/,nav2,/,}"
+fi
+# ② Nav2 (지도 파일이 있을 때만)
+if [[ $PARTS == *,nav2,* ]]; then
+  NAV2_PARAMS="${NAV2_PARAMS:-$PINKY_PARAMS}"
+  if [ -z "$MAP" ] || [ ! -f "$MAP" ]; then
+    echo "[farmmate] ② Nav2 는 켜지 않음 (지도 없음: '${MAP}') → 위치는 '모름', 주행 안 됨"
+  elif [ ! -f "$NAV2_PARAMS" ]; then
+    echo "[farmmate] ② Nav2 는 켜지 않음 (설정 파일 없음: $NAV2_PARAMS)" >&2
+  else
+    P="/tmp/nav2_$MATE_NS.yaml"
+    if ros2 run farmmate_navigation make_mate_nav2_params "$NAV2_PARAMS" "$P" "$MATE_NS"; then
+      [ $SIM = True ] && sed -i 's/use_sim_time: *[Ff]alse/use_sim_time: true/' "$P"
+      if [ -n "${START_POSE:-}" ]; then          # amcl 이 켜지자마자 이 자리에서 시작 (set_initial_pose)
+        python3 - "$P" $START_POSE <<'PY' || { echo "[farmmate] START_POSE 는 숫자 3개 (x y yaw): '$START_POSE'" >&2; exit 1; }
+import sys, yaml
+p, x, y, a = sys.argv[1], *map(float, sys.argv[2:5])
+d = yaml.safe_load(open(p)); k = next(k for k in d if k.endswith("amcl"))
+d[k]["ros__parameters"].update(set_initial_pose=True, initial_pose={"x": x, "y": y, "z": 0.0, "yaw": a})
+yaml.safe_dump(d, open(p, "w"), sort_keys=False)
+PY
+        echo "[farmmate] 시작 위치 x=$(echo $START_POSE | cut -d' ' -f1) y=$(echo $START_POSE | cut -d' ' -f2) yaw=$(echo $START_POSE | cut -d' ' -f3)"
+      fi
+      echo "[farmmate] Nav2 설정 원본: $NAV2_PARAMS"
+      sleep 5
+      echo "[farmmate] ② Nav2"
+      ros2 launch farmmate_navigation mate_nav2.launch.xml ns:="$MATE_NS" map:="$MAP" params_file:="$P" use_sim_time:=$SIM &
+      (  # 처음 켤 때 tf 가 늦으면 주행 노드가 inactive 로 멈춘다 → 90초 안에 안 켜지면 한 번 다시 켬
+        for i in $(seq 1 45); do sleep 2; ros2 lifecycle get /$MATE_NS/bt_navigator 2>/dev/null | grep -q '^active' && exit 0; done
+        echo "[farmmate] Nav2 주행 노드가 켜지지 않아 다시 켬"
+        ros2 service call /$MATE_NS/lifecycle_manager_navigation/manage_nodes nav2_msgs/srv/ManageLifecycleNodes "{command: 0}" >/dev/null
+      ) &
+    else
+      echo "[farmmate] Nav2 설정을 만들지 못함 → Nav2 는 켜지 않음" >&2
+    fi
+  fi
+fi
+
+# ③ 보고 노드
+if [[ $PARTS == *,report,* ]]; then
+  sleep 3
+  echo "[farmmate] ③ 보고 노드"
+  ros2 launch farmmate_robot report.launch.py ns:="$MATE_NS" use_sim_time:=${SIM,,} &
+fi
+
+# ④ 명령 노드 — 만들면 여기에:  ros2 launch farmmate_robot command.launch.py ns:="$MATE_NS" &
+
+wait
