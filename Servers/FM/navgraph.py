@@ -1,0 +1,157 @@
+"""경로 그래프 + 최단 경로(A*)."""
+from __future__ import annotations
+
+import heapq
+import json
+import math
+import os
+from dataclasses import dataclass, field
+from pathlib import Path
+
+DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parent / "testbed_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
+
+
+@dataclass
+class Node:
+    id: str
+    x: float
+    y: float
+    kind: str = "waypoint"          # waypoint | stop | charger | dock
+    zone: str | None = None         # 한 번에 한 대만 들어가는 구역 (좁은 통로 · 문)
+
+
+@dataclass
+class NavGraph:
+    nodes: dict[str, Node] = field(default_factory=dict)
+    adj: dict[str, dict[str, float]] = field(default_factory=dict)
+    edge_zone: dict[frozenset, str] = field(default_factory=dict)
+    zone_capacity: dict[str, int] = field(default_factory=dict)      # 구역 → 한 번에 들어갈 수 있는 로봇 수 (없으면 1)
+    wait: set = field(default_factory=set)                            # 대기 노드 (비켜 설 때 먼저 고름, 그래프 JSON wait_nodes)
+    no_shadow: set = field(default_factory=set)                       # 그림자 없는 칸 (깊은 충전 칸: 들어가 있어도 앞 줄을 안 막음)
+    area: dict = field(default_factory=dict)                          # 노드 → 일 있을 때만 들어가는 곳 (재배지 · 창고)
+
+    # ---------- 만들기 ----------
+    def add_node(self, nid: str, x: float, y: float, kind: str = "waypoint", zone: str | None = None) -> None:
+        self.nodes[nid] = Node(nid, x, y, kind, zone)
+        self.adj.setdefault(nid, {})
+
+    def add_edge(self, a: str, b: str, zone: str | None = None, oneway: bool = False) -> None:
+        """간선 a – b. oneway=True 면 a → b 로만 (중앙 통로 2차선)"""
+        d = self.dist(a, b)
+        self.adj[a][b] = d
+        if not oneway:
+            self.adj[b][a] = d
+        if zone:
+            self.edge_zone[frozenset((a, b))] = zone
+
+    def dist(self, a: str, b: str) -> float:
+        na, nb = self.nodes[a], self.nodes[b]
+        return math.hypot(na.x - nb.x, na.y - nb.y)
+
+    def is_dock_edge(self, a: str, b: str) -> bool:
+        """a → b 가 칸으로 들어가거나 나오는 한 칸인가 (Nav2 대신 직진 도킹)"""
+        return self.nodes[a].kind == "dock" or self.nodes[b].kind == "dock"
+
+    def zone_of_edge(self, a: str, b: str) -> str | None:
+        return self.edge_zone.get(frozenset((a, b)))
+
+    # ---------- 최단 경로 ----------
+    def astar(self, start: str, goal: str, blocked: set[str] | None = None, penalty: dict[str, float] | None = None) -> list[str]:
+        """A*: 거리 + (선택) 막힌 노드 · 벌점. 휴리스틱 = 직선 거리라 항상 최단을 준다.
+
+        blocked: 지나가면 안 되는 노드 (교착을 풀 때 다른 로봇이 잡은 노드)
+        penalty: 노드마다 더하는 비용 (붐비는 곳 피하기)
+        """
+        if start == goal:
+            return [start]
+        blocked = (blocked or set()) - {start, goal}
+        penalty = penalty or {}
+        ok_area = {self.area.get(start), self.area.get(goal)}          # 재배지 · 창고: 목적지거나 지금 안에 있을 때만
+        h = lambda n: self.dist(n, goal)
+        openq = [(h(start), 0.0, start)]
+        g = {start: 0.0}
+        came: dict[str, str] = {}
+        while openq:
+            _, gc, u = heapq.heappop(openq)
+            if u == goal:
+                path = [u]
+                while path[-1] != start:
+                    path.append(came[path[-1]])
+                return path[::-1]
+            if gc > g.get(u, math.inf):
+                continue
+            for v, w in self.adj[u].items():
+                if v in blocked or (v in self.area and self.area[v] not in ok_area):
+                    continue
+                ng = gc + w + penalty.get(v, 0.0)
+                if ng < g.get(v, math.inf):
+                    g[v] = ng
+                    came[v] = u
+                    heapq.heappush(openq, (ng + h(v), ng, v))
+        return []
+
+    def path_length(self, path: list[str]) -> float:
+        return sum(self.dist(a, b) for a, b in zip(path, path[1:]))
+
+    def travel_cost(self, a: str, b: str) -> float:
+        p = self.astar(a, b)
+        return self.path_length(p) if p else math.inf
+
+    def poses(self, path: list[str]) -> list[tuple[float, float, float]]:
+        """노드 순서 → (x, y, yaw) 웨이포인트. yaw 는 다음 노드를 바라보는 방향 (Nav2 goal 용)."""
+        out = []
+        for i, n in enumerate(path):
+            nx, ny = self.nodes[n].x, self.nodes[n].y
+            ref = path[i + 1] if i + 1 < len(path) else (path[i - 1] if i else n)
+            rx, ry = self.nodes[ref].x, self.nodes[ref].y
+            yaw = math.atan2(ry - ny, rx - nx) if i + 1 < len(path) else math.atan2(ny - ry, nx - rx)
+            out.append((nx, ny, yaw))
+        return out
+
+
+# ---------- 테스트베드 그래프 읽기 ----------
+ZONES = {
+    # 테스트베드 구역 (한 번에 한 대)
+    "aisle_1": [("T1", "AISLE_1"), ("AISLE_1", "B1")],
+    "aisle_2": [("T2", "AISLE_2"), ("AISLE_2", "B2")],
+    "aisle_3": [("T3", "AISLE_3"), ("AISLE_3", "B3")],
+    "aisle_4": [("T4", "AISLE_4"), ("AISLE_4", "B4")],
+    "wh_door": [("WH_OUT", "WH_IN")],
+    "gh_north": [("GH_N_OUT", "GH_N_IN")],
+    "gh_south": [("GH_S_OUT", "GH_S_IN")],
+    "west_lane": [("O_NW", "O_W"), ("O_W", "O_SW")],
+    "east_lane": [("O_NE", "O_E"), ("O_E", "O_SE"), ("O_SE", "O_S"), ("O_S", "R_S")],
+}
+WAREHOUSE = ["WH_IN", "WH_W", "WH_TOP", "WH_U1", "WH_U2", "WH_U3", "WH_U4", "WH_C1", "WH_C2", "WH_C3", "WH_E",
+             "DK_R0", "DK_R1", "DK_R2", "DK_R3", "DK_R4", "DK_M1", "DK_M2", "DK_M3", "DK_M4", "DK_S1", "DK_S2", "DK_S3",
+             "WH_LOAD_A", "WH_LOAD_1", "WH_LOAD_2", "WH_LOAD_3", "WH_LOAD_B"]
+NODE_ZONE = {"AISLE_1": "aisle_1", "AISLE_2": "aisle_2", "AISLE_3": "aisle_3", "AISLE_4": "aisle_4",
+             "O_W": "west_lane", "O_E": "east_lane", "O_SE": "east_lane", "O_S": "east_lane",
+             # 창고는 출입구 하나짜리 막다른 공간 → 안에 동시에 2대까지만 (넘치면 서로 꽉 막힘)
+             **{n: "warehouse" for n in WAREHOUSE}}
+ZONE_CAPACITY = {"warehouse": 2}      # 나머지 구역은 1대
+
+
+def load_testbed(path: str | Path = DEFAULT_GRAPH) -> tuple[NavGraph, dict]:
+    data = json.loads(Path(path).read_text(encoding="utf-8"))
+    g = NavGraph()
+    kinds = {l["id"]: ("charger" if "charger" in l["uses"] else "stop") for l in data["locations"] if not l["id"].startswith("P_")}
+    kinds.update({n: "dock" for n in data.get("docks", [])})
+    if "zones" in data:      # 그래프 JSON 의 zones 우선
+        zd = data["zones"]
+        zones = {z: [tuple(e) for e in v.get("edges", [])] for z, v in zd.items()}
+        node_zone = {n: z for z, v in zd.items() for n in v.get("nodes", [])}
+        g.zone_capacity = {z: int(v.get("capacity", 1)) for z, v in zd.items()}
+    else:
+        zones, node_zone, g.zone_capacity = ZONES, NODE_ZONE, dict(ZONE_CAPACITY)
+    for nid, (x, y) in data["nodes"].items():
+        g.add_node(nid, x, y, kinds.get(nid, "waypoint"), node_zone.get(nid))
+    ez = {frozenset(e): z for z, es in zones.items() for e in es}
+    for a, b in data["edges"]:
+        g.add_edge(a, b, ez.get(frozenset((a, b))))
+    for a, b in data.get("oneway", []):
+        g.add_edge(a, b, ez.get(frozenset((a, b))), oneway=True)
+    g.wait = set(data.get("wait_nodes", []))
+    g.no_shadow = set(data.get("no_shadow", []))
+    g.area = {n: a for a, ns in data.get("areas", {}).items() for n in ns}
+    return g, data
