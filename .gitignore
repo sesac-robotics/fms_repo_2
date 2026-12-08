@@ -218,3 +218,10 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# FarmMate
+install/
+log/
+Deploy/run/
+*.db
+*.jsonl
