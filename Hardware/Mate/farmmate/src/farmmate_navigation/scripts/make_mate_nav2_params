@@ -1,0 +1,30 @@
+#!/usr/bin/env python3
+"""Nav2 설정(yaml) → 네임스페이스(mate1~4)에서도 먹는 복사본 만들기. 원본은 고치지 않는다.
+
+바꾸는 것 두 가지 (2026-12-01 Jazzy Docker 에서 시험):
+  1) 맨 앞 노드 이름 키 `amcl:` → `/**/amcl:`
+     (이름만 적은 키는 /mate2/amcl 같은 네임스페이스 안 노드에 적용되지 않음)
+  2) costmap 의 `topic: /scan` → `topic: /mate2/scan`
+     (`topic: scan` 으로 두면 /mate2/local_costmap/scan 을 들어서 라이다를 못 봄)
+
+사용 (보통은 start_mate.sh 가 알아서 부름):
+  python3 make_mate_nav2_params.py <원본 yaml> <만들 파일> <이름>
+  예) python3 make_mate_nav2_params.py ~/nav2_w25_real.yaml /tmp/nav2_mate2.yaml mate2
+"""
+import re
+import sys
+
+if len(sys.argv) != 4:
+    sys.exit(__doc__)
+src, dst, ns = sys.argv[1], sys.argv[2], sys.argv[3].strip('/')
+out, scans, keys = [], 0, 0
+for line in open(src, encoding='utf-8'):
+    m = re.match(r'^([A-Za-z_][A-Za-z0-9_]*):(\s*(#.*)?)$', line.rstrip('\n'))
+    if m:                                   # 들여쓰기 없는 노드 이름 키
+        line = f'/**/{m.group(1)}:{m.group(2)}\n'
+        keys += 1
+    line, n = re.subn(r'^(\s+topic:\s*)["\']?(?:/mate\d+/|/)?scan["\']?(\s*(#.*)?)$', rf'\g<1>/{ns}/scan\2', line.rstrip('\n'))
+    scans += n
+    out.append(line.rstrip('\n') + '\n')
+open(dst, 'w', encoding='utf-8').writelines(out)
+print(f'[farmmate] Nav2 설정 {dst} (노드 {keys}개, 라이다 토픽 {scans}곳 → /{ns}/scan)')

@@ -1,0 +1,12 @@
+# [MK] 도킹 — FM → 로봇, /mate{N}/dock. FM 은 시작(goal 수락)과 완료(result)만 안다
+# 칸을 찾고 맞추는 방법(카메라)은 로봇이 알아서 한다
+uint8 IN=1                         # 칸에 들어가기
+uint8 OUT=2                        # 칸에서 나오기
+
+uint8   robot_id
+uint8   direction                  # IN · OUT
+string  slot_id                    # 칸 이름 (WH_LOAD_1, DK_S1 …)
+---
+bool    success                    # 끝났으면 true
+string  message                    # 실패 이유 (성공이면 "")
+---

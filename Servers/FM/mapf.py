@@ -1,0 +1,197 @@
+"""MAPF: CBS (시공간 A*) 로 여러 로봇 경로를 미리 계획 (FM_PLANNER=mapf). 자세한 것은 README.md"""
+from __future__ import annotations
+
+import heapq
+import itertools
+import time
+from dataclasses import dataclass, field
+
+TMAX = 300            # 계획 길이 한도 (step)
+NODE_LIMIT = 5000     # CBS 갈래 한도
+TIME_LIMIT = 0.5      # 계획 시간 한도 (s). 넘으면 계획 없이 예약 방식으로
+
+
+@dataclass
+class Agent:
+    rid: int
+    start: str
+    goal: str
+    prefix: list[str] = field(default_factory=list)   # 이미 보낸 노드 (바꿀 수 없음)
+    fixed: bool = False                                # 서 있는 로봇 (상하차 대기 · 충전 등): 그 자리에 계속
+
+
+class Plan:
+    """CBS 결과 → 로봇별 노드 순서(seq) + 노드 · 구역별 통과 순서."""
+
+    def __init__(self, g, timed: dict[int, list[str]], fixed: set[int]):
+        self.g, self.timed, self.fixed = g, timed, fixed
+        self.seq, self.idx_at = {}, {}               # seq: 노드 순서 · idx_at: 시각별 위치
+        for rid, p in timed.items():
+            s, ix = [p[0]], [0]
+            for n in p[1:]:
+                if n != s[-1]:
+                    s.append(n)
+                ix.append(len(s) - 1)
+            self.seq[rid], self.idx_at[rid] = s, ix
+        # 노드 방문: node → [(t, rid, seq idx)]
+        self.visits: dict[str, list] = {}
+        for rid, p in timed.items():
+            for t, n in enumerate(p):
+                if t == 0 or n != p[t - 1]:
+                    self.visits.setdefault(n, []).append((t, rid, self.idx_at[rid][t]))
+        # 구역 머묾: zone → [(t_in, rid, idx_in, idx_out)]
+        self.zone_stays: dict[str, list] = {}
+        for rid, p in timed.items():
+            cur = {}
+            for t in range(len(p) + 1):
+                occ = occupied(g, p, t) if t < len(p) else set()
+                for z in list(cur):
+                    if z not in occ:
+                        t_in, i_in = cur.pop(z)
+                        self.zone_stays.setdefault(z, []).append((t_in, rid, i_in, self.idx_at[rid][t] if t < len(p) else None))
+                for z in occ:
+                    if z not in cur:
+                        cur[z] = (t, self.idx_at[rid][t])
+
+    def length(self, rid):
+        return self.g.path_length(self.seq[rid])
+
+    def my_visit(self, rid, idx):
+        """rid 의 seq idx 방문이 계획상 몇 step 에 시작하나"""
+        return self.idx_at[rid].index(idx)
+
+    def order_block(self, rid: int, idx: int, frm: str, to: str, progress: dict[int, int]) -> int | None:
+        """rid 가 seq[idx] (= to) 로 들어가도 되나? 계획상 먼저 지나갈 로봇이 아직 안 지났으면 그 로봇 id."""
+        t_me = self.my_visit(rid, idx)
+        for t, o, oi in self.visits.get(to, []):
+            if o != rid and t < t_me and o in progress and progress[o] <= oi:
+                return o                             # o 가 아직 to 를 안 지남 (지금 to 에 있거나 오기 전)
+        zones = {z for z in (self.g.nodes[to].zone, self.g.zone_of_edge(frm, to)) if z}
+        zones -= {self.g.nodes[frm].zone}             # 이미 그 구역 안이면 들어가는 게 아님
+        for z in zones:
+            for t, o, oi, oo in self.zone_stays.get(z, []):
+                if o != rid and t < t_me and o in progress and (oo is None or progress[o] < oo):
+                    return o                         # o 가 먼저 그 구역을 쓰고 아직 안 나옴
+        return None
+
+
+def occupied(g, p, t):
+    """t 에 차지하는 구역들: 지금 노드의 구역 + 다음 칸으로 가는 간선의 구역"""
+    n = p[min(t, len(p) - 1)]
+    zs = {g.nodes[n].zone}
+    if t + 1 < len(p) and p[t + 1] != n:
+        zs.add(g.zone_of_edge(n, p[t + 1]))
+    return zs - {None}
+
+
+class CBS:
+    def __init__(self, g):
+        self.g = g
+        self._h: dict[str, dict[str, int]] = {}
+
+    def _hops(self, goal):
+        if goal not in self._h:
+            d, q = {goal: 0}, [goal]
+            for u in q:
+                for v in self.g.adj[u]:
+                    if v not in d:
+                        d[v] = d[u] + 1
+                        q.append(v)
+            self._h[goal] = d
+        return self._h[goal]
+
+    def _search(self, a: Agent, cons: set) -> list[str] | None:
+        """시공간 A*. cons: ('v', node, t) · ('e', u, v, t) · ('z', zone, t). prefix 는 그대로 두고 그 뒤를 계획."""
+        g = self.g
+        pre = [a.start] + a.prefix
+        for t, n in enumerate(pre):                    # prefix 가 금지에 걸리면 이 갈래는 불가
+            if ('v', n, t) in cons or any(('z', z, t) in cons for z in occupied(g, pre, t)):
+                return None
+            if t and ('e', pre[t - 1], n, t - 1) in cons:
+                return None
+        if a.fixed:                                    # 서 있는 로봇은 못 움직임: 금지가 붙으면 이 갈래는 불가
+            return None if cons else pre
+        t0, s = len(pre) - 1, pre[-1]
+        h = self._hops(a.goal)
+        ok_area = {g.area.get(a.start), g.area.get(a.goal)}
+        last_goal = max([c[2] for c in cons if c[0] == 'v' and c[1] == a.goal] +
+                        [c[2] for c in cons if c[0] == 'z' and c[1] == g.nodes[a.goal].zone] + [-1])
+        openq = [(t0 + h.get(s, 99), t0, s)]
+        came = {(s, t0): None}
+        while openq:
+            _, t, u = heapq.heappop(openq)
+            if u == a.goal and t > last_goal:
+                path, k = [], (u, t)
+                while k:
+                    path.append(k[0])
+                    k = came[k]
+                return pre[:-1] + path[::-1]
+            if t >= TMAX:
+                continue
+            for v in list(g.adj[u]) + [u]:
+                if v != u and v in g.area and g.area[v] not in ok_area:
+                    continue                           # 재배지 · 창고 안: 일 있을 때만
+                if (v, t + 1) in came or ('v', v, t + 1) in cons or ('e', u, v, t) in cons:
+                    continue
+                zt = {g.nodes[u].zone, g.zone_of_edge(u, v) if v != u else None} - {None}
+                if any(('z', z, t) in cons for z in zt) or ('z', g.nodes[v].zone, t + 1) in cons:
+                    continue
+                came[(v, t + 1)] = (u, t)
+                heapq.heappush(openq, (t + 1 + h.get(v, 99), t + 1, v))
+        return None
+
+    @staticmethod
+    def _at(p, t):
+        return p[min(t, len(p) - 1)]
+
+    def _conflict(self, paths: dict[int, list[str]]):
+        g, ids = self.g, sorted(paths)
+        T = max(len(p) for p in paths.values())
+        for t in range(T):
+            for i, j in itertools.combinations(ids, 2):
+                pi, pj = paths[i], paths[j]
+                a, b = self._at(pi, t), self._at(pj, t)
+                if a == b:
+                    return i, j, ('v', a, t), ('v', a, t)
+                a1, b1 = self._at(pi, t + 1), self._at(pj, t + 1)
+                if t + 1 < T and a == b1 and b == a1 and a != b:
+                    return i, j, ('e', a, a1, t), ('e', b, b1, t)
+                zi, zj = occupied(g, pi, t), occupied(g, pj, t)
+                for z in zi & zj:
+                    if g.zone_capacity.get(z, 1) <= 1:
+                        return i, j, ('z', z, t), ('z', z, t)
+        return None
+
+    def solve(self, agents: list[Agent]) -> tuple[dict[int, list[str]] | None, dict]:
+        t_start = time.perf_counter()
+        by = {a.rid: a for a in agents}
+        cons = {a.rid: frozenset() for a in agents}
+        paths = {}
+        for a in agents:
+            p = self._search(a, set())
+            if p is None:
+                return None, {"why": f"mate{a.rid} 길 없음", "nodes": 0, "ms": 0}
+            paths[a.rid] = p
+        cost = lambda ps: sum(len(p) for p in ps.values())
+        tie = itertools.count()
+        openq = [(cost(paths), next(tie), cons, paths)]
+        n = 0
+        while openq:
+            if n >= NODE_LIMIT or time.perf_counter() - t_start > TIME_LIMIT:
+                return None, {"why": "시간 초과", "nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1)}
+            _, _, cons, paths = heapq.heappop(openq)
+            n += 1
+            c = self._conflict(paths)
+            if c is None:
+                return paths, {"nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1), "steps": cost(paths)}
+            i, j, ci, cj = c
+            for who, cc in ((i, ci), (j, cj)):
+                nc = dict(cons)
+                nc[who] = cons[who] | {cc}
+                p = self._search(by[who], set(nc[who]))
+                if p is None:
+                    continue
+                np_ = dict(paths)
+                np_[who] = p
+                heapq.heappush(openq, (cost(np_), next(tie), nc, np_))
+        return None, {"why": "충돌 없는 계획 없음", "nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1)}
