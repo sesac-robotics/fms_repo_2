@@ -1,0 +1,14 @@
+# fruits 플러그인 추적 설정: BoT-SORT + 카메라 움직임 보정(GMC, 희소 광류). 주행 중 화면 전체가 흘러도 같은 딸기를 이어 줌
+# 시험(선반 주행 흉내 영상, 기준 약 30개): ByteTrack 5fps 표시 41%·누적 14개 / BoT-SORT 5fps 89%·23개 / 10fps 93%·26개
+tracker_type: botsort
+track_high_thresh: 0.25
+track_low_thresh: 0.1
+new_track_thresh: 0.25
+track_buffer: 30
+match_thresh: 0.8
+fuse_score: True
+gmc_method: sparseOptFlow
+proximity_thresh: 0.5
+appearance_thresh: 0.8
+with_reid: False
+model: auto
