@@ -1,0 +1,17 @@
+# Operator-estimated upward25degree candidate against actual retained rays
+
+Operator estimate elevation+25deg, instrument/contact reference/uncertainty UNKNOWN. This is not measured extrinsic. Read and cross-checked both W1 on_device_mount_tilt_review.md and on_device_up25_candidate_math.md. No device or model run, no operating TF/K/D edits.
+
+Exact pivot composition target_from_source column convention: Tbase_camera=Trans(.020,0,.0495)*Ry(-25deg)*Trans(.015,0,-.0121). Positive body+Y Euler pitch points forward DOWN, so physical upward estimate uses negative Euler pitch. Candidate camera origin becomes[.038708297772612206,0,.044872949702967034]m, not nominal[.035,0,.0374]. Existing recorded scan basez.097 and yawpi preserved. Candidate optical=O*inverse(Tbase_camera)*Tbase_scan; O=(-bodyy,-bodyz,bodyx) once. No appended flip or held-fixed-center approximation.
+
+Audit source monitoring/audit_tilt_candidate.py SHA256ef9b9fe423c157083496da2254a069df5aa51662eb4b54b30362f305923ed3ed. Actual projection artifact SHAa4af0c80c23a745e4bdf27c1bc28a4b79141c2b0d33dcf1a6f6e448130273346,841rows/75623retained point pairs, syncfalse841 and physical_verifiedfalse remain unchanged. Executed pure arithmetic once at the single requested25degree candidate; no sweep/fitting.
+
+Nominal0: retained points u5.794..636.537,v205.729084795..249.632889170;0 intersections with persisted ROI[121.619937695,418.257261411,339.937694704,472.033195021]. Candidate25: retained points u-27.376659558..685.896467190,v494.753544777..541.393935121;0 intersections, all below480height. Values outside image are retained as diagnostic, not clipped to fabricate overlap.
+
+Descriptive near-forward bin1.3<=base_x<=1.5m, not a pass threshold:7695retained points. Nominalv234.794970038..238.001096500 becomes candidatev517.299248661..522.239395563; candidateu85.386283633..334.727887843. Thus candidate upward pitch changes vertical direction correctly but25degrees overshoots marker bottom472.033 by45.266pixels even at the top of this near bin. No adjusted angle is inferred or searched.
+
+Scope caveat: the input contains only points retained by nominal projection/filtering, not the full original LaserScan. Candidate zero intersection applies to THESE retained rays and does not establish zero candidate intersection for omitted raw rays or a current synchronized scene. The camera image was frozen and paired latest scans syncfalse. No candidate range/sign/calibration acceptance follows.
+
+Interpretation: upward direction is consistent; estimated25degree magnitude does NOT align these data under the exact nominal pivot and current K/D assumptions. This conditionally contradicts25degrees as a sufficient numerical correction, not necessarily the physical upward observation. Unknown raw hvflip/crop calibration lineage, optical-to-contacted-surface relation, real mount pivot after movement, roll/yaw and marker position remain confounders. No arbitrary flip correction or numeric uncertainty added.
+
+One physical confirmation needed next: measure actual optical-forward elevation relative to the defined base/horizontal reference, naming the contacted surface and its verified optical-axis relationship and instrument uncertainty. Verify the real bracket pivot/offset matches the source when reporting that measurement; if not, source composition cannot represent physical pose. Then use one fresh held-out marker correspondence under supported time/geometry gates; do not fit prior ROI or enable TF/static changes. Calibration file unchanged; all control range/bearing remain null.

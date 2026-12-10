@@ -1,0 +1,19 @@
+# Exact owned-frame marker ROI/projection export
+
+W1 source closure only; W3 sole executor, no W1 device/model run. Preserve existing assembly.run epoch fence, injected simultaneous_controller, exclusive camera takeover and exact rollback. No alternative launcher. Changed own assembly.py/local_range_hook.py only.
+
+Existing owned raw frame branch calls W3 `confirm_roi(frame, phase=..., frame_sequence=raw_metadata['frame_id'], output=...)` by explicit module path, once for each requested center/left phase. It uses exact transient image and matching metadata, never person detector bbox; marker mode skips Net loading/detection entirely and emits invalid/no-target/null-range control diagnostics. Operator GUI confirmation remains mandatory, cancellation fails/cleans capture; no silent headless ROI or image saving. Moving frames require coordinator phase discipline; phase changes occur only on new explicit request.
+
+Exact new CLI suffix to W3's existing reviewed takeover assembly command:
+
+```sh
+--marker-roi-module /home/pinky/pf-v2-controller-1207/marker_roi.py --marker-phase-request /home/pinky/pf-v2-controller-1207/marker-phase-request.json
+```
+
+Equivalent producer JSON keys are those paths under marker_roi_module/marker_phase_request. Existing range_route_module/local_range_config/capture_module and all takeover/controller configuration remain unchanged. W3 must stage the two changed W1 files and its actual marker_roi.py at the named path; W1 did not stage on device. Coordinator initializes phase request with `{"phase":"center"}`, later explicitly replaces with `{"phase":"left"}`. Saved numeric confirmation files marker-roi-center.json/marker-roi-left.json and marker-projections.jsonl live in existing fresh assembly output. No threshold/calibration edits, guessed coordinates or alternate acquisition.
+
+LocalRangeHook.marker_projection exports existing Fusion.calibration.project(scan,camera_from_scan,base_from_scan) output using paired Projection.index/Projection.pixel/Projection.base rows, not a recomputed transform. It includes scan index, pixel and baseXY, current camera/base matrices, representative-time TF lookup basis, scan stamp/receipt/age, exact frame/source owner, calibration hash and actual crop/flip/config. Export occurs even when physical calibration false so geometry can be falsified, while control range remains null. For unmapped raw sensor clock it uses latest buffered scan explicitly labeled diagnostic-not-synchronized, sensor_sync_valid=false and exact clock rejection reason; it never fabricates match or relabels SensorTimestamp. If a genuinely validated mapping exists it calls original Fusion.match and preserves result/delta/reason. Missing scan/TF logs empty projection plus exact rejection. W2 marker_audit correctly refuses numeric residual acceptance for false synchronization; raw pairs remain available for limited falsification, not calibrated range.
+
+Confirmation may block while operator selects; capture retains latest-only slot, but the confirmed image/metadata remains immutable local variables. The exact confirmation-frame export is preserved with operator_confirmation. Subsequent frames retain confirmed phase label and numeric ROI provenance separately. Approximate width0.35m/forward1.40m/relative-left0.15m are user cues, not exact base y/uncertainty. Physical calibration/readiness remain false. No static TF fallback.
+
+CPU AST/import/Projection-field inspection passed after correcting an initial test cwd prefix error; no camera/model initialization. Actual native projection/GUI/runtime synchronization remains W3 validation, not a mock-only success claim. `git diff --check` passed. W3 received direct source/config handoff by reply before this report. Remaining concrete blocker if headless: actual cv2.selectROI display/interaction must be arranged; do not start blind or auto-detect marker. No current W1 lease held.

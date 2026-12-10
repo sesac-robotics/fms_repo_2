@@ -1,0 +1,6 @@
+{
+  "scope": "explicit offline test selection, not evidence of human identity",
+  "initial_bbox_xyxy": [0.49023337, 0.31151276, 0.65395808, 0.93940570],
+  "target_id": 1,
+  "lock_generation": 1
+}
