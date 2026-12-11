@@ -1,0 +1,111 @@
+# move_node.py 설정 — mate4, 새 지도 mate2 (mate2_clean · mate2_aligned_swapped 같은 좌표, 2cm, 2026-12-11)
+#   예전 지도 1208.3edit 용은 move_config_1208.yaml (그대로 둠)
+#   FM 이 보내는 노드 순서(MoveCommand)를 로봇이 어떻게 갈지. FM 그래프 = robot_graph_mate2.json (12-11 받음, 칸 1-1~4-4 · 충전 C1~C4)
+
+bays: ../dock/bays_mate2.yaml    # 칸 좌표 (그래프 slot 이름 1-1~4-4). DOCK_IN slot_id 가 여기 이름이면 라이다 도킹, C1~C4 는 아래 충전 칸 후진 도킹
+
+bay_stage: 0.175                 # 칸 입구 → 칸 앞 Nav2 목표 (m) = 35cm 통로 가운데 (12-11 11시: 0.20 → 0.175)
+#   칸 앞 통로 실측 35cm (사용자 12-11, A·B 둘 다) — 지도는 약 30cm 로 벽이 한쪽 2.5cm 두껍게 그려짐. 지도로 계산 (12-11):
+#   통로를 따라 나란히 선 로봇이 제자리 90° 돌아 바구니를 칸 쪽으로 돌릴 수 있는 곳 = 칸 입구에서 0.18~0.21m (통로 가운데 조금 너머),
+#   그때 벽까지 여유 지도상 2~3cm → 실측 35cm 면 약 2.5cm 더 (통로 가운데 = 입구에서 0.175)
+#   0.15 이하 · 0.25 이상은 회전 중 칸막이나 맞은편 칸에 닿음 (예전 S7~S9 의 0.30 은 이제 쓰면 안 됨)
+#   12-11 FM 시험 (DOCK_IN 1-1): 0.20 지점에 Nav2 가 8.5° 비스듬히 섬 → 도킹 SLIDE 중 맞은편 2-1 칸막이 끝이 로봇 앞 왼쪽 7cm 에 → '앞 막힘' FAIL
+#     → 통로 가운데(0.175)로 + 도착 뒤 통로 방향 정렬(bay_align). 벽을 실측만큼 얇게 한 지도로 0.15~0.20 모두 회전 여유 3cm
+bay_align: true                  # DOCK_IN: 칸 앞 도착 뒤 통로 방향(가까운 쪽)으로 제자리 정렬, 허용 3°
+
+# 충전 칸 C1~C4 (12-11): 그래프 kinds.charger. 칸 노드 = 도킹했을 때 몸 가운데 → base 는 6.5cm 바깥
+#   DOCK_IN  = 접근 노드(CA)에 밖을 보고 Nav2 → 정렬 → 곧게 후진 (방향 ±8°, 옆 5cm 넘게 어긋나면 FAIL)
+#   DOCK_OUT = 지금 방향 기준 CA 쪽으로 곧게만 (Nav2 없음)
+#   CA2~CA4 는 오른쪽 벽까지 10cm → 제자리 정렬은 ±10° 까지만 (넘으면 FAIL). CA1 은 회전 여유 7cm
+charger_turn: {C1: 180}
+
+slots: {}                        # 칸마다 바꿀 것: bay (bays 파일 이름이 slot_id 와 다를 때), stage, out_drive
+#  2-3: {stage: 0.21}            # 계산상 가장 좋은 곳 (2-3 0.21, 2-2·4-1~4-3 0.20, 1-4·4-4 0.18, 나머지 0.19)
+#  그래프 접근 노드(W1~W3, E1~E3 = 통로 가운데)와 칸 앞 0.20 지점은 5~12cm → approach_merge 로 접근 노드 건너뛰고 칸 앞으로 바로
+
+unknown_slot: approach_only      # bays 파일에 없는 칸 (PAD_n, Ln …): 접근 노드까지 Nav2 로 가서 DONE
+
+approach_merge: 0.25             # DOCK_IN: 칸 앞 지점이 마지막 접근 노드에서 25cm 안이면 접근 노드는 건너뛰고 칸 앞으로 바로
+
+graph: robot_graph_mate2.json    # FM 그래프 (켠 직후 '지금 노드' 찾기용). 그래프 frame 'floor' = 지도 좌표 (칸 14개로 비교해 1~2cm 안)
+start_node_radius: 0.15
+
+dock_out_drive: 0.15             # DOCK_OUT: 칸에서 앞으로 나오는 거리 (m). 통로 30cm → 나오면 통로 가운데쯤
+
+nav_timeout: 120
+dock_timeout: 120
+
+# 비전으로 갈 길 — FM 그래프 drive.vision 중 재배지 가로 줄 3개 (F1·F2·F3) × 양방향 (12-11)
+#   실물 (사용자 12-11 10:17): 재배지 벽 모두 흰 벽, 베드 길이 약 1.12m (설계 1.10, 지도 x 0.36~1.48), 베드 끝 ↔ 바깥 벽 약 35cm
+#   비전 = 베드 옆 줄 안쪽만: 베드 끝에서 15cm 안쪽(x 0.51 · 1.33)부터 F*M 까지 (12-09 run 17: 벽이 끝나는 곳에서 AVOID/PASS 로 틀어짐)
+#   모서리·세로 통로(F1W–F2W–F3W, F1E–F2E–F3E)는 Nav2: 노드 위 제자리 90° 회전은 여유 0cm (지도 벽을 실측만큼 2cm 얇게 해도),
+#     회전 반경 0.18 앞뒤 호(Nav2 Smac Reeds-Shepp 식)로는 모서리 7구간 모두 지나감 (12-11 지도 계산). F1W·F1E·F3W 노드에 서는 자세는 여유 0~1cm → 실물에서 먼저 볼 것
+#   줄 가운데 y (지도): F1 2.545 · F2 2.21 · F3 1.86 (그래프 노드 y 2.53 · 2.17 · 1.85 와 1~4cm)
+#   ※ 실물 미시험. 처음엔 한 줄씩 (예: MOVE [F1M] → [F1W]) 확인
+vision_edges:
+  - from: F1W
+    to: F1M
+    end_nav: false
+    segments:
+      - {type: nav, name: F1 서쪽 입구, x: 0.51, y: 2.545, yaw: 0, timeout: 60}
+      - {type: align, name: F1 정렬, yaw: 0, tol: 3}
+      - {type: vision, name: F1 동쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F1M
+    to: F1W
+    segments:
+      - {type: vision, name: F1 서쪽으로, exit: [0.51, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F1M
+    to: F1E
+    segments:
+      - {type: vision, name: F1 동쪽으로, exit: [1.33, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F1E
+    to: F1M
+    end_nav: false
+    segments:
+      - {type: nav, name: F1 동쪽 입구, x: 1.33, y: 2.545, yaw: 180, timeout: 60}
+      - {type: align, name: F1 정렬, yaw: 180, tol: 3}
+      - {type: vision, name: F1 서쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F2W
+    to: F2M
+    end_nav: false
+    segments:
+      - {type: nav, name: F2 서쪽 입구, x: 0.51, y: 2.21, yaw: 0, timeout: 60}
+      - {type: align, name: F2 정렬, yaw: 0, tol: 3}
+      - {type: vision, name: F2 동쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F2M
+    to: F2W
+    segments:
+      - {type: vision, name: F2 서쪽으로, exit: [0.51, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F2M
+    to: F2E
+    segments:
+      - {type: vision, name: F2 동쪽으로, exit: [1.33, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F2E
+    to: F2M
+    end_nav: false
+    segments:
+      - {type: nav, name: F2 동쪽 입구, x: 1.33, y: 2.21, yaw: 180, timeout: 60}
+      - {type: align, name: F2 정렬, yaw: 180, tol: 3}
+      - {type: vision, name: F2 서쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F3W
+    to: F3M
+    end_nav: false
+    segments:
+      - {type: nav, name: F3 서쪽 입구, x: 0.51, y: 1.86, yaw: 0, timeout: 60}
+      - {type: align, name: F3 정렬, yaw: 0, tol: 3}
+      - {type: vision, name: F3 동쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F3M
+    to: F3W
+    segments:
+      - {type: vision, name: F3 서쪽으로, exit: [0.51, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F3M
+    to: F3E
+    segments:
+      - {type: vision, name: F3 동쪽으로, exit: [1.33, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+  - from: F3E
+    to: F3M
+    end_nav: false
+    segments:
+      - {type: nav, name: F3 동쪽 입구, x: 1.33, y: 1.86, yaw: 180, timeout: 60}
+      - {type: align, name: F3 정렬, yaw: 180, tol: 3}
+      - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}

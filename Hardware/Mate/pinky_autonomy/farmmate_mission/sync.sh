@@ -1,0 +1,23 @@
+#!/bin/bash
+# 원본 (dock/ · operator/) → 이 패키지 lib/ · config/ 로 복사. 원본을 고친 뒤 한 번 돌리고 다시 빌드.
+#   저장소 안에서:  bash Hardware/Mate/pinky_autonomy/farmmate_mission/sync.sh   (원본 = 옆의 ../dock, ../operator)
+#   다른 곳에서:    PINKY_PRO=~/pinky_pro bash sync.sh
+# lib/ 는 손으로 고치지 말 것 (다음 sync 때 덮어씀)
+set -e
+HERE="$(cd "$(dirname "$(readlink -f "$0")")" && pwd)"
+if [ -n "$PINKY_PRO" ]; then SRC="$PINKY_PRO"
+elif [ -d "$HERE/../dock" ] && [ -d "$HERE/../operator" ]; then SRC="$(cd "$HERE/.." && pwd)"
+else SRC="$HOME/pinky_pro"; fi
+echo "원본: $SRC"
+LIB="$HERE/farmmate_mission/lib"
+mkdir -p "$LIB" "$HERE/config"
+touch "$LIB/__init__.py"
+for f in bay_map dock dock_ctrl dock_draw dock_search dock_targets lane_plan park_core scan_geom sdock_core vdock_core; do
+  cp "$SRC/dock/$f.py" "$LIB/"; done
+for f in orch_core orchestrator move_core move_node pose_set fm_sim; do cp "$SRC/operator/$f.py" "$LIB/"; done
+cp "$SRC/dock/bays.yaml" "$SRC/dock/bays_mate2.yaml" "$HERE/config/"
+cp "$SRC"/operator/robot_graph_*.json "$HERE/config/"
+# move_config*.yaml 은 bays 경로만 다름 (../dock/<파일> → <파일>, 패키지에선 같은 config/ 폴더)
+for c in "$SRC"/operator/move_config*.yaml; do
+  sed 's|^bays: \.\./dock/|bays: |' "$c" > "$HERE/config/$(basename "$c")"; done
+echo "복사 끝 → 다시 빌드: colcon build --symlink-install --packages-select farmmate_mission"

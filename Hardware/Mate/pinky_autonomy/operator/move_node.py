@@ -1,0 +1,239 @@
+#!/usr/bin/env python3
+"""
+[PC 또는 로봇] 관제(FM) move_cmd 받는 노드 (2026-12-09) — FM 문서 'move_cmd_test.md' 의 '로봇 파트가 만드는 노드'
+
+  구독  /<ns>/move_cmd    farmmate_msgs/MoveCommand  (FM → 로봇, Reliable)
+  발행  /<ns>/move_status farmmate_msgs/MoveStatus   (로봇 → FM, Reliable)
+  실행  move_core.py (MoveCommand → 오케스트레이터 구간) + orchestrator.py 의 RosIO (Nav2 · 비전 · 도킹 · TF)
+
+미리 띄울 것 (오늘 S8 성공 때와 같음):
+  로봇: ~/mate4/start.sh · 카메라 · 비전 노드(path_follow_onboard.py --cmd-topic /mate4/cmd_vel --scan-topic /mate4/scan)
+  PC:   cd ~/pinky_pro/dock && python3 dock.py --target bay --remote --ns mate4 --corridor 40 --scan-timeout 0.8
+  메시지: farmmate_msgs (MoveCommand · MoveStatus 포함, fms_repo_2 fms 브랜치 3f43c1b) 를 빌드해 source
+
+사용법:
+  python3 move_node.py --ns mate4 --check     # 연결 확인 (TF · Nav2 · 비전 · 도킹 노드)
+  python3 move_node.py --ns mate4            # FM 명령 기다림 (Ctrl+C 로 멈추고 종료)
+  설정: move_config.yaml (칸 · 비전 길). 기록: move_trace/run_XX.csv (0.1초마다), move_events.csv (보고)
+"""
+import argparse
+import csv
+import math
+import os
+import re
+import signal
+import threading
+import time
+from datetime import datetime
+
+import rclpy
+from farmmate_msgs.msg import MoveCommand, MoveStatus
+from rclpy.executors import SingleThreadedExecutor
+from rclpy.qos import QoSProfile, ReliabilityPolicy
+
+import move_core as mc
+import orchestrator as orch
+from orchestrator import NAV_STATUS, RosIO
+
+RELIABLE = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+
+
+class MoveIO(RosIO):
+    """RosIO + move_cmd/move_status. Nav2 목표마다 번호를 매겨, 새 목표로 바뀐(선점된) 앞 목표의 결과는 무시"""
+
+    def __init__(self, map_frame, base_frame, cmd_topic, ns, robot_id):
+        super().__init__(map_frame, base_frame, cmd_topic, sim=False, ns=ns)
+        self.robot_id = robot_id
+        self.goal_no = 0
+        self.cmd_lock = threading.Lock()
+        self.cmd_queue = []
+        self.create_subscription(MoveCommand, f'{self.pre}/move_cmd', self._on_move_cmd, RELIABLE)
+        self.status_pub = self.create_publisher(MoveStatus, f'{self.pre}/move_status', RELIABLE)
+        # 경유 지점은 서지 않고 지나가기 (12-11): NavigateThroughPoses. 피드백 number_of_poses_remaining → 경유 PASSED
+        from nav2_msgs.action import NavigateThroughPoses
+        from rclpy.action import ActionClient
+        self.navt = ActionClient(self, NavigateThroughPoses,
+                                 f'{self.pre}/navigate_through_poses' if ns else 'navigate_through_poses')
+        self.remaining = None
+
+    # ---- Nav2 (선점 안전) ----
+    def nav_send(self, x, y, yaw):
+        from nav2_msgs.action import NavigateToPose
+        g = NavigateToPose.Goal()
+        g.pose.header.frame_id = self.map_frame
+        g.pose.header.stamp = self.get_clock().now().to_msg()
+        g.pose.pose.position.x, g.pose.pose.position.y = float(x), float(y)
+        g.pose.pose.orientation.z = math.sin(yaw / 2.0)
+        g.pose.pose.orientation.w = math.cos(yaw / 2.0)
+        with self.lock:
+            self.goal_no += 1
+            no = self.goal_no
+            self.nav_state, self.goal_handle = 'PENDING', None
+        self.nav.send_goal_async(g).add_done_callback(lambda fut, no=no: self._on_goal_no(fut, no))
+
+    def nav_ready(self, through=False):
+        return self.navt.server_is_ready() if through else self.nav.server_is_ready()
+
+    def nav_send_through(self, poses):
+        """poses = [(x, y, yaw), ...] — 앞 것들은 지나가고 마지막에 섬. 앞 목표가 NavigateToPose 면 먼저 취소해야 함 (move_core 가 지킴)"""
+        from geometry_msgs.msg import PoseStamped
+        from nav2_msgs.action import NavigateThroughPoses
+        g = NavigateThroughPoses.Goal()
+        stamp = self.get_clock().now().to_msg()
+        for x, y, yaw in poses:
+            ps = PoseStamped()
+            ps.header.frame_id, ps.header.stamp = self.map_frame, stamp
+            ps.pose.position.x, ps.pose.position.y = float(x), float(y)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+            (g.poses.goals if hasattr(g.poses, 'goals') else g.poses).append(ps)   # Jazzy: PoseStamped[] / Kilted~: nav_msgs/Goals
+        with self.lock:
+            self.goal_no += 1
+            no = self.goal_no
+            self.nav_state, self.goal_handle, self.remaining = 'PENDING', None, len(poses)
+        self.navt.send_goal_async(g, feedback_callback=lambda fb, no=no: self._on_fb_no(fb, no)).add_done_callback(
+            lambda fut, no=no: self._on_goal_no(fut, no))
+
+    def _on_fb_no(self, fb, no):
+        with self.lock:
+            if no == self.goal_no:
+                self.remaining = int(fb.feedback.number_of_poses_remaining)
+
+    def nav_remaining(self):
+        with self.lock:
+            return self.remaining
+
+    def _on_goal_no(self, fut, no):
+        gh = fut.result()
+        with self.lock:
+            if no != self.goal_no:
+                return                                   # 이미 새 목표를 보냄 (Nav2 가 이 목표를 선점으로 끝냄)
+            if not gh.accepted:
+                self.nav_state = 'REJECTED'
+                return
+            self.goal_handle, self.nav_state = gh, 'ACTIVE'
+        gh.get_result_async().add_done_callback(lambda f, no=no: self._on_result_no(f, no))
+
+    def _on_result_no(self, fut, no):
+        st = fut.result().status
+        with self.lock:
+            if no == self.goal_no:
+                self.nav_state = NAV_STATUS.get(st, f'STATUS_{st}')
+
+    # ---- FM ----
+    def _on_move_cmd(self, m):
+        with self.cmd_lock:
+            self.cmd_queue.append(mc.Cmd.from_msg(m))
+
+    def take_cmds(self):
+        with self.cmd_lock:
+            q, self.cmd_queue = self.cmd_queue, []
+        return q
+
+    def send_status(self, state, cmd_no, node, message):
+        m = MoveStatus()
+        m.robot_id, m.cmd_no, m.state = int(self.robot_id), int(cmd_no), int(state)
+        m.node, m.message = str(node), str(message)[:200]
+        m.stamp = self.get_clock().now().to_msg()
+        self.status_pub.publish(m)
+
+
+def next_run_id(trace_dir):
+    os.makedirs(trace_dir, exist_ok=True)
+    n = 1
+    while os.path.exists(os.path.join(trace_dir, f'run_{n:02d}.csv')):
+        n += 1
+    return n
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('--ns', required=True, help='로봇 이름표 (mate4)')
+    ap.add_argument('--robot-id', type=int, default=0, help='기본: 이름표의 숫자 (mate4 → 4)')
+    ap.add_argument('--config', default=os.path.join(os.path.dirname(os.path.abspath(__file__)), 'move_config.yaml'))
+    ap.add_argument('--check', action='store_true', help='연결 확인만 하고 종료')
+    ap.add_argument('--rate', type=float, default=10.0)
+    ap.add_argument('--map-frame', default='map')
+    ap.add_argument('--base-frame', default='base_footprint')
+    ap.add_argument('--trace-dir', default='move_trace')
+    args = ap.parse_args()
+    rid = args.robot_id or int((re.findall(r'\d+', args.ns) or ['0'])[-1])
+    if not 1 <= rid <= 255:
+        raise SystemExit('robot_id 를 알 수 없음: --robot-id 를 주세요')
+
+    cfg, bays = mc.load_config(args.config)       # 설정 오타는 ROS 켜기 전에 바로 에러
+    print(f'설정 {args.config}: 칸 {len(bays or {})}개, 비전 길 {len(cfg["vision_edges"])}개, '
+          f'robot_id {rid}, /{args.ns}/move_cmd → /{args.ns}/move_status')
+    for (a, b) in cfg['vision_edges']:
+        print(f'  비전 길 {a} → {b}')
+
+    rclpy.init()
+    io = MoveIO(args.map_frame, args.base_frame, f'/{args.ns}/cmd_vel', args.ns, rid)
+    executor = SingleThreadedExecutor()
+    executor.add_node(io)
+    spin = threading.Thread(target=executor.spin, daemon=True)
+    spin.start()
+    stop_flag = threading.Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
+    runner = mc.MoveRunner(cfg, bays, robot_id=rid)
+    try:
+        orch.check_needs.update(vision=bool(cfg['vision_edges']), dock=True, bay=True)
+        ok = orch.check(io, timeout=5.0 if args.check else 3.0)
+        if args.check:
+            print('준비 완료' if ok else '빠진 것이 있음')
+            return
+        if not ok:
+            print('[주의] 빠진 것이 있음 — 그 기능이 필요한 명령은 FAILED 로 보고됨')
+
+        run_id = next_run_id(args.trace_dir)
+        trace_path = os.path.join(args.trace_dir, f'run_{run_id:02d}.csv')
+        new_ev = not os.path.exists('move_events.csv')
+        io.log(f'FM 명령 기다림 (run {run_id:02d} → {trace_path})')
+        period = 1.0 / args.rate
+        t0 = time.monotonic()
+        with open(trace_path, 'w', newline='') as tf, open('move_events.csv', 'a', newline='') as ef:
+            tw, ew = csv.writer(tf), csv.writer(ef)
+            tw.writerow(['t', 'cmd_no', 'type', 'seg', 'kind', 'name', 'phase', 'x', 'y', 'yaw_deg', 'vision', 'note'])
+            if new_ev:
+                ew.writerow(['time', 'run', 'cmd_no', 'state', 'node', 'message'])
+            while rclpy.ok() and not stop_flag.is_set():
+                now = time.monotonic()
+                for c in io.take_cmds():
+                    if runner.command(io, c, now):
+                        ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', c.cmd_no,
+                                     f'받음 {mc.TYPE_NAME.get(c.type, c.type)}', ' '.join(c.nodes), c.slot_id])
+                runner.tick(io, now)
+                for state, no, node, msg in runner.events:
+                    io.send_status(state, no, node, msg)
+                    io.log(f'→ FM #{no} {mc.STATE_NAME[state]} {node} {msg}'.rstrip())
+                    ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', no, mc.STATE_NAME[state], node, msg])
+                    ef.flush()
+                runner.events.clear()
+                m = runner.mission
+                c = m.cur if m else None
+                io.publish_status(f'#{runner.cmd.cmd_no} {m.status_text()}' if m else 'IDLE')
+                if m is not None:
+                    pose = io.pose()
+                    vt, va = io.vision_status()
+                    tw.writerow([f'{now - t0:.2f}', runner.cmd.cmd_no, mc.TYPE_NAME.get(runner.cmd.type, ''),
+                                 c.idx + 1 if c else '', c.kind if c else '', c.name if c else '', c.phase if c else '',
+                                 *([f'{pose[0]:.3f}', f'{pose[1]:.3f}', f'{math.degrees(pose[2]):.1f}'] if pose else ['', '', '']),
+                                 ' '.join(vt.split()[:2]) if vt and va < 1.0 else '', c.note if c else ''])
+                time.sleep(max(0.0, period - (time.monotonic() - now)))
+    except KeyboardInterrupt:
+        pass
+    finally:
+        runner.stop(io)
+        for _ in range(5):
+            io.vision_enable(False)
+            io.dock_enable(False)
+            io.cmd(0.0, 0.0)
+            time.sleep(0.05)
+        print('\n정지 후 종료')
+        executor.shutdown(timeout_sec=1.0)
+        spin.join(timeout=1.0)
+        io.destroy_node()
+        rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
