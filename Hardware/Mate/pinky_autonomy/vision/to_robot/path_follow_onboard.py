@@ -17,6 +17,7 @@ PC 버전(path_follow_node.py)과 판단 로직은 같음 (path_follow_core.py �
 사용법 (로봇 터미널):
   python3 path_follow_onboard.py --model best.onnx
   python3 path_follow_onboard.py --model best.onnx --v-max 0.1 --max-time 6
+  mate4 (12-09): --cmd-topic /mate4/cmd_vel --scan-topic /mate4/scan (--topic 은 카메라 토픽 이름에 맞춤)
 
 ※ 시작 직후는 항상 정지 상태. PC에서 pc_monitor.py 를 켜고 Space로 주행.
 """
@@ -63,7 +64,7 @@ class Onboard(Node):
 
         self.create_subscription(Image, args.topic, self.on_image, qos_profile_sensor_data)
         if not args.no_scan:
-            self.create_subscription(LaserScan, '/scan', self.on_scan, qos_profile_sensor_data)
+            self.create_subscription(LaserScan, args.scan_topic, self.on_scan, qos_profile_sensor_data)
         self.create_subscription(Bool, '/path_follow/enable', self.on_enable, 10)
         self.cmd_pub = self.create_publisher(Twist, args.cmd_topic, 10)
         self.dbg_pub = self.create_publisher(CompressedImage, '/path_follow/debug/compressed',
@@ -141,6 +142,7 @@ def main():
     ap.add_argument('--topic', default='/camera/image_raw')
     ap.add_argument('--rotate', type=int, default=180, choices=[0, 90, 180, 270])
     ap.add_argument('--cmd-topic', default='/cmd_vel')
+    ap.add_argument('--scan-topic', default='/scan', help='라이다 토픽 (mate4: /mate4/scan, 12-09)')
     ap.add_argument('--conf', type=float, default=0.7,
                     help='ONNX(320)는 벽만 보이는 장면에서 0.51~0.56이 나와 0.5면 오인 → 0.7')
     ap.add_argument('--threads', type=int, default=3, help='onnxruntime 스레드 (코어 1개는 ROS용으로 남김)')
@@ -167,6 +169,8 @@ def main():
     ap.add_argument('--enable-timeout', type=float, default=1.0, help='PC 하트비트가 이 시간 끊기면 정지')
     ap.add_argument('--max-time', type=float, default=0.0, help='주행 시작 후 N초에 자동 정지 (0=끔)')
     ap.add_argument('--debug-hz', type=float, default=5.0, help='디버그 영상 송출 주기')
+    ap.add_argument('--idle-hz', type=float, default=2.0,
+                    help='정지(PAUSED) 중 추론 주기 (12-09: 도킹·Nav2 중 CPU 양보 → /scan 끊김 방지). 0 = 제한 없음')
     args = ap.parse_args()
 
     params = core.Params(v_max=args.v_max, kp=args.kp, kd=args.kd, max_ang=args.max_ang,
@@ -253,6 +257,11 @@ def main():
             if now - last_log > 5.0:
                 last_log = now
                 node.get_logger().info(f'{mode} {state} infer={seg.last_ms:.0f}ms fps={fps:.1f} {ctrl.info}')
+            if not driving and args.idle_hz > 0:
+                # 정지 중엔 천천히 (상태는 계속 보냄 → 오케스트레이터 연결 확인 OK). enable 이 오면 다음 바퀴부터 전속
+                t_end = now + 1.0 / args.idle_hz
+                while time.monotonic() < t_end and not stop_flag.is_set() and not node.snapshot()[4]:
+                    time.sleep(0.02)
     except KeyboardInterrupt:
         pass
     finally:

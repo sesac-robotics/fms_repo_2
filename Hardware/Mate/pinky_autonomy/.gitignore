@@ -30,3 +30,18 @@ vision/yolo11n-seg.pt
 
 # 오프라인 시험 결과 이미지 — offline_test.py 로 다시 만들 수 있음
 vision/offline_result*/
+
+# ── 실행 기록 · 백업 (2026-12-11) ──────────────────────────
+# 로봇 임무 기록 (MISSION_LOG) · 오케스트레이터 · 도킹 회차 기록은 올리지 않음 (예전에 올린 것은 그대로)
+move_trace/
+move_events.csv
+bdock_trace/
+pdock_trace/
+dock/bdock_*.csv
+dock/pdock_*.csv
+operator/orch_runs.csv
+operator/backup_*/
+# colcon 결과물 (저장소 안에서 빌드했을 때)
+build/
+install/
+log/

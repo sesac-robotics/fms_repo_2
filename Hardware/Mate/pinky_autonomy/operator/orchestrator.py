@@ -17,6 +17,7 @@
   python3 orchestrator.py route.yaml                # 계획 출력 → Enter 로 시작, Ctrl+C 로 중단
   python3 orchestrator.py route.yaml --start-at 3   # 3번 구간부터
   python3 orchestrator.py route_sim.yaml --sim      # Gazebo (PC ~/pinky/sim_farm, 가짜 비전 노드)
+  python3 orchestrator.py route_bay.yaml --ns mate4 # mate4 (토픽·액션·서비스·TF 모두 /mate4/…, 12-09)
 
 토픽:
   발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
@@ -46,6 +47,8 @@ from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.parameter import Parameter
 from std_msgs.msg import Bool, String
+from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
 import orch_core as core
@@ -55,29 +58,53 @@ NAV_STATUS = {GoalStatus.STATUS_SUCCEEDED: 'SUCCEEDED', GoalStatus.STATUS_ABORTE
 
 
 class RosIO(Node):
-    def __init__(self, map_frame, base_frame, cmd_topic, sim=False):
+    def __init__(self, map_frame, base_frame, cmd_topic, sim=False, ns=''):
         # --sim: Gazebo 시계(/clock)를 씀 → Nav2 목표 시각 등이 시뮬레이터와 맞음
         super().__init__('orchestrator',
                          parameter_overrides=[Parameter('use_sim_time', Parameter.Type.BOOL, bool(sim))])
         self.sim = bool(sim)
         self.map_frame, self.base_frame = map_frame, base_frame
+        self.pre = pre = f'/{ns}' if ns else ''        # 로봇 이름표 (mate4 → /mate4/…, 12-09)
         self.lock = threading.Lock()
         self.tf_buf = Buffer()
-        self.tf_listener = TransformListener(self.tf_buf, self)
-        self.nav = ActionClient(self, NavigateToPose, 'navigate_to_pose')
+        if ns:
+            # TransformListener 는 /tf 만 들음 → /mate4/tf, /mate4/tf_static 을 직접 받아 넣음
+            self.tf_listener = None
+            self.create_subscription(TFMessage, f'{pre}/tf', self._on_tf, QoSProfile(depth=100))
+            self.create_subscription(TFMessage, f'{pre}/tf_static', self._on_tf_static,
+                                     QoSProfile(depth=100, durability=DurabilityPolicy.TRANSIENT_LOCAL,
+                                                reliability=ReliabilityPolicy.RELIABLE))
+        else:
+            self.tf_listener = TransformListener(self.tf_buf, self)
+        self.nav = ActionClient(self, NavigateToPose, f'{pre}/navigate_to_pose' if ns else 'navigate_to_pose')
         self.goal_handle = None
         self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
         self.en_pub = self.create_publisher(Bool, '/path_follow/enable', 10)
-        self.st_pub = self.create_publisher(String, '/orch/status', 10)
+        self.st_pub = self.create_publisher(String, f'{pre}/orch/status', 10)
         self.v_text, self.v_t = None, 0.0
         self.create_subscription(String, '/path_follow/status', self.on_vstatus, 10)
-        self.dock_en_pub = self.create_publisher(Bool, '/dock/enable', 10)
+        self.dock_en_pub = self.create_publisher(Bool, f'{pre}/dock/enable', 10)
+        self.dock_bay_pub = self.create_publisher(String, f'{pre}/dock/bay', 10)
         self.d_text, self.d_t = None, 0.0
-        self.create_subscription(String, '/dock/status', self.on_dstatus, 10)
+        self.create_subscription(String, f'{pre}/dock/status', self.on_dstatus, 10)
         self.clear_clients = [self.create_client(ClearEntireCostmap, s) for s in
-                              ('/global_costmap/clear_entirely_global_costmap',
-                               '/local_costmap/clear_entirely_local_costmap')]
+                              (f'{pre}/global_costmap/clear_entirely_global_costmap',
+                               f'{pre}/local_costmap/clear_entirely_local_costmap')]
+
+    def _on_tf(self, m):
+        for t in m.transforms:
+            try:
+                self.tf_buf.set_transform(t, 'orch')
+            except Exception:
+                pass
+
+    def _on_tf_static(self, m):
+        for t in m.transforms:
+            try:
+                self.tf_buf.set_transform_static(t, 'orch')
+            except Exception:
+                pass
 
     # ---- 위치 ----
     def pose(self):
@@ -172,6 +199,9 @@ class RosIO(Node):
     def dock_enable(self, on):
         self.dock_en_pub.publish(Bool(data=bool(on)))
 
+    def dock_bay(self, name):
+        self.dock_bay_pub.publish(String(data=str(name)))
+
     # ---- 기타 ----
     def cmd(self, lin, ang):
         t = Twist()
@@ -210,7 +240,7 @@ def check(io, timeout=5.0):
     line(pose is not None, f'TF {io.map_frame}→{io.base_frame}' +
          (f'  x={pose[0]:.2f} y={pose[1]:.2f} yaw={math.degrees(pose[2]):.0f}°' if pose else
           '  (Nav2·AMCL 실행 + 초기 위치 지정 필요)'))
-    line(io.nav_ready(), 'Nav2 액션 서버 navigate_to_pose')
+    line(io.nav_ready(), f'Nav2 액션 서버 {io.pre}/navigate_to_pose')
     for c in io.clear_clients:
         line(c.service_is_ready(), f'서비스 {c.srv_name} (없어도 동작, 앞 구간 장애물이 costmap 에 남을 수 있음)',
              required=False)
@@ -220,10 +250,14 @@ def check(io, timeout=5.0):
          required=check_needs.get('vision', True))
     if check_needs.get('dock'):
         dt, da = io.dock_status()
-        line(dt is not None, '도킹 노드 /dock/status' + (f'  "{dt[:60]}" ({da:.1f}s 전)' if dt else
-                                                       '  (dock.py --remote 실행 필요)'))
+        line(dt is not None, f'도킹 노드 {io.pre}/dock/status' + (f'  "{dt[:70]}" ({da:.1f}s 전)' if dt else
+                                                                 '  (dock.py --remote 실행 필요)'))
+        if check_needs.get('bay'):
+            line(dt is not None and core.dock_status_bay(dt) is not None,
+                 '도킹 노드가 지정 칸을 받는지 (상태에 bay=…)' + ('' if dt is None or core.dock_status_bay(dt) is not None
+                                                          else '  → dock.py --remote --target bay --ns … 로 다시'))
     # 같은 프레임 TF 를 두 곳에서 보내면 TF_OLD_DATA (예: 같은 도메인의 실제 로봇, 안 꺼진 Gazebo)
-    for topic, expect_one in (('/clock', True), ('/tf', False)):
+    for topic, expect_one in (('/clock', True), (f'{io.pre}/tf', False)):
         try:
             names = sorted({i.node_namespace.rstrip('/') + '/' + i.node_name
                             for i in io.get_publishers_info_by_topic(topic)})
@@ -250,11 +284,14 @@ def main():
     ap.add_argument('--start-at', type=int, default=1, help='N번 구간부터 시작 (1부터)')
     ap.add_argument('--yes', action='store_true', help='Enter 기다리지 않고 바로 시작')
     ap.add_argument('--rate', type=float, default=10.0, help='판단 주기 (Hz)')
-    ap.add_argument('--cmd-topic', default='/cmd_vel', help='align·정지 명령 토픽')
+    ap.add_argument('--cmd-topic', default=None, help='align·정지 명령 토픽 (기본 /cmd_vel, --ns 면 /<ns>/cmd_vel)')
+    ap.add_argument('--ns', default='', help='로봇 이름표 (예: mate4 → /mate4/navigate_to_pose, /mate4/tf, /mate4/dock/… )')
     ap.add_argument('--trace-dir', default='orch_trace')
     ap.add_argument('--sim', action='store_true', help='Gazebo 시뮬레이션 (use_sim_time)')
     ap.add_argument('--force', action='store_true', help='연결 확인에 [없음] 이 있어도 시작')
     args = ap.parse_args()
+    if args.cmd_topic is None:
+        args.cmd_topic = f'/{args.ns}/cmd_vel' if args.ns else '/cmd_vel'
 
     frames, segs = core.load_route(args.route)   # 오타는 ROS 켜기 전에 바로 에러
     if not 1 <= args.start_at <= len(segs):
@@ -265,9 +302,10 @@ def main():
         print(f'  {mark}{s.idx + 1}. {s.kind:6s} {s.name}: {core.describe(s)}')
 
     kinds = {s.kind for s in segs}
-    check_needs.update(vision='vision' in kinds, dock='dock' in kinds)
+    check_needs.update(vision='vision' in kinds, dock='dock' in kinds,
+                       bay=any(s.kind == 'dock' and s.p.get('bay') for s in segs))
     rclpy.init()
-    io = RosIO(frames['map'], frames['base'], args.cmd_topic, sim=args.sim)
+    io = RosIO(frames['map'], frames['base'], args.cmd_topic, sim=args.sim, ns=args.ns)
     executor = SingleThreadedExecutor()
     executor.add_node(io)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)

@@ -1,0 +1,59 @@
+# mate4 비전 ↔ Nav2 전환 시험 — 빨간 경로 전체 (2026-12-09, 지도 1208.3edit)
+#   Nav2 → 위 통로 입구 앞 → 정렬 → 비전(위 통로) → Nav2(모퉁이) → 비전(오른쪽 통로) → 15cm 직진 → Nav2 로 넓은 곳
+#   모퉁이는 Nav2: 24cm 통로용 설정(nav2_custom_back_04: Reeds-Shepp 후진 섞기, 회전 반경 0.18, 제자리 회전 금지)
+#   좌표 = 지도에서 잰 통로 가운데 (폭 약 23cm). 통로 방향: 위 24°, 오른쪽 -62.5°, 꺾이는 점 (3.06, 3.06)
+#   ※ base_footprint 는 로봇 앞쪽 (앞 +4cm, 뒤 -17cm) → 아래 좌표는 로봇 '앞부분' 위치
+#
+# 실행: cd ~/pinky_pro/operator && python3 orchestrator.py route_vision.yaml --ns mate4
+#   위 통로 끝에 이미 서 있으면 (시험 1 뒤) --start-at 4 = 모퉁이 Nav2 부터
+
+frames:
+  map: map
+  base: base_footprint
+
+segments:
+  - type: nav
+    name: 위 통로 입구 앞
+    x: 1.91
+    y: 2.55
+    yaw: 24
+
+  - type: align
+    name: 위 통로 정렬
+    yaw: 24
+    tol: 3
+
+  # 모퉁이 25cm 앞에서 비전 끝 (run 15: 여기까지 DONE, 30s)
+  - type: vision
+    name: 위 통로
+    exit: [2.83, 2.96]
+    exit_radius: 0.10
+    end_on_no_path: false   # 통로 중간 끝 → NO_PATH 로 끝내지 않음
+    timeout: 40
+
+  # 모퉁이를 Nav2 로 돌아 오른쪽 통로 30cm 안쪽에서 섬. 꼬리(17cm)까지 오른쪽 통로 안에 들어감
+  - type: nav
+    name: 모퉁이
+    x: 3.20
+    y: 2.79
+    yaw: -62.5
+    # 비전 전 align 은 넣지 않음: 통로 안 제자리 회전은 꼬리가 벽에 닿을 수 있음 (장애물 검사 없음).
+    # Nav2 도착 방향 오차가 크면(시험 기록의 yaw) 비전이 바로 BLOCKED 될 수 있음 → 그때 다시 정함
+
+  - type: vision
+    name: 오른쪽 통로
+    exit: [3.63, 1.95]
+    exit_radius: 0.10
+    timeout: 40
+
+  # 출구 앞 약 40cm 에 바깥 벽 → 15cm 만 (장애물 검사 없음)
+  - type: drive
+    name: 출구 빠져나오기
+    dist: 0.15
+
+  # 아래 선반 선 아래쪽 넓은 곳 (벽까지 약 24cm)
+  - type: nav
+    name: 넓은 곳
+    x: 3.50
+    y: 1.68
+    yaw: -153

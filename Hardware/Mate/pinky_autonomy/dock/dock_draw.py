@@ -3,6 +3,7 @@
 도킹 화면 그리기 + 스캔 CSV 읽기 (cv2 사용 — PC 전용). 2026-11-27 vdock_offline / sdock_offline 에서 옮김
 
 화면: 아래 초록 삼각형 = 라이다, 위쪽 = 로봇 뒤(라이다 +x). 격자 10cm.
+  --search all / --corridor 일 때는 라이다가 화면 가운데 (대상이 로봇 앞에 있어도 보이게, 12-03)
   draw_v     : 노란 선 = V 두 변, 빨간 원 = 꼭짓점, 파란 선 = V 중심축
   draw_shelf : 노란 선 = 선반 앞면, 빨간 원 = 꼭지점 2개, 파란 선 = 중심축, 청록 = 선반 몸체(깊이)
 """
@@ -28,9 +29,9 @@ def load_csv(path):
     return out
 
 
-def draw_v(ranges, amin, inc, res, segs, p, title, S=700, view=1.0):
+def draw_v(ranges, amin, inc, res, segs, p, title, S=700, view=1.0, cy_frac=0.85):
     scale = (S / 2) / view
-    cx, cy = S // 2, int(S * 0.85)
+    cx, cy = S // 2, int(S * cy_frac)          # cy_frac 0.5 = 라이다를 가운데 (360° 탐색: 대상이 앞·옆에 있어도 보이게)
     img = np.zeros((S, S, 3), np.uint8)
 
     def px(x, y):
@@ -67,10 +68,11 @@ def draw_v(ranges, amin, inc, res, segs, p, title, S=700, view=1.0):
     return img
 
 
-def draw_shelf(ranges, amin, inc, res, segs, p, title, S=700, view=1.0):
-    """화면: 아래 초록 삼각형 = 라이다, 위쪽 = 로봇 뒤(라이다 +x). 격자 10cm."""
+def draw_shelf(ranges, amin, inc, res, segs, p, title, S=700, view=1.0, cy_frac=0.85):
+    """화면: 아래 초록 삼각형 = 라이다, 위쪽 = 로봇 뒤(라이다 +x). 격자 10cm.
+  --search all / --corridor 일 때는 라이다가 화면 가운데 (대상이 로봇 앞에 있어도 보이게, 12-03)"""
     scale = (S / 2) / view
-    cx, cy = S // 2, int(S * 0.85)
+    cx, cy = S // 2, int(S * cy_frac)          # cy_frac 0.5 = 라이다를 가운데 (360° 탐색: 대상이 앞·옆에 있어도 보이게)
     img = np.zeros((S, S, 3), np.uint8)
 
     def px(x, y):

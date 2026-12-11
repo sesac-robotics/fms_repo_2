@@ -1,0 +1,38 @@
+# 오케스트레이터 경로 예시 — 좌표는 자리 표시값. 실제 맵에서 재서 바꿀 것
+#   좌표: map 기준 m, yaw: 도(0 = map +x 방향, 반시계 +)
+#   좌표 재는 법: 로봇을 그 자리에 두고  python3 orchestrator.py route_example.yaml --check  → TF 위치 출력
+#   (또는 ros2 run tf2_ros tf2_echo map base_footprint)
+
+frames:
+  map: map
+  base: base_footprint
+
+segments:
+  # 1) 좁은 길 입구 20~30cm 앞, 통로 방향을 보고 서기 (통로 밖 넓은 곳이어야 Nav2가 감)
+  - type: nav
+    name: 좁은길 입구 앞
+    x: 0.50
+    y: 0.20
+    yaw: 90
+
+  # 2) Nav2 yaw 허용 오차가 0.25rad(약 14°)라 비전 시작 전에 방향만 다시 맞춤
+  - type: align
+    name: 입구 정렬
+    yaw: 90
+    tol: 3          # 도
+
+  # 3) 비전 주행. exit 반경 안에 들어오거나, exit 근처(no_path_near)에서 NO_PATH(통로 끝 카펫)면 끝
+  - type: vision
+    name: 좁은길
+    exit: [0.50, 1.40]
+    exit_radius: 0.10
+    timeout: 60
+    # stuck_hold: 5     # BLOCKED/OBSTACLE 등이 이만큼 계속되면 실패
+    # end_on_no_path: true
+
+  # 4) 다시 Nav2 (시작 전에 costmap 자동으로 비움)
+  - type: nav
+    name: 출구 뒤 목표
+    x: 0.50
+    y: 1.80
+    yaw: 90

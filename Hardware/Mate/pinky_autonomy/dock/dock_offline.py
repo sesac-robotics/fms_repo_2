@@ -15,12 +15,12 @@ import cv2
 import numpy as np
 
 from dock_draw import load_csv  # noqa: F401  (예전처럼 'from vdock_offline import load_csv' 도 됨)
-from dock_targets import pick_target
+from dock_targets import TARGETS, pick_target
 
 
 def summary_cols(tg, ok):
     """대상별 끝 열: V = 열린 각·변 길이, 선반 = 폭·꼭지점 방법"""
-    if tg.key == 'v':
+    if tg.key in ('v', 'charger', 'park'):
         o = np.mean([r.open_deg for r in ok])
         arms = f'{np.mean([r.len1 for r in ok]) * 100:.0f}/{np.mean([r.len2 for r in ok]) * 100:.0f}'
         return f'{o:6.1f} {arms:>9s}'
@@ -32,7 +32,7 @@ def summary_cols(tg, ok):
 def main(argv=None, default_target=None):
     tg = pick_target(argv, default_target)
     ap = argparse.ArgumentParser(description=f'오프라인 인식 시험 — 대상: {tg.name}')
-    ap.add_argument('--target', choices=['v', 'shelf', 'charger'], default=tg.key)
+    ap.add_argument('--target', choices=list(TARGETS), default=tg.key)
     ap.add_argument('csv', nargs='+')
     ap.add_argument('--offset', type=float, default=0.0, help='라이다 각도 보정(후면 주차 = 0)')
     tg.add_args(ap)
@@ -41,7 +41,7 @@ def main(argv=None, default_target=None):
     args = ap.parse_args(argv)
     os.makedirs(args.out, exist_ok=True)
 
-    tail = f'{"open":>6s} {"arms cm":>9s}' if tg.key == 'v' else f'{"width":>6s} {"corners":>9s}'
+    tail = f'{"open":>6s} {"arms cm":>9s}' if tg.key in ('v', 'charger', 'park') else f'{"width":>6s} {"corners":>9s}'
     print(f'{"file":30s} {"rot":>4s} {"det":>6s} {"dist cm":>14s} {"lat cm":>14s} {"yaw deg":>14s} {tail} {"ms":>5s}')
     for path in args.csv:
         frames = load_csv(path)

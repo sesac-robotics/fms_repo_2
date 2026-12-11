@@ -1,0 +1,423 @@
+#!/usr/bin/env python3
+"""
+관제(FM) move_cmd 실행기 — ROS 없음 (가짜 로봇으로 시험: python3 move_test.py) (2026-12-09)
+
+FM 은 노드 순서만 보내고(MoveCommand), 로봇이 주행 · 비전 · 도킹을 해서 결과만 알린다(MoveStatus).
+  메시지: fms_repo_2 fms 브랜치 Hardware/Mate/farmmate/src/farmmate_msgs/msg/MoveCommand.msg · MoveStatus.msg (3f43c1b)
+
+MoveCommand → 오케스트레이터 구간(orch_core) 으로 바꿔 실행:
+  MOVE     nodes 마다 nav. move_config.yaml 의 vision_edges 에 있는 (앞 노드 → 이 노드) 길은
+           그 구간 목록(비전 등) 뒤에 nav. 마지막이 아닌 노드를 지나면 PASSED, 마지막에 서면 ARRIVED
+           경유/목표 (12-11, nav_through): MoveCommand 에 따로 표시는 없고 위치로 정함 — 마지막 노드 = 목표(섬),
+           그 앞 = 경유(지나감). 이어진 Nav2 노드들은 NavigateThroughPoses 한 번으로 묶어 경유 노드에서 서지 않음
+           (DOCK_IN 접근 노드도 같음). 비전 길 · 도킹 · 정렬 앞에서는 묶음이 끊김 (거기서는 섬)
+  DOCK_IN  접근 노드(nodes[:-1]) nav → slot_id 칸: bays.yaml 에 있으면 bay(칸 앞 nav + dock.py 도킹) → DONE
+           모르는 칸(PAD · L 등): unknown_slot = approach_only 면 접근 노드에 선 것으로 DONE (FM 문서 1-6 의 '도킹 기능이 없으면')
+           충전 칸(그래프 kinds.charger, 12-11): 접근 노드(CA)에 '밖을 보고' nav → 정렬 → CA 줄을 따라 (앞으로 나갔다가) 후진하며
+           좌우를 바로잡아 몸 가운데가 칸 노드 깊이에 (base = 노드 + charger_back 바깥쪽) → DONE
+  DOCK_OUT 칸에서 접근 노드 쪽으로(앞/뒤는 지금 방향으로 정함, 12-11) 짧게 → 선반 칸은 접근 노드 nav → DONE
+           충전 칸은 접근 노드 자리까지 곧게만 (CA2~CA4 는 벽 옆이라 Nav2 제자리 회전 못 함)
+  STOP     하던 구간 멈춤 (상태 보고 없음)
+  실패      FAILED (node = 마지막으로 지난 노드, message = 구간 실패 이유). FM 이 2초 뒤 다시 보냄
+
+지켜 주는 것 (FM 문서 1-5):
+  - 새 명령(cmd_no 가 다름)이 오면 앞 명령은 버림. 앞 명령이 Nav2 주행 중이고 새 명령도 MOVE 면 취소하지 않고
+    새 목표를 바로 보냄(멈추지 않고 이어서). 그 밖에는 앞 구간을 멈춘 뒤 시작
+  - 같은 cmd_no 가 다시 오면 무시. robot_id 가 다르면 무시
+  - 보고는 모두 지금 명령의 cmd_no 로
+"""
+import math
+import os
+
+import yaml
+
+import orch_core as core
+
+MOVE, DOCK_IN, DOCK_OUT, STOP = 1, 2, 3, 4
+TYPE_NAME = {MOVE: 'MOVE', DOCK_IN: 'DOCK_IN', DOCK_OUT: 'DOCK_OUT', STOP: 'STOP'}
+ACCEPTED, PASSED, ARRIVED, DONE, FAILED = 1, 2, 3, 4, 5
+STATE_NAME = {ACCEPTED: 'ACCEPTED', PASSED: 'PASSED', ARRIVED: 'ARRIVED', DONE: 'DONE', FAILED: 'FAILED'}
+
+DEFAULT_CFG = dict(
+    bays='../dock/bays.yaml',     # 칸 좌표 (이 설정 파일 기준 상대 경로)
+    bay_stage=0.20,               # 칸 입구 → 칸 앞 Nav2 목표 거리 (m). 칸마다 slots 에서 바꿈
+    slots={},                     # 칸 이름(slot_id) → {bay: bays.yaml 이름, stage: m, out_drive: m}
+    unknown_slot='approach_only',  # bays.yaml 에 없는 칸: approach_only (접근 노드까지만 가고 DONE) / fail
+    dock_out_drive=0.15,          # DOCK_OUT 때 칸에서 나오는 직진 거리 (m, 장애물 검사 없음, ±0.5)
+    nav_timeout=120.0,
+    dock_timeout=120.0,
+    vision_edges=[],              # [{from: 노드, to: 노드, segments: [구간…], end_nav: true}]
+    bay_align=True,               # DOCK_IN: 칸 앞 Nav2 도착 뒤 통로 방향으로 제자리 정렬 (Nav2 yaw 허용 26° → 비스듬히 서면 SLIDE 때 맞은편 칸막이에 걸림, 12-11)
+    approach_merge=0.25,          # DOCK_IN: 칸 앞 지점이 마지막 접근 노드에서 이 거리(m) 안이면 접근 노드는 건너뛰고 칸 앞으로 바로
+    graph=None,                   # FM 그래프 (robot_graph.json). 켠 직후 '지금 노드'를 모를 때 가장 가까운 노드로 (start_node_radius 안)
+    start_node_radius=0.15,
+    # 충전 칸 (12-11). 그래프 slots 의 칸 노드 = 도킹했을 때 로봇 '몸 가운데' (그래프 _comment_slots)
+    charger_slots=None,           # 충전 칸 이름 목록. None 이면 그래프 kinds.charger
+    charger_back=0.065,           # 몸 가운데 → base 거리 (m, footprint 앞 +0.04 / 뒤 -0.17 의 가운데)
+    charger_max_lat=0.05,         # 곧게 후진할 때 칸 노드가 방향 줄에서 옆으로 이만큼 넘게 벗어나면 FAIL (칸 안 여유 1.3~2.4cm + CA 줄 3cm)
+    charger_max_yaw=8.0,          # 후진 시작 때 방향 허용 (도)
+    charger_line_len=0.30,        # 칸 줄을 따라 후진하는 최소 거리 (m). CA 가 더 가까우면 먼저 앞으로 나감 (C1·C2 24cm, C3 14cm, C4 11cm) (12-11)
+    charger_line_k=15.0,          # 좌우 바로잡기 세기: 줄에서 1cm 벗어나면 atan(0.15) ≈ 8.5° (max_ang 로 자름)
+    charger_line_max_ang=8.0,     # 바로잡을 때 줄에서 틀 수 있는 최대 각 (도). 지도 계산: CA ±3cm 에서 시작해도 C1~C4 벽까지 1.7cm 이상
+    charger_turn={},              # 칸 → 접근 노드에서 제자리 정렬 허용 각도(도). 없으면 charger_turn_default
+    charger_turn_default=10.0,    # CA2~CA4 는 오른쪽 벽까지 10cm → ±10° 까지만 회전 여유 1cm 넘음 (지도 계산)
+    charger_out_max=0.30,         # DOCK_OUT 충전 칸 → 접근 노드 최대 거리 (C4 → CA4 18.6cm)
+    nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
+    bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
+                                  #   → 접근 노드까지 Nav2 (지금 방향 그대로, 10cm 안이면 생략). false = 예전 (짧게 직진 → Nav2)
+)
+
+
+def load_config(path):
+    """move_config.yaml → (cfg, bays). bays 파일은 설정 파일 기준 상대 경로"""
+    with open(path, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    unknown = set(data) - set(DEFAULT_CFG)
+    if unknown:
+        raise ValueError(f'{path}: 모르는 항목 {sorted(unknown)} — 가능한 항목 {sorted(DEFAULT_CFG)}')
+    cfg = dict(DEFAULT_CFG)
+    cfg.update(data)
+    cfg['slots'] = {str(k): dict(v or {}) for k, v in (cfg['slots'] or {}).items()}
+    edges = {}
+    for i, e in enumerate(cfg['vision_edges'] or []):
+        if not e.get('from') or not e.get('to') or not e.get('segments'):
+            raise ValueError(f'vision_edges {i + 1}번: from, to, segments 가 필요함')
+        core.build_segments(e['segments'])          # 구간 오타는 켤 때 바로 에러
+        edges[(str(e['from']), str(e['to']))] = dict(segments=list(e['segments']), end_nav=bool(e.get('end_nav', True)))
+    cfg['vision_edges'] = edges
+    cfg['graph_nodes'], cfg['graph_slots'], chargers = {}, {}, []
+    if cfg['graph']:
+        gp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['graph'])))
+        import json
+        with open(gp, encoding='utf-8') as f:
+            g = json.load(f)
+        cfg['graph_nodes'] = {str(k): (float(v[0]), float(v[1])) for k, v in g['nodes'].items()}
+        cfg['graph_slots'] = {str(k): dict(v) for k, v in (g.get('slots') or {}).items()}
+        chargers = list((g.get('kinds') or {}).get('charger') or [])
+    if cfg['charger_slots'] is not None:
+        chargers = list(cfg['charger_slots'])
+    cfg['chargers'] = {}
+    for c in chargers:
+        sl = cfg['graph_slots'].get(str(c))
+        if not sl or sl.get('approach') not in cfg['graph_nodes']:
+            raise ValueError(f'충전 칸 {c}: 그래프 slots 에 approach 가 없음')
+        cfg['chargers'][str(c)] = charger_geom(cfg, str(c))
+    bays = None
+    if cfg['bays']:
+        bp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['bays'])))
+        if not os.path.exists(bp):
+            raise ValueError(f'bays 파일 없음: {bp}')
+        bays = core.load_bays(bp)
+    return cfg, bays
+
+
+def charger_geom(cfg, slot):
+    """충전 칸 → dict(approach, out_yaw(rad, 칸에서 접근 노드 쪽 = 도킹했을 때 바라보는 쪽, 90° 단위), target(base x, y))"""
+    sl = cfg['graph_slots'][slot]
+    ax, ay = cfg['graph_nodes'][sl['approach']]
+    cx, cy = float(sl['x']), float(sl['y'])
+    out = round(math.atan2(ay - cy, ax - cx) / (math.pi / 2)) * (math.pi / 2)   # 창고 벽이 축에 나란함
+    b = float(cfg['charger_back'])
+    return dict(approach=sl['approach'], ax=ax, ay=ay, out=out,
+                tx=cx + b * math.cos(out), ty=cy + b * math.sin(out))
+
+
+class Cmd:
+    """MoveCommand 를 ROS 없이 담는 것 (yaw 는 rad)"""
+
+    def __init__(self, cmd_no, type, nodes=(), x=(), y=(), yaw=(), slot_id='', robot_id=0):
+        self.cmd_no, self.type, self.robot_id = int(cmd_no), int(type), int(robot_id)
+        self.nodes = [str(n) for n in nodes]
+        self.x, self.y, self.yaw = [float(v) for v in x], [float(v) for v in y], [float(v) for v in yaw]
+        self.slot_id = str(slot_id or '')
+
+    @classmethod
+    def from_msg(cls, m):
+        return cls(m.cmd_no, m.type, m.nodes, m.x, m.y, m.yaw, m.slot_id, m.robot_id)
+
+    def describe(self):
+        s = f'#{self.cmd_no} {TYPE_NAME.get(self.type, self.type)} [{", ".join(self.nodes)}]'
+        return s + (f' slot={self.slot_id}' if self.slot_id else '')
+
+
+def _nav(name, x, y, yaw_rad, cfg, clear):
+    d = dict(type='nav', name=name, x=round(x, 4), y=round(y, 4), yaw=round(math.degrees(yaw_rad), 2),
+             timeout=cfg['nav_timeout'], clear_costmaps=clear)
+    if cfg.get('nav_through'):
+        d['through'] = True
+    return d
+
+
+def merge_through(raw, marks):
+    """이어진 FM 노드 nav (through) 중 앞 것(PASSED 노드)을 다음 nav 의 via(경유 지점) 로 합침 (12-11).
+    합친 nav 의 보고 표시는 마지막 노드 것. 경유 노드 PASSED 는 MoveRunner 가 Nav2 피드백으로 보냄"""
+    out, om = [], []
+    for spec, mark in zip(raw, marks):
+        prev = out[-1] if out else None
+        pm = om[-1] if om else None
+        if (prev is not None and spec.get('type') == 'nav' and spec.get('through') and prev.get('type') == 'nav'
+                and prev.get('through') and pm is not None and pm[0] == PASSED):
+            via = list(prev.get('via') or []) + [dict(name=pm[1], x=prev['x'], y=prev['y'], yaw=prev['yaw'])]
+            spec = dict(spec, via=via, clear_costmaps=bool(prev['clear_costmaps'] or spec['clear_costmaps']),
+                        timeout=float(prev['timeout']) + float(spec['timeout']))
+            out[-1], om[-1] = spec, mark
+            continue
+        out.append(spec)
+        om.append(mark)
+    return out, om
+
+
+def plan(cmd, cfg, bays, last_node):
+    """MoveCommand → (구간 목록(raw), 보고 표시). 보고 표시[i] = 그 구간이 DONE 일 때 보낼 (state, node, message) 또는 None.
+    nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through)"""
+    raw, marks = _plan(cmd, cfg, bays, last_node)
+    if cfg.get('nav_through'):
+        raw, marks = merge_through(raw, marks)
+    return raw, marks
+
+
+def _plan(cmd, cfg, bays, last_node):
+    n = len(cmd.nodes)
+    if cmd.type == STOP:
+        return [], []
+    if cmd.type not in TYPE_NAME:
+        raise ValueError(f'모르는 type {cmd.type}')
+    if n == 0:
+        raise ValueError('nodes 가 비어 있음')
+    if not (len(cmd.x) == len(cmd.y) == len(cmd.yaw) == n):
+        raise ValueError(f'nodes·x·y·yaw 길이가 다름 ({n}, {len(cmd.x)}, {len(cmd.y)}, {len(cmd.yaw)})')
+    raw, marks = [], []
+
+    def add(specs, mark=None):
+        raw.extend(specs)
+        marks.extend([None] * (len(specs) - 1) + [mark])
+
+    def go(i, prev, last_kind, final):
+        """prev → nodes[i]. 비전 길이면 그 구간들 + (end_nav) nav. 반환: 마지막 구간 종류"""
+        node = cmd.nodes[i]
+        edge = cfg['vision_edges'].get((prev, node)) if prev else None
+        if edge:
+            segs = [dict(s) for s in edge['segments']]
+            if edge['end_nav']:
+                segs.append(_nav(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=True))
+            add(segs, final)
+            return segs[-1]['type']
+        add([_nav(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=last_kind not in (None, 'nav'))], final)
+        return 'nav'
+
+    if cmd.type == MOVE:
+        prev, kind = last_node, None
+        for i, node in enumerate(cmd.nodes):
+            kind = go(i, prev, kind, (ARRIVED if i == n - 1 else PASSED, node, ''))
+            prev = node
+        return raw, marks
+
+    slot = cmd.slot_id or (cmd.nodes[-1] if cmd.type == DOCK_IN else '')
+    scfg = cfg['slots'].get(slot, {})
+    bay = str(scfg.get('bay', slot))
+    known = bays is not None and bay in bays
+
+    charger = cfg.get('chargers', {}).get(slot)
+
+    if cmd.type == DOCK_IN and charger:
+        ca, out = charger['approach'], charger['out']
+        approach = cmd.nodes[:-1] if n > 1 else []
+        if approach and approach[-1] == ca:
+            ca_xy = (cmd.x[n - 2], cmd.y[n - 2])
+            approach = approach[:-1]
+        else:
+            ca_xy = (charger['ax'], charger['ay'])
+        prev, kind = last_node, None
+        for i, node in enumerate(approach):
+            kind = go(i, prev, kind, (PASSED, node, ''))
+            prev = node
+        add([_nav(ca, ca_xy[0], ca_xy[1], out, cfg, clear=kind not in (None, 'nav'))], (PASSED, ca, ''))
+        outd = round(math.degrees(out), 2)
+        add([dict(type='align', name=f'{slot} 앞 정렬', yaw=outd, tol=3,
+                  max_turn=float(cfg['charger_turn'].get(slot, cfg['charger_turn_default'])))])
+        # 12-11: 곧게 후진은 CA 의 좌우 오차(Nav2 ≤4cm)를 칸 안까지 가져감 → 칸 줄을 따라가며 좌우를 바로잡음.
+        #   칸 줄 = 접근 노드(CA)를 지나는 out 방향 줄. 칸 노드가 아니라 CA 줄: C3 · C4 는 칸 노드 x 가 CA 보다 3cm 옆인데
+        #   지도상 칸 통로 가운데는 CA 쪽 (칸 노드 줄이면 벽까지 1cm 안팎, 지도 계산). 깊이(어디서 서는지)는 칸 노드 + charger_back.
+        #   CA 에서 칸까지가 charger_line_len 보다 짧으면(C1 · C2 5.6cm) 먼저 줄을 따라 앞으로 나가 후진 거리를 만듦
+        u = (math.cos(out), math.sin(out))
+        s_t = (charger['tx'] - ca_xy[0]) * u[0] + (charger['ty'] - ca_xy[1]) * u[1]     # 칸 목표 위치 (CA 기준, 음수 = 칸 쪽)
+        tgt = dict(x=round(ca_xy[0], 4), y=round(ca_xy[1], 4), yaw=outd,
+                   k_lat=float(cfg['charger_line_k']), max_ang=float(cfg['charger_line_max_ang']),
+                   max_lat=float(cfg['charger_max_lat']), max_yaw=float(cfg['charger_max_yaw']), speed=0.04, tol=0.003)
+        run = max(0.0, s_t + float(cfg['charger_line_len']))
+        segs = []
+        if run > 0.01:
+            segs.append(dict(tgt, type='line', name=f'{slot} 줄 맞추며 앞으로', to_s=round(run, 3), timeout=15.0))
+        segs.append(dict(tgt, type='line', name=f'{slot} 후진 도킹', to_s=round(s_t, 4), timeout=25.0))
+        add(segs, (DONE, cmd.nodes[-1], ''))
+        return raw, marks
+
+    if cmd.type == DOCK_IN:
+        prev, kind = last_node, None
+        approach = cmd.nodes[:-1] if n > 1 else []
+        merged = None
+        if known and approach:
+            stage = float(scfg.get('stage', cfg['bay_stage']))
+            sx, sy, _ = core.bay_stage(bays, bay, stage)
+            j = len(approach) - 1
+            if math.hypot(sx - cmd.x[j], sy - cmd.y[j]) <= float(cfg['approach_merge']):
+                merged = approach[-1]               # 칸 앞 지점이 접근 노드 바로 옆 → 접근 노드 방향으로 섰다가 다시 돌지 않게
+                approach = approach[:-1]
+        for i, node in enumerate(approach):
+            last = i == len(approach) - 1
+            mark = (PASSED, node, '') if (known or not last) else (DONE, cmd.nodes[-1], f'도킹 없음({slot}): 접근 노드 {node} 에 섬')
+            kind = go(i, prev, kind, mark)
+            prev = node
+        if known:
+            specs = core.expand_bays([dict(type='bay', bay=bay, stage=stage, nav_timeout=cfg['nav_timeout'],
+                                           dock_timeout=cfg['dock_timeout'])], bays)
+            nav_spec, rest = specs[0], specs[1:]
+            if merged:                              # 칸 앞 nav 가 끝나면 접근 노드를 지난 것으로 보고
+                nav_spec['name'] = f'{bay} 앞 ({merged} 옆)'
+            raw.append(nav_spec)
+            marks.append((PASSED, merged, '') if merged else None)
+            if cfg['bay_align'] and nav_spec.get('axis') is not None:
+                # 통로 방향(axis 두 방향 중 Nav2 가 실제로 선 쪽)으로 정렬 — 방향은 실행 때 정함 (align yaw='axis')
+                raw.append(dict(type='align', name=f'{bay} 앞 정렬', yaw=round(float(nav_spec['axis']), 2), tol=3, either=True))
+                marks.append(None)
+            add(rest, (DONE, cmd.nodes[-1], ''))
+        elif cfg['unknown_slot'] != 'approach_only':
+            raise ValueError(f'칸 {slot} 이 bays.yaml 에 없음 (도킹 못 함)')
+        elif not approach:                                # 접근 노드 없이 칸만 → 칸 좌표로 Nav2
+            add([_nav(cmd.nodes[-1], cmd.x[-1], cmd.y[-1], cmd.yaw[-1], cfg, clear=False)],
+                (DONE, cmd.nodes[-1], f'도킹 없음({slot}): 칸 좌표까지 Nav2'))
+        return raw, marks
+
+    # DOCK_OUT: 칸에서 접근 노드 쪽으로 (nodes 중 칸이 아닌 마지막 노드). 앞/뒤는 지금 방향으로 정함 (12-11)
+    k = next((i for i in range(n - 1, -1, -1) if cmd.nodes[i] != slot), None)
+    if k is None:
+        raise ValueError(f'DOCK_OUT nodes {cmd.nodes} 에 칸({slot}) 말고 나갈 노드가 없음')
+    to = [round(cmd.x[k], 4), round(cmd.y[k], 4)]
+    if charger:
+        add([dict(type='drive', name=f'{slot} 나오기', to=to, max_dist=float(cfg['charger_out_max']),
+                  max_lat=0.06, speed=0.05, timeout=15.0)], (DONE, cmd.nodes[-1], ''))
+        return raw, marks
+    if cfg['bay_undock'] and slot in bays:
+        # 12-11 mate5: 칸에서 5cm 나와 Nav2 가 통로 안에서 돌려다 ABORTED ×6 → 도킹 노드가 나와서 통로 방향으로 섬
+        add([dict(type='dock', name=f'{slot} 나오기', bay=f'{slot}@out', timeout=float(cfg['dock_timeout'])),
+             dict(type='nav', name=cmd.nodes[k], x=to[0], y=to[1], yaw_keep=True, skip_within=0.10,
+                  timeout=float(cfg['nav_timeout']), clear_costmaps=True)], (DONE, cmd.nodes[-1], ''))
+        return raw, marks
+    d = float(scfg.get('out_drive', cfg['dock_out_drive']))
+    specs = [dict(type='drive', name=f'{slot or "칸"} 나오기', dist=abs(d), to=to)] if d else []
+    specs.append(_nav(cmd.nodes[k], cmd.x[k], cmd.y[k], cmd.yaw[k], cfg, clear=True))
+    add(specs, (DONE, cmd.nodes[-1], ''))
+    return raw, marks
+
+
+class MoveRunner:
+    """명령 받기 · 구간 실행 · 보고 이벤트 만들기. 이벤트는 events 에 (state, cmd_no, node, message) 로 쌓임"""
+
+    def __init__(self, cfg, bays, robot_id=0):
+        self.cfg, self.bays, self.robot_id = cfg, bays, int(robot_id)
+        self.cmd = None
+        self.mission = None
+        self.marks = []
+        self.done_seen = 0
+        self.via_sent = {}         # 구간 번호 → 보낸 경유 PASSED 수 (through nav)
+        self.last_node = None
+        self.events = []
+        self.history = []          # (cmd_no, 결과) — 기록용
+
+    def _emit(self, state, node='', message=''):
+        self.events.append((state, self.cmd.cmd_no, node, message))
+
+    def busy(self):
+        return self.mission is not None
+
+    def command(self, io, cmd, now):
+        """새 MoveCommand. 반환: 처리했으면 True (무시했으면 False)"""
+        if self.robot_id and cmd.robot_id and cmd.robot_id != self.robot_id:
+            io.log(f'move_cmd {cmd.describe()}: robot_id {cmd.robot_id} ≠ {self.robot_id} → 무시')
+            return False
+        if self.cmd is not None and cmd.cmd_no == self.cmd.cmd_no:
+            return False                                           # 같은 명령 다시 (Reliable 재전송 등)
+        if self.last_node is None and self.cfg.get('graph_nodes'):
+            pose = io.pose()
+            if pose is not None:
+                nm, d = min(((k, math.hypot(v[0] - pose[0], v[1] - pose[1])) for k, v in self.cfg['graph_nodes'].items()),
+                            key=lambda t: t[1])
+                if d <= float(self.cfg['start_node_radius']):
+                    self.last_node = nm
+                    io.log(f'지금 노드 = {nm} (그래프에서 가장 가까움, {d * 100:.0f}cm)')
+        err = None
+        try:
+            raw, marks = plan(cmd, self.cfg, self.bays, self.last_node)
+            segs = core.build_segments(raw, self.bays) if raw else []
+        except ValueError as e:
+            err, raw, segs, marks = e, [], [], []
+        cur = self.mission.cur if self.mission else None
+        # 앞 명령이 Nav2 주행 중이고 새 명령 첫 구간도 nav 면 취소 없이 새 목표 (비전 등이면 먼저 멈춤: Nav2 와 동시에 안 돌게)
+        # NavigateToPose ↔ NavigateThroughPoses 는 다른 액션이라 선점 안 됨 (bt_navigator 가 거절) → 같은 종류일 때만
+        keep_nav = (cmd.type == MOVE and err is None and segs and segs[0].kind == 'nav'
+                    and cur is not None and cur.kind == 'nav' and cur.phase == 'driving'
+                    and bool(segs[0].p.get('through')) == bool(cur.p.get('through')))
+        if self.mission is not None:
+            if keep_nav:
+                io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 주행 중 → 멈추지 않고 새 목표로')
+            else:
+                self.mission.abort(io)
+                io.cmd(0.0, 0.0)
+                io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 멈춤')
+            self.history.append((self.cmd.cmd_no, '바뀜'))
+        self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
+        if cmd.type == STOP:
+            io.cmd(0.0, 0.0)
+            io.log(f'move_cmd {cmd.describe()}: 정지')
+            return True
+        if err is not None:
+            io.log(f'move_cmd {cmd.describe()}: 못 함 — {err}')
+            self._emit(FAILED, self.last_node or '', f'명령 오류: {err}')
+            return True
+        self.mission, self.marks = core.Mission(segs), marks
+        io.log(f'move_cmd {cmd.describe()} → ' + ' → '.join(f'{s.kind}:{s.name}' for s in segs))
+        self._emit(ACCEPTED)
+        return True
+
+    def tick(self, io, now):
+        if self.mission is None:
+            return None
+        r = self.mission.tick(io, now)
+        res = self.mission.results
+        while self.done_seen < len(res):
+            idx, kind, name, result, dt, note = res[self.done_seen]
+            self.done_seen += 1
+            mark = self.marks[idx] if idx < len(self.marks) else None
+            if result == core.DONE:
+                self._via(self.mission.segs[idx], None)      # 못 받은 경유 PASSED 먼저 (피드백이 늦었을 때)
+            if result == core.DONE and mark is not None:
+                state, node, msg = mark
+                self.last_node = node
+                self._emit(state, node, msg)
+            elif result == core.FAIL:
+                self._emit(FAILED, self.last_node or '', f'{kind} {name}: {note}')
+        cur = self.mission.cur
+        if cur is not None and cur.kind == 'nav':
+            self._via(cur, getattr(cur, 'passed', 0))
+        if r != core.RUNNING:
+            self.history.append((self.cmd.cmd_no, r))
+            self.mission = None
+        return r
+
+    def _via(self, seg, upto):
+        """through nav 의 경유 노드 PASSED (upto 개까지, None = 전부)"""
+        via = seg.p.get('via') if seg.kind == 'nav' else None
+        if not via:
+            return
+        n0 = self.via_sent.get(seg.idx, 0)
+        n1 = len(via) if upto is None else min(int(upto), len(via))
+        for v in via[n0:n1]:
+            self.last_node = v['name']
+            self._emit(PASSED, v['name'], '')
+        self.via_sent[seg.idx] = max(n0, n1)
+
+    def stop(self, io):
+        if self.mission is not None:
+            self.mission.abort(io)
+            self.mission = None
+        io.cmd(0.0, 0.0)

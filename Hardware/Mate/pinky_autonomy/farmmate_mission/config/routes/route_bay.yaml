@@ -1,0 +1,31 @@
+# mate4 창고 지정 칸 도킹 시험 경로 (2026-12-09, 지도 1208.3edit)
+#   S11 앞(Nav2, 통로를 따라 들어온 방향 그대로) → S11 도킹(90° 돌아 후진) → 대기 → 통로 가운데로 빠져나오기
+#   (첫 시험은 칸 하나. 칸을 바꿔 가며 하려면 아래 bay 구간을 bay: S4 처럼 바꾸거나 더 붙임.
+#    단 S1~S4 ↔ S10~S12 사이 통로는 약 38cm 라 칸 사이를 옮길 때 Nav2 가 통로 안에서 돌아야 함 → 통로 밖 지점을 nav 로 거쳐 가는 게 안전)
+#   칸 좌표·번호 = ../dock/bays.yaml (S1~S6 아래 벽, S7~S9 가운데 선반 위쪽, S10~S12 가운데 선반 아래 벽 쪽)
+#
+# 미리 띄울 것: 로봇 ~/mate4/start.sh (브링업+Nav2), PC dock.py --remote (아래 실행 순서는 operator/README.md)
+# 실행: cd ~/pinky_pro/operator && python3 orchestrator.py route_bay.yaml --ns mate4
+
+frames:
+  map: map
+  base: base_footprint
+
+bays: ../bays.yaml          # 이 파일 기준 상대 경로
+
+segments:
+  # type: bay = 'nav(칸 앞)' + 'dock(그 칸)' 으로 펼쳐짐
+  #   stage: 칸 입구 가운데 → 로봇 중심 거리(m). 0.20 = 통로(약 38cm) 가운데
+  #   heading: along(기본) = 통로를 따라 들어와 그 방향 그대로 칸 정면에 섬 (Nav2 는 통로 안에서 돌지 않음, 도는 건 도킹 노드가 감시하며)
+  #            out = 칸을 등지고 섬 (Nav2 가 통로 안에서 90° 돌아야 함 → 12-09 run 13 ABORTED 'Start occupied')
+  - type: bay
+    bay: S11
+
+  - type: wait
+    name: S11 대기
+    sec: 3
+
+  # 도킹 뒤 로봇 앞이 칸 바깥(통로)을 봄 → 앞으로 11cm 나와 통로 가운데로. 장애물 검사 없음
+  - type: drive
+    name: S11 빠져나오기
+    dist: 0.11

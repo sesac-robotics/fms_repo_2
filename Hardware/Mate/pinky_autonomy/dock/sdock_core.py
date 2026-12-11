@@ -52,6 +52,8 @@ class ShelfParams:
     edge_margin_deg: float = 3.0    # 앞면 끝이 ROI 경계에 붙어 있으면(잘린 면) 탈락
     open_front: bool = False        # 앞이 열린 선반(라이다 높이에 앞판 없음) → detect_open_shelf 사용
     side_t: float = 0.01            # 열린 선반: 옆판 두께 [m] (옆판 중심 간격 = width - side_t)
+    divider_t: float = 0.0          # 가운데 가림막 두께 [m]. 0 = 가림막 없음 → 예전 열린 선반 인식 (2026-12-02 추가)
+    bay: str = 'left'               # 가림막 있을 때 도킹할 칸: 'left' | 'right' (선반을 정면에서 바라볼 때)
 
 
 @dataclass
@@ -284,13 +286,243 @@ def detect_open_shelf(ranges, angle_min, angle_inc, p: ShelfParams, prev_apex=No
     return best, segs_draw
 
 
-def detect_shelf(ranges, angle_min, angle_inc, p: ShelfParams = None, prev_apex=None, track_max=0.10):
+def detect_open_bay(ranges, angle_min, angle_inc, p: ShelfParams, prev_apex=None, track_max=0.10,
+                    hint=None, hint_max=0.07, info=None, relax=False):
+    """앞이 열리고 가운데 가림막이 있는 선반의 한 칸 (2026-12-02).
+
+    선반 = 옆판 | 칸 | 가림막 | 칸 | 옆판. 결과(apex·dist·lateral·corners)는 p.bay 칸 기준.
+      1) 라이다를 향한 직선 = 뒤판 후보. 가림막이 뒤판을 두 토막으로 나누므로 같은 직선 위(±5mm) 점을 다시 모음
+      2) 그 직선보다 3cm~(깊이+2.5cm) 앞의 얇은 점 묶음 = 옆판·가림막
+      3) 처음 잡을 때: 양 옆판 쌍(간격 = 폭 − 옆판 두께) → 선반 가운데 → p.bay 쪽으로 (가림막 반 + 칸 반)
+         p.bay == 'auto': 양쪽 칸 모두 후보, 빈 칸(칸 안·입구 앞 12cm 에 물체 없음) 중 라이다에서 가장 가까운 것 (12-04)
+         바깥 옆판 하나가 가려져도(옆 칸·옆 선반에 로봇, 12-04): '옆판-가림막' 쌍(간격 = 피치) 중 뒤판이 끝나는 쪽이
+         바깥 옆판, 너머로 이어지는 쪽이 가림막 → 선반 가운데. 둘 다 끝나거나 둘 다 이어지면 안 정함 (B4)
+         도킹 중(prev_apex): 칸 안까지 들어가면 이웃 칸·바깥 옆판이 가려지므로
+         '옆판-가림막' 쌍(간격 = 칸 피치)이나 묶음 하나(± 피치/2)로도 칸 가운데를 잡고, 직전 칸에 가장 가까운 것
+      4) 앞면 = 뒤판에서 깊이만큼 라이다 쪽. 정면에서 볼 때 왼쪽 = 라이다 +y 쪽 (라이다 180° 장착)
+      hint (2026-12-09, --bay-id): 처음 잡을 때 지도에서 계산한 '지정 칸' 위치 (hx, hy, ox, oy) = 칸 입구 가운데 +
+         칸이 열린 방향(단위 벡터), 이 함수 좌표. 주면 입구 가운데가 hint_max 안 + 열린 방향이 40° 안인 칸만 후보,
+         그중 hint 에 가장 가까운 것. 그 자리 칸이 차 있으면(칸 안·입구 앞 물체) info['blocked'] 에 이유
+      relax (12-09, --bay-id): 지정 칸은 지도·관제가 정해 주므로 뒤판이 덜 보여도(비스듬히 봐서 칸막이가 가림) 칸으로 인정.
+         처음 잡을 때(hint 근처)와 도킹 중 추적 모두. 칸 안·입구 앞에 실제로 보이는 물체 검사는 그대로
+    """
+    P, r, a, dth = scan_to_points(ranges, angle_min, angle_inc, p)
+    if len(P) < p.min_pts:
+        return None, []
+    bay_in = (p.width - 2 * p.side_t - p.divider_t) / 2          # 칸 안쪽 폭
+    pitch = bay_in + (p.side_t + p.divider_t) / 2                 # 옆판 중심 ↔ 가림막 중심
+    full = p.width - p.side_t                                     # 양 옆판 중심 간격
+    off = p.divider_t / 2 + bay_in / 2                            # 선반 가운데 → 칸 가운데
+    best = None
+    segs_draw = []
+    coast = []
+    for seg in _segments(P, r, dth, p):
+        seg = np.asarray(seg)
+        if len(seg) >= 2:
+            segs_draw.append((tuple(P[seg[0]]), tuple(P[seg[-1]])))
+        if len(seg) < p.min_pts:
+            continue
+        c, d, rms = fit_line(P[seg])
+        if rms > p.rms_max or np.ptp((P[seg] - c) @ d) < 0.6 * bay_in:
+            continue
+        nn = np.array([-d[1], d[0]])
+        band = (np.abs((P - c) @ nn) < 0.005) & (np.abs((P - c) @ d) < p.width)
+        if band.sum() > len(seg):
+            c, d, rms = fit_line(P[band])
+            if rms > p.rms_max:
+                continue
+        n = np.array([-d[1], d[0]])
+        if (-c) @ n < 0:
+            n = -n
+        s_all = (P - c) @ n
+        t_all = (P - c) @ d
+        on_line = np.abs(s_all) < 0.012
+        tq = t_all[on_line & (np.abs(t_all) < p.width)]
+        if len(tq) < p.min_pts:
+            continue
+        # 처음엔 뒤판 20cm 이상. 도킹 중·지정 칸(hint)은 칸 하나 폭의 60% (옆 칸 로봇이 뒤판 일부를 가려도, 12-09)
+        need = 0.20 if (prev_apex is None and hint is None) else 0.6 * bay_in
+        if np.ptp(tq) < need:
+            continue
+        side = (s_all > 0.03) & (s_all < p.depth + 0.025) & (t_all > tq.min() - 0.05) & (t_all < tq.max() + 0.05)
+        if side.sum() < 2:
+            continue
+        ts = np.sort(t_all[side])
+        groups = np.split(ts, np.where(np.diff(ts) > 0.05)[0] + 1)
+        cents = [float(np.median(g)) for g in groups if np.ptp(g) < 0.04]
+        # 바깥 옆판 밖의 벽 점이 뒤판 직선에 섞이지 않게: 묶음 범위 안 점으로 다시 피팅
+        if len(cents) >= 2:
+            keep = on_line & (t_all > min(cents) - 0.005) & (t_all < max(cents) + 0.005)
+            if keep.sum() >= p.min_pts:
+                c2, d2, rms2 = fit_line(P[keep])
+                if rms2 <= p.rms_max:
+                    if d2 @ d < 0:
+                        d2 = -d2
+                    c, d, rms = c2, d2, rms2
+                    n = np.array([-d[1], d[0]])
+                    if (-c) @ n < 0:
+                        n = -n
+                    s_all = (P - c) @ n
+                    t_all = (P - c) @ d
+                    on_line = np.abs(s_all) < 0.012
+                    tq = t_all[keep]
+                    side = ((s_all > 0.03) & (s_all < p.depth + 0.025)
+                            & (t_all > tq.min() - 0.05) & (t_all < tq.max() + 0.05))
+                    if side.sum() < 2:
+                        continue
+                    ts = np.sort(t_all[side])      # 새 직선 좌표로 묶음 다시
+                    groups = np.split(ts, np.where(np.diff(ts) > 0.05)[0] + 1)
+                    cents = [float(np.median(g)) for g in groups if np.ptp(g) < 0.04]
+        into = -n
+        left_v = np.array([-into[1], into[0]])
+        flip = 1.0 if left_v @ d > 0 else -1.0
+        sides = [('L', 1.0), ('R', -1.0)] if p.bay == 'auto' else [('L' if p.bay == 'left' else 'R',
+                                                                      1.0 if p.bay == 'left' else -1.0)]
+        cand = []
+        tq_on = t_all[on_line & (np.abs(t_all) < p.width)]
+        t_lo, t_hi = float(tq_on.min()), float(tq_on.max())
+        for i in range(len(cents)):
+            for j in range(i + 1, len(cents)):
+                g = abs(cents[j] - cents[i])
+                if abs(g - full) < 0.03:
+                    for sd, sg in sides:
+                        cand.append((0.5 * (cents[i] + cents[j]) + sg * flip * off, 3, sd))
+                elif abs(g - pitch) < 0.015:
+                    if prev_apex is not None or hint is not None:
+                        # 도킹 중이거나 지정 칸(hint): 칸 두 벽(옆판·가림막 쌍)이면 그 가운데. 지정 칸은 어느 칸인지를 지도가
+                        # 정해 주므로 '바깥 옆판인지 가림막인지'를 몰라도 됨 (칸이 줄지어 있어 뒤판이 양쪽으로 이어지는 창고, 12-09)
+                        cand.append((0.5 * (cents[i] + cents[j]), 2, ''))
+                    else:
+                        # 처음 잡을 때 바깥 옆판 하나가 가려진 경우 (이웃 칸·이웃 선반의 로봇·텀블러, 12-04):
+                        # '옆판-가림막' 쌍에서 뒤판이 끝나는 쪽 = 바깥 옆판, 뒤판이 너머로 이어지는 쪽 = 가림막(= 선반 가운데)
+                        a_, b_ = sorted((cents[i], cents[j]))
+                        past_a, past_b = a_ - t_lo, t_hi - b_
+                        if past_a < 0.02 and past_b > 0.04:
+                            centre, outer = b_, a_
+                        elif past_b < 0.02 and past_a > 0.04:
+                            centre, outer = a_, b_
+                        else:
+                            continue
+                        for sd, sg in sides:
+                            sgn_t = sg * flip
+                            if (outer - centre) * sgn_t > 0:
+                                tb = 0.5 * (a_ + b_)       # 이 쌍이 우리 칸의 두 벽 → 그 가운데 (가림막이 손으로 만들어 살짝 치우쳐도 맞음)
+                            else:
+                                tb = centre + sgn_t * off  # 우리 칸은 가려진 쪽 → 가림막에서 (가림막 반 + 칸 반)
+                            cand.append((tb, 4, sd))   # nk 4 = 쌍 하나 + 뒤판 끝으로 정함
+        if prev_apex is not None:
+            for ci in cents:
+                cand += [(ci - pitch / 2, 1, ''), (ci + pitch / 2, 1, '')]
+        if prev_apex is not None:
+            # 옆판·가림막 점이 한 프레임 안 찍혀도(얇아서 자주 그럼) 뒤판 직선은 보임 → 직전 칸 자리를 이 직선 위로 옮겨
+            # '추정' 후보(nk=0)로 둔다. 실제로 잰 후보가 하나도 없을 때만 씀. 노드가 연속 사용 횟수를 제한 (2026-12-03)
+            back_prev = np.asarray(prev_apex) - n * p.depth
+            if abs((back_prev - c) @ n) < 0.02:
+                coast.append((float((back_prev - c) @ d), c.copy(), d.copy(), n.copy(), rms, s_all, t_all, on_line))
+        for tb, nk, sd in cand:
+            mid = c + d * tb + n * p.depth
+            near = False
+            if hint is not None and prev_apex is None:
+                # 지정 칸 (--bay-id): 지도에서 계산한 입구 가운데 근처 + 열린 방향이 맞는 칸만
+                jump_h = math.hypot(mid[0] - hint[0], mid[1] - hint[1])
+                if jump_h > hint_max or n[0] * hint[2] + n[1] * hint[3] < math.cos(math.radians(40.0)) or nk < 2:
+                    continue
+                near = True
+            inside = on_line & (np.abs(t_all - tb) < bay_in / 2 - 0.01)
+            weak = inside.sum() < p.min_pts or np.ptp(t_all[inside]) / (bay_in - 0.02) < 0.5
+            if weak and relax and (near or prev_apex is not None):
+                weak = False             # 지정 칸: 뒤판 직선(옆 칸까지 이어진 같은 판)과 칸막이로 칸 자리는 정해짐
+            if weak:
+                if near and info is not None:
+                    # 뒤판이 덜 보임: 물체가 가린 건지, 비스듬히 봐서 칸막이가 가린 건지 여기선 모름 → '사용 중'이 아니라 따로 (12-09 S11)
+                    info.setdefault('hidden', f'뒤판 점 {int(inside.sum())}개·폭 {np.ptp(t_all[inside]) * 100 if inside.any() else 0:.1f}cm')
+                continue
+            inner = (np.abs(t_all - tb) < bay_in / 2 - 0.015) & (s_all > 0.02) & (s_all < p.depth - 0.01)
+            if inner.sum() > 1:
+                if near:
+                    info is not None and info.setdefault('blocked', '칸 안에 물체')
+                continue
+            if prev_apex is None:
+                # 빈 칸만: 칸 입구 앞(앞면에서 12cm 까지)에 물체 = 도킹해 있는 로봇 앞부분·텀블러 등 → 그 칸은 안 고름 (12-04).
+                # 도킹 중(prev)에는 이 칸으로 우리가 들어가는 중이라 검사 안 함
+                front = ((np.abs(t_all - tb) < bay_in / 2 - 0.01) & (s_all > p.depth + 0.01) & (s_all < p.depth + 0.12))
+                if front.sum() > 2:
+                    if near:
+                        info is not None and info.setdefault('blocked', '입구 앞에 물체')
+                    continue
+            to_lidar = -mid
+            dist = float((-c) @ n) - p.depth
+            lateral = float(n[0] * to_lidar[1] - n[1] * to_lidar[0])
+            if abs(lateral) > p.max_lat or dist < -0.02:
+                continue
+            yaw_err = _wrap(math.atan2(into[1], into[0]))
+            if prev_apex is not None:
+                jump = math.hypot(mid[0] - prev_apex[0], mid[1] - prev_apex[1])
+                if jump > track_max:
+                    continue
+                score = -jump + 0.01 * nk
+            else:
+                if nk < (2 if near else 3):
+                    continue
+                if near:                 # 지정 칸: hint 에 가장 가까운 것
+                    score = -jump_h - 20.0 * rms - (0.005 if nk == 4 else 0.0)
+                elif p.bay == 'auto':    # 가장 가까운 빈 칸 (라이다 → 칸 입구 가운데)
+                    score = -math.hypot(mid[0], mid[1]) - 20.0 * rms - (0.005 if nk == 4 else 0.0)
+                else:
+                    score = -abs(lateral) - 0.1 * dist - 20.0 * rms - (0.005 if nk == 4 else 0.0)
+            if best is None or score > best.score:
+                cf = mid - d * bay_in / 2
+                cl = mid + d * bay_in / 2
+                best = ShelfResult(
+                    apex=(float(mid[0]), float(mid[1])), dist=dist, lateral=lateral, yaw_err=yaw_err,
+                    width=bay_in, rms=rms, score=score,
+                    corners=((float(cf[0]), float(cf[1])), (float(cl[0]), float(cl[1]))),
+                    corner_src=f'B{nk}{sd}', n_pts=int(inside.sum()),
+                    seg1=(tuple(cf), tuple(cl)), seg2=(tuple(mid), tuple(mid + n * (dist + 0.1))),
+                )
+    if best is None and hint is not None and prev_apex is None and info is not None and 'blocked' not in info:
+        # 지정 칸 모양을 못 찾았을 때: 지도에서 계산한 입구 바로 앞(1~12cm, 가운데 ±3cm)에 물체가 있으면 '사용 중'으로 알림
+        # (도킹해 있는 로봇 몸체가 칸 벽·뒤판을 가려 칸 모양 자체가 안 보임). 가운데 ±3cm 만 봐서 위치 오차 5cm 에도 옆 칸 로봇은 안 걸림
+        ho = np.array(hint[2:4])
+        rel = P - np.array(hint[:2])
+        s_h, t_h = rel @ ho, rel @ np.array([-ho[1], ho[0]])
+        if ((s_h > 0.01) & (s_h < 0.12) & (np.abs(t_h) < 0.03)).sum() > 2:
+            info['blocked'] = '입구 앞에 물체'
+    if best is None and coast:
+        for tb, c, d, n, rms, s_all, t_all, on_line in coast:
+            inside = on_line & (np.abs(t_all - tb) < bay_in / 2 - 0.01)
+            if inside.sum() < p.min_pts:
+                continue
+            into = -n
+            mid = c + d * tb + n * p.depth
+            jump = math.hypot(mid[0] - prev_apex[0], mid[1] - prev_apex[1])
+            if jump > 0.03:
+                continue
+            to_lidar = -mid
+            score = -1.0 - jump
+            if best is None or score > best.score:
+                cf = mid - d * bay_in / 2
+                cl = mid + d * bay_in / 2
+                best = ShelfResult(
+                    apex=(float(mid[0]), float(mid[1])), dist=float((-c) @ n) - p.depth,
+                    lateral=float(n[0] * to_lidar[1] - n[1] * to_lidar[0]),
+                    yaw_err=_wrap(math.atan2(into[1], into[0])), width=bay_in, rms=rms, score=score,
+                    corners=((float(cf[0]), float(cf[1])), (float(cl[0]), float(cl[1]))),
+                    corner_src='B0', n_pts=int(inside.sum()),
+                    seg1=(tuple(cf), tuple(cl)), seg2=(tuple(mid), tuple(mid + n * 0.3)),
+                )
+    return best, segs_draw
+
+
+def detect_shelf(ranges, angle_min, angle_inc, p: ShelfParams = None, prev_apex=None, track_max=0.10, **bay_kw):
     """가장 그럴듯한 선반 앞면 하나. 없으면 None. (두 번째 값: 디버그용 직선 구간 목록)
 
     prev_apex: 직전 프레임에서 고른 선반 가운데 (x, y). 주면 그 근처(track_max 이내) 후보만 고름
                → 도킹 중 이웃 선반으로 목표가 바뀌는 것 방지
     """
     p = p or ShelfParams()
+    if p.open_front and p.divider_t > 0:
+        return detect_open_bay(ranges, angle_min, angle_inc, p, prev_apex, track_max, **bay_kw)
     if p.open_front:
         return detect_open_shelf(ranges, angle_min, angle_inc, p, prev_apex, track_max)
     P, r, a, dth = scan_to_points(ranges, angle_min, angle_inc, p)

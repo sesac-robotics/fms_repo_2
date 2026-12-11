@@ -25,7 +25,7 @@ from rclpy.node import Node
 from rclpy.qos import qos_profile_sensor_data
 from sensor_msgs.msg import LaserScan
 
-from dock_targets import pick_target
+from dock_targets import TARGETS, pick_target
 
 
 class Live(Node):
@@ -36,6 +36,8 @@ class Live(Node):
         self.p = target.params(args, 'live')
         self.create_subscription(LaserScan, args.topic, self.cb, qos_profile_sensor_data)
         self.hist = deque(maxlen=max(1, args.stack))
+        self.last_apex = None
+        self.t_ok = 0.0
         self.scan = None
         self.res = None
         self.segs = []
@@ -49,9 +51,21 @@ class Live(Node):
     def cb(self, msg):
         t0 = time.perf_counter()
         rng = np.asarray(msg.ranges, dtype=np.float64)
+        key = (round(float(msg.angle_min), 6), round(float(msg.angle_increment), 8))
+        if key != getattr(self, 'hist_key', None):      # 시작 각·간격이 바뀐 스캔 → 지난 스캔 버림 (12-04)
+            self.hist.clear()
+            self.hist_key = key
         self.hist.append(np.where(np.isfinite(rng), rng, np.inf))
-        rng = np.min(np.stack(self.hist), axis=0)       # 최근 N개 스캔 겹침 (로봇 정지 상태 전제)
-        res, segs = self.tg.detect(rng, msg.angle_min, msg.angle_increment, self.p)
+        n = min(len(h) for h in self.hist)              # 빔 수가 조금 다른 스캔이 섞이면 짧은 쪽에 맞춤 (12-04)
+        rng = np.min(np.stack([h[:n] for h in self.hist]), axis=0)   # 최근 N개 스캔 겹침 (로봇 정지 상태 전제)
+        # 추적 대상(선반·칸): 1초 안에 잡았던 자리 근처만 봄 → 손으로 천천히 밀어 칸 안에 넣어도 계속 잡힘
+        # (칸 안에서는 바깥 옆판이 가려져 처음부터 새로 찾을 수 없음. 2026-12-02)
+        now = time.time()
+        prev = self.last_apex if (self.tg.track and self.last_apex is not None and now - self.t_ok < 1.0) else None
+        res, segs = self.tg.detect(rng, msg.angle_min, msg.angle_increment, self.p, prev_apex=prev,
+                                   search=self.args.search)
+        if res is not None:
+            self.last_apex, self.t_ok = res.apex, now
         self.ms = (time.perf_counter() - t0) * 1000
         self.scan = (list(msg.ranges), msg.angle_min, msg.angle_increment)
         self.res, self.segs = res, segs
@@ -80,7 +94,7 @@ class Live(Node):
         d = np.array([r.dist for r in ok]) * 100
         l = np.array([r.lateral for r in ok]) * 100
         y = np.degrees([r.yaw_err for r in ok])
-        is_v = self.tg.key == 'v'
+        is_v = self.tg.key in ('v', 'charger', 'park')    # V 계열 결과엔 폭이 없음 (12-07 park m01 측정 끝에 AttributeError)
         extra = '' if is_v else f'  폭 {np.mean([r.width for r in ok]) * 100:.1f}cm'
         print(f'  [{self.meas_label}] 인식 {len(ok)}/{n}  dist {d.mean():.2f}±{d.std():.2f}cm  '
               f'lat {l.mean():+.2f}±{l.std():.2f}cm  yaw {y.mean():+.2f}±{y.std():.2f}°{extra}')
@@ -102,12 +116,14 @@ class Live(Node):
 def main(argv=None, default_target=None):
     tg = pick_target(argv, default_target)
     ap = argparse.ArgumentParser(description=f'인식 실시간 확인 — 대상: {tg.name}')
-    ap.add_argument('--target', choices=['v', 'shelf', 'charger'], default=tg.key)
+    ap.add_argument('--target', choices=list(TARGETS), default=tg.key)
     ap.add_argument('--topic', default='/scan')
     ap.add_argument('--offset', type=float, default=0.0)
     tg.add_args(ap)
     ap.add_argument('--stack', type=int, default=tg.live_stack, help='겹칠 스캔 수 (로봇을 옮긴 뒤 0.5초쯤 기다렸다 m)')
     ap.add_argument('--view', type=float, default=1.0)
+    ap.add_argument('--search', choices=['rear', 'all'], default=tg.dock.get('search', 'rear'),
+                    help='all = 앞·옆·뒤 360°에서 가장 가까운 대상 (추적 대상만: shelf, bay, charger, park. park 는 기본 all)')
     ap.add_argument('--meas-csv', default=f'{tg.prefix}_meas.csv')
     args = ap.parse_args(argv)
 
@@ -121,7 +137,8 @@ def main(argv=None, default_target=None):
             if node.scan is not None:
                 rng, amin, inc = node.scan
                 img = tg.draw(rng, amin, inc, node.res, node.segs, node.p,
-                           f'det {node.n_det}/{node.n_total}  {node.ms:.1f}ms', S=700, view=args.view)
+                           f'det {node.n_det}/{node.n_total}  {node.ms:.1f}ms', S=700, view=args.view,
+                           cy_frac=0.5 if args.search == 'all' else 0.85)
                 if node.meas_left > 0:
                     cv2.putText(img, f'MEAS {node.meas_left}', (10, 110), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
             else:
@@ -139,7 +156,8 @@ def main(argv=None, default_target=None):
             if node.res is not None and now - last_print > 1.0:
                 last_print = now
                 r = node.res
-                tail = (f'open {r.open_deg:5.1f}°' if tg.key == 'v' else f'폭 {r.width * 100:5.1f}cm  {r.corner_src}')
+                # V 계열(v·charger·park)은 결과에 폭·꼭지점 출처가 없음 → 열린 각 (12-07: park 에서 첫 인식 때 AttributeError)
+                tail = (f'open {r.open_deg:5.1f}°' if hasattr(r, 'open_deg') else f'폭 {r.width * 100:5.1f}cm  {r.corner_src}')
                 print(f'  dist {r.dist * 100:6.1f}cm  lat {r.lateral * 100:+6.1f}cm  yaw {math.degrees(r.yaw_err):+6.1f}°  '
                       f'{tail}  {node.ms:4.1f}ms')
     except KeyboardInterrupt:
