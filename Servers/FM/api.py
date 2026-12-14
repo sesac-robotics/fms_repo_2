@@ -1,14 +1,16 @@
-"""FM 의 HTTP 입구 (정의서 v5: CF · TK · TC · SD · FL · ST · LQ). Web 서버만 부른다. 판단은 모두 Manager 가 한다."""
+"""FM 의 HTTP 입구 (정의서 v5: CF · TK · TC · SD · FL · ST · LQ · CM). Web 서버만 부른다. 판단은 모두 Manager 가 한다."""
 from __future__ import annotations
+
+import asyncio
 
 from fastapi import Body, FastAPI, Query
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response, StreamingResponse
 
 from manager import FmError, Manager
 
 
-def make_app(m: Manager, data: dict) -> FastAPI:
+def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
     app = FastAPI(title="FarmMate FM")
 
     @app.exception_handler(FmError)
@@ -32,6 +34,10 @@ def make_app(m: Manager, data: dict) -> FastAPI:
     def cancel(tid: int, user: int | None = None, role: str | None = None):
         return m.cancel(tid, {"user": user, "role": role})
 
+    @app.post("/robots/{rid}/home")                      # RC 충전소로 복귀 (관리자) [시험용 TEST-RECALL, 시험 끝나면 지우기]
+    def home(rid: int, b: dict = Body(...)):
+        return m.recall(rid, b)
+
     @app.post("/tasks/{tid}/stop_done")                  # SD
     def stop_done(tid: int, b: dict = Body(...)):
         return m.stop_done(tid, b)
@@ -48,5 +54,44 @@ def make_app(m: Manager, data: dict) -> FastAPI:
     def logs(robot_id: int | None = None, task_id: int | None = None, event_type: str | None = None, before: int | None = None,
              since: str | None = Query(None, alias="from"), until: str | None = Query(None, alias="to")):
         return m.log_list(robot_id, task_id, event_type, since, until, before)
+
+    @app.get("/ai")                                      # AI 서버에 보낸 수 · 실패 수 · 마지막 오류 · 걸린 시간
+    def ai_status():
+        return ai.status() if ai else {"url": None, "ok": None, "detail": "AI_URL 없이 켬"}
+
+    @app.get("/cameras")                                 # 카메라마다 받은 장수 · 버린 장수 · 마지막 사진 나이
+    def cameras():
+        return {"port": cams.port if cams else None, "cameras": cams.status() if cams else []}
+
+    def _cam(kind, cid):
+        if cams is None or kind not in ("robot", "side", "cctv"):
+            return None
+        return cams.get(kind, cid)
+
+    @app.get("/camera/{kind}/{cid}/latest.jpg")          # 마지막 사진 한 장
+    def latest(kind: str, cid: int):
+        got = _cam(kind, cid)
+        if got is None:
+            return JSONResponse({"detail": "받은 영상이 없습니다"}, status_code=404)
+        return Response(got[0], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/camera/{kind}/{cid}")                     # CM: MJPEG, 2초 동안 새 사진이 없으면 닫음
+    async def stream(kind: str, cid: int):
+        got = _cam(kind, cid)
+        if got is None or got[2] > 2.0:
+            return JSONResponse({"detail": "받은 영상이 없습니다"}, status_code=404)
+
+        async def frames():
+            last, idle = None, 0.0
+            yield b"--frame\r\n"
+            while idle < 2.0:
+                got = _cam(kind, cid)
+                if got and got[1] != last:
+                    last, idle = got[1], 0.0           # 사진 뒤에 바로 경계를 붙여야 브라우저가 다음 사진을 기다리지 않고 그린다
+                    yield b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(got[0]) + got[0] + b"\r\n--frame\r\n"
+                await asyncio.sleep(0.05)
+                idle += 0.05
+
+        return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
 
     return app

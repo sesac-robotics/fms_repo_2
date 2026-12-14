@@ -9,7 +9,7 @@ from navgraph import NavGraph
 PRIORITY = {"follow": 0, "load": 1, "patrol": 2}          # 작을수록 먼저
 PRIORITY_BONUS = {"follow": 3.0, "load": 1.5, "patrol": 0.0}   # m 단위로 비용에서 빼 줌
 DRAIN_PER_M = 0.5         # 배터리 % / m (가정값. 실제 Pinky 로 재서 바꿀 것)
-RESERVE = 30.0            # 작업 끝나고 충전소 도착 때 남아야 하는 % (상태도의 30%)
+RESERVE = 10.0            # [12-09 AI 시험 동안만 30 → 10, 끝나면 30 으로 되돌림] 작업 끝나고 충전소 도착 때 남아야 하는 % (상태도의 30%)
 
 
 @dataclass

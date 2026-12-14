@@ -17,7 +17,8 @@ import os
 
 import graph_path       # 촘촘한 경로 (FM_NAV=follow)
 
-FM_NAV = os.environ.get("FM_NAV", "poses")   # poses (기본) | follow
+FM_NAV = os.environ.get("FM_NAV", "poses")   # (FM_LINK=nav2 일 때) poses (기본) | follow
+FM_LINK = os.environ.get("FM_LINK", "cmd")   # cmd (기본) = 노드 순서만 move_cmd 로, 주행 · 도킹은 로봇이 · nav2 = FM 이 Nav2 · Dock 액션을 직접 (옛 방식, 시뮬)
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
@@ -26,14 +27,17 @@ from rclpy.signals import SignalHandlerOptions
 from std_srvs.srv import SetBool
 
 from farmmate_msgs.action import Dock
-from farmmate_msgs.msg import BatteryStatus, FollowCommand, LcdDisplay, RobotEvent, RobotPose
+from farmmate_msgs.msg import BatteryStatus, FollowCommand, LcdDisplay, MoveCommand, MoveStatus, RobotEvent, RobotPose
 
 BEST = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
 RELIABLE = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
 EVENT = {RobotEvent.READY: "READY", RobotEvent.BATTERY_LOW: "BATTERY_LOW", RobotEvent.BATTERY_OK: "BATTERY_OK",
          RobotEvent.ESTOP_ON: "ESTOP_ON", RobotEvent.ESTOP_OFF: "ESTOP_OFF"}
 FOLLOW = {"START": FollowCommand.START, "UPDATE": FollowCommand.UPDATE, "PAUSE": FollowCommand.PAUSE, "STOP": FollowCommand.STOP}
-REASON = {None: 0, "": 0, "NONE": 0, "LOST": 1, "PAUSED": 2, "FOUND": 3, "RESUMED": 4}
+MOVE_STATE = {MoveStatus.ACCEPTED: "ACCEPTED", MoveStatus.PASSED: "PASSED", MoveStatus.ARRIVED: "ARRIVED",
+              MoveStatus.DONE: "DONE", MoveStatus.FAILED: "FAILED"}
+REASON = {None: 0, "": 0, "NONE": 0, "LOST": 1, "PAUSED": 2, "FOUND": 3, "RESUMED": 4,
+          "YIELD": 5}   # 5 = 비켜 서기 (12-10): PAUSE+5 = 줄 한쪽으로 붙어 멈춤, START+5 = 비켜 섬 끝 · 다시 따라감. FollowCommand.msg 에 REASON_YIELD=5 추가 필요 (로봇 팀)
 
 
 def yaw_of(q):
@@ -50,6 +54,31 @@ def _load_clearance():
 CLEAR = _load_clearance()
 
 
+def _load_base_offset():
+    try:
+        return float(json.load(open(os.environ.get("FM_GRAPH", ""))).get("base_offset_m", 0.0))
+    except (OSError, ValueError, TypeError):
+        return 0.0
+
+
+MA_START = os.environ.get("FM_MA_START") == "1"     # 켤 때 집 충전소 근처에 있는 로봇에게 충전소 위치를 다시 알려 줌
+MA_NEAR = 0.5                                       # (FM_MA_START) 집 충전소에서 이 거리(m) 안이면 충전소에 있는 것으로 봄
+BASE_OFFSET = _load_base_offset()   # 로봇 ROS 위치(base_link) − 몸 가운데, 바라보는 쪽 (m). 그래프 파일의 base_offset_m (final_map 0.065)
+
+
+def _load_tf():
+    """로봇마다 지도가 다를 때: 관제 좌표(그래프) → 그 로봇 SLAM 지도 좌표 변환 (Tools/robot_fit.py 가 만든 robot_tf.json).
+    파일이 없거나 그 로봇 칸이 없으면 바꾸지 않는다 (로봇과 관제가 같은 지도)."""
+    path = os.environ.get("FM_ROBOT_TF") or os.path.join(os.path.dirname(os.environ.get("FM_GRAPH", "")), "robot_tf.json")
+    try:
+        return {k: v for k, v in json.load(open(path)).items() if not k.startswith("_")}
+    except (OSError, ValueError):
+        return {}
+
+
+TF = _load_tf()
+
+
 def _corner_radius(node):
     """좁은 길(벽까지 15 cm 미만) 모퉁이는 반지름 5 cm 로 거의 직각으로, 넓은 곳은 18 cm (팀원 방식)"""
     return 0.05 if node is not None and CLEAR.get(node, 99) < 15 else 0.18
@@ -61,6 +90,31 @@ class Bot:
         self.pose = None                # (x, y, yaw) — 로봇이 MP 로 알려 준 것
         self.no = None                  # 지금 MN 번호
         self.heard = set()              # 처음 받은 메시지 종류 (기록용)
+        self.ma_at = 0.0                # 마지막으로 MA(초기 위치)를 보낸 시각 (원점 (0, 0) 으로 온 로봇에게 다시 보낼 때)
+        self.ma_start = 0               # FM_MA_START=1: FM 켤 때 집 충전소 위치(MA)를 보낸 횟수 (2번, 3초 간격)
+        self.kind = {}                  # cmd_no → "nav" | "dock" (MS 를 어디로 넘길지)
+        tf = TF.get(str(rid)) or TF.get("all")                        # 로봇 번호 칸이 없으면 "all" (모든 로봇이 같은 지도)
+        self.A = tf and [list(map(float, r)) for r in tf["A"]]          # 관제 → 로봇 지도 (None = 같은 지도)
+        self.t = tf and list(map(float, tf["t"]))
+        if self.A:
+            (a, b), (c, d) = self.A
+            det = a * d - b * c
+            self.Ai = [[d / det, -b / det], [-c / det, a / det]]
+
+    def to_robot(self, x, y, yaw=0.0):
+        if not self.A:
+            return x, y, yaw
+        (a, b), (c, d) = self.A
+        vx, vy = a * math.cos(yaw) + b * math.sin(yaw), c * math.cos(yaw) + d * math.sin(yaw)
+        return a * x + b * y + self.t[0], c * x + d * y + self.t[1], math.atan2(vy, vx)
+
+    def from_robot(self, x, y, yaw=0.0):
+        if not self.A:
+            return x, y, yaw
+        (a, b), (c, d) = self.Ai
+        u, v = x - self.t[0], y - self.t[1]
+        vx, vy = a * math.cos(yaw) + b * math.sin(yaw), c * math.cos(yaw) + d * math.sin(yaw)
+        return a * u + b * v, c * u + d * v, math.atan2(vy, vx)
 
 
 class RosDriver(Node):
@@ -82,17 +136,38 @@ class RosDriver(Node):
             b.md = self.create_publisher(LcdDisplay, f"{ns}/display", RELIABLE)
             b.ma = self.create_publisher(PoseWithCovarianceStamped, f"{ns}/initialpose", RELIABLE)
             b.mx = self.create_client(SetBool, f"{ns}/emergency_stop")
+            b.mc = self.create_publisher(MoveCommand, f"{ns}/move_cmd", RELIABLE)
+            if b.A:
+                self.get_logger().info(f"mate{b.id}: 로봇 지도가 달라 좌표를 바꿔 주고받음 (robot_tf.json {(TF.get(str(b.id)) or TF['all']).get('map', '')})")
+            self.create_subscription(MoveStatus, f"{ns}/move_status", lambda m, b=b: self._on_move(b, m), RELIABLE)
+        # RViz: 노드 그래프 (/fm/graph) · MAPF 과정 (/fm/mapf). 늦게 켠 RViz 도 받게 transient local
+        from rclpy.qos import DurabilityPolicy
+        from visualization_msgs.msg import MarkerArray
+        latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
+        self.viz_graph = self.create_publisher(MarkerArray, "/fm/graph", latched)
+        self.viz_mapf = self.create_publisher(MarkerArray, "/fm/mapf", latched)
+        import mapf_viz
+        self.viz_graph.publish(mapf_viz.to_msg(mapf_viz.graph_markers(g), self.get_clock().now().to_msg()))
 
     def bind(self, manager):
         self.m = manager
 
     # ---------- Manager 가 부르는 것 (줄에 넣기만) ----------
+    def show_mapf(self, trace):
+        """MAPF 계획을 세울 때마다: A* 경로(옅게) · 충돌(빨간 공) · 최종 경로(굵게) · 통과 순서 → /fm/mapf"""
+        import mapf_viz
+        try:
+            self.viz_mapf.publish(mapf_viz.to_msg(mapf_viz.stage_markers(self.g, trace, "all"), self.get_clock().now().to_msg()))
+        except Exception as e:                          # 그림 때문에 관제가 멈추면 안 됨
+            self.get_logger().warn(f"MAPF 마커 못 보냄: {e}")
+
     def navigate(self, rid, no, poses, prev=None):
         """prev = (노드, x, y): 방금 '지났다'고 본 노드. FollowPath 에서 아직 거기 못 갔으면 그 점을 경로에 넣어 모퉁이를 안 자름"""
         self.q.put(("nav", rid, no, poses, prev))
 
-    def dock(self, rid, no, direction, slot):
-        self.q.put(("dock", rid, no, direction, slot))
+    def dock(self, rid, no, direction, slot, way=None):
+        """way = [(노드, x, y, yaw), …]: IN = (지나갈 접근 노드 +) 칸 (마지막이 칸), OUT = 칸에서 나와 설 길 노드"""
+        self.q.put(("dock", rid, no, direction, slot, way))
 
     def display(self, rid, text):
         self.q.put(("display", rid, None, text))
@@ -103,8 +178,8 @@ class RosDriver(Node):
     def estop(self, rid, on):
         self.q.put(("estop", rid, None, on))
 
-    def initial_pose(self, rid):
-        self.q.put(("initial", rid, None))
+    def initial_pose(self, rid, why="관제 요청"):
+        self.q.put(("initial", rid, None, why))
 
     @property
     def pos(self):                      # 가짜 AI 가 로봇 위치를 볼 때
@@ -138,10 +213,33 @@ class RosDriver(Node):
     def _on_pose(self, b, m):
         if m.robot_id != b.id:
             return self.get_logger().warn(f"/mate{b.id}/robot_pose 의 robot_id 가 {m.robot_id} (무시)")
+        x, y, yaw = b.from_robot(m.x, m.y, m.yaw)              # 로봇 지도 → 관제 좌표
+        if m.localized and abs(m.x) < 1e-3 and abs(m.y) < 1e-3:
+            # 지도 원점 (0, 0) 그대로 = AMCL 기본 초기 위치 (set_initial_pose: true, 0 0 0) → 위치를 못 잡은 것으로 보고
+            # 집 충전소 초기 위치(MA)를 3초마다 보낸다 (12-11 mate4: 켜자마자 (0, 0) 에 '위치 잡음' 으로 와서 READY 가 안 옴)
+            m.localized = False
+            if time.monotonic() - b.ma_at >= 3.0:
+                b.ma_at = time.monotonic()
+                self.q.put(("initial", b.id, None, "로봇이 위치를 못 잡음 (0, 0)", b.pose))
+        if MA_START and b.ma_start < 2 and m.localized and time.monotonic() - b.ma_at >= 3.0:
+            # FM 켤 때 로봇이 집 충전소 근처(MA_NEAR 안)라고 알려 오면, 충전소 위치를 한 번 더 알려 준다
+            # (12-11: 손으로 옮긴 로봇이 예전 AMCL 위치를 조금 틀리게 들고 있어 DOCK_OUT 실패). 처음 것이 연결 전에 사라질 수 있어 3초 뒤 한 번 더
+            # 멀리 있으면 충전소에 없는 것 → 덮어쓰지 않고 로봇 위치를 그대로 씀
+            n = self.g.nodes[b.home]
+            if math.hypot(x - n.x, y - n.y) > MA_NEAR:
+                if b.ma_start == 0:
+                    self.m.robot_sent(b.id, "MA_SKIP", {"x": round(x, 3), "y": round(y, 3), "home": b.home, "why": f"집에서 {MA_NEAR} m 넘게 떨어짐"})
+                b.ma_start = 2
+            else:
+                b.ma_start += 1
+                b.ma_at = time.monotonic()
+                self.q.put(("initial", b.id, None, f"관제 켬 · 로봇이 집 {MA_NEAR} m 안", (x, y, yaw)))
+                if b.ma_start == 1:
+                    return                                      # 이번 위치는 예전 것일 수 있어 쓰지 않음
         if m.localized:
-            b.pose = (m.x, m.y, m.yaw)
+            b.pose = (x, y, yaw)
         self._first(b, "MP", localized=m.localized, x=round(m.x, 3), y=round(m.y, 3))
-        self.m.on_pose(b.id, m.localized, m.x, m.y, m.yaw)
+        self.m.on_pose(b.id, m.localized, x, y, yaw)
 
     def _on_event(self, b, m):
         if m.robot_id != b.id:
@@ -149,7 +247,12 @@ class RosDriver(Node):
         name = EVENT.get(m.event, f"알 수 없음 {m.event}")
         self.m.on_robot_event(b.id, name, m.battery)
         if m.event == RobotEvent.READY:
-            self._initial(b)
+            n = self.g.nodes[b.home]
+            if b.pose and math.hypot(b.pose[0] - n.x, b.pose[1] - n.y) > 0.3:
+                # 이미 지도에서 위치를 잡았고 충전소가 아닌 곳에 있음 → 충전소 좌표로 덮어쓰지 않는다 (12-09: 덮어써서 로봇이 충전소에 있다고 착각)
+                self.m.robot_sent(b.id, "MA_SKIP", {"x": round(b.pose[0], 3), "y": round(b.pose[1], 3), "home": b.home})
+            else:
+                self._initial(b, "로봇 READY" + (" · 위치 없음" if not b.pose else f" · 집에서 {math.hypot(b.pose[0] - n.x, b.pose[1] - n.y):.2f} m"), b.pose)
 
     def _work(self):
         while not self.q.empty():
@@ -157,22 +260,25 @@ class RosDriver(Node):
             b = self.bots[rid]
             try:
                 {"nav": self._nav, "dock": self._dock, "display": self._display, "follow": self._follow,
-                 "estop": self._estop, "initial": lambda b, _: self._initial(b)}[kind](b, no, *a)
+                 "estop": self._estop, "initial": lambda b, _, *w: self._initial(b, *w)}[kind](b, no, *a)
             except Exception as e:                      # 하나가 잘못돼도 다른 명령은 계속
                 self.get_logger().error(f"mate{rid} {kind} 보내기 실패: {e}")
 
     # ---------- MA 초기 위치 ----------
-    def _initial(self, b, *_):
+    def _initial(self, b, why="", was=None):
         n = self.g.nodes[b.home]
         m = PoseWithCovarianceStamped()
         m.header.frame_id, m.header.stamp = "map", self.get_clock().now().to_msg()
-        m.pose.pose.position.x, m.pose.pose.position.y = n.x, n.y
-        yaw = self.home_yaw.get(b.home, -math.pi / 2)
+        hy = self.home_yaw.get(b.home, -math.pi / 2)
+        bx, by = n.x + BASE_OFFSET * math.cos(hy), n.y + BASE_OFFSET * math.sin(hy)   # 칸 노드 = 몸 가운데 → ROS 위치(base_link)는 바라보는 쪽으로 6.5 cm 앞 (12-11)
+        x, y, yaw = b.to_robot(bx, by, hy)                                             # 충전소 → 로봇 지도 좌표
+        m.pose.pose.position.x, m.pose.pose.position.y = x, y
         m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         for i in (0, 7, 35):
             m.pose.covariance[i] = 0.01
         b.ma.publish(m)
-        self.m.robot_sent(b.id, "MA", {"x": n.x, "y": n.y, "yaw": round(yaw, 3)})
+        self.m.robot_sent(b.id, "MA", {"x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 3), "home": b.home, "why": why,
+                                       "was": [round(was[0], 3), round(was[1], 3)] if was else None})
 
     # ---------- MD · MF · MX ----------
     def _display(self, b, _, text):
@@ -194,12 +300,47 @@ class RosDriver(Node):
             return self.get_logger().error(f"mate{b.id} 비상 정지 서비스가 없음")
         b.mx.call_async(SetBool.Request(data=bool(on)))
 
+    # ---------- MC 이동 명령 · MS 이동 상태 (FM_LINK=cmd) ----------
+    def _move_cmd(self, b, no, kind, poses, slot=""):
+        m = MoveCommand()
+        m.robot_id, m.cmd_no, m.type, m.slot_id = b.id, no, kind, slot or ""
+        rp = [b.to_robot(x, y, a) for _, x, y, a in poses]          # 관제 좌표 → 로봇 지도
+        m.nodes = [n for n, *_ in poses]
+        m.x = [float(x) for x, _, _ in rp]
+        m.y = [float(y) for _, y, _ in rp]
+        m.yaw = [float(a) for *_, a in rp]
+        m.stamp = self.get_clock().now().to_msg()
+        b.no = no
+        b.kind = {k: v for k, v in b.kind.items() if k > no - 20}     # 오래된 번호는 버림
+        b.kind[no] = "nav" if kind == MoveCommand.MOVE else "dock"
+        b.mc.publish(m)
+
+    def _on_move(self, b, m):
+        if m.robot_id != b.id:
+            return self.get_logger().warn(f"/mate{b.id}/move_status 의 robot_id 가 {m.robot_id} (무시)")
+        state = MOVE_STATE.get(m.state, f"알 수 없음 {m.state}")
+        self.m.robot_sent(b.id, "MS", {"no": m.cmd_no, "state": state, "node": m.node, "message": m.message})
+        kind = b.kind.get(m.cmd_no)
+        if kind is None:
+            return                                      # 보낸 적 없는 번호 (FM 재시작 전 명령 등)
+        if m.state == MoveStatus.ACCEPTED:
+            (self.m.nav_accepted if kind == "nav" else self.m.dock_accepted)(b.id, m.cmd_no)
+        elif m.state == MoveStatus.PASSED:
+            self.m.node_passed(b.id, m.cmd_no, m.node)
+        elif m.state in (MoveStatus.ARRIVED, MoveStatus.DONE):
+            self.m.nav_result(b.id, m.cmd_no, True, trust=True) if kind == "nav" else self.m.dock_result(b.id, m.cmd_no, True)
+        elif m.state == MoveStatus.FAILED:
+            self.m.nav_result(b.id, m.cmd_no, False) if kind == "nav" else self.m.dock_result(b.id, m.cmd_no, False, m.message)
+
     # ---------- MN 이동 ----------
     def _nav(self, b, no, poses, prev=None):
+        if FM_LINK == "cmd":
+            return self._move_cmd(b, no, MoveCommand.MOVE, poses)
         if FM_NAV == "follow":
             return self._follow_path(b, no, poses, prev)
         goal = NavigateThroughPoses.Goal()
         for _, x, y, yaw in poses:
+            x, y, yaw = b.to_robot(x, y, yaw)
             p = PoseStamped()
             p.header.frame_id = "map"          # 시각 비움 (시뮬 시계와 달라도 됨)
             p.pose.position.x, p.pose.position.y = x, y
@@ -227,6 +368,7 @@ class RosDriver(Node):
         dense = graph_path.dense_path(pts, radii=[_corner_radius(n) for n in names])
         path = NavPath(); path.header.frame_id = "map"          # 시각 비움 = 로봇이 최신 TF 로 (시뮬 시계와 달라도 됨)
         for (x, y), yaw in zip(dense, graph_path.yaws(dense)):
+            x, y, yaw = b.to_robot(x, y, yaw)
             p = PoseStamped(); p.header = path.header
             p.pose.position.x, p.pose.position.y = float(x), float(y)
             p.pose.orientation.z, p.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
@@ -247,7 +389,9 @@ class RosDriver(Node):
         h.get_result_async().add_done_callback(lambda r: self.m.nav_result(b.id, no, r.result() is not None and r.result().status == GoalStatus.STATUS_SUCCEEDED))
 
     # ---------- MK 도킹 ----------
-    def _dock(self, b, no, direction, slot):
+    def _dock(self, b, no, direction, slot, way=None):
+        if FM_LINK == "cmd":
+            return self._move_cmd(b, no, MoveCommand.DOCK_IN if direction == "IN" else MoveCommand.DOCK_OUT, way or [], slot)
         goal = Dock.Goal()
         goal.robot_id, goal.direction, goal.slot_id = b.id, Dock.Goal.IN if direction == "IN" else Dock.Goal.OUT, slot
         if not b.dock.server_is_ready():

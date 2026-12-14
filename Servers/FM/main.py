@@ -10,7 +10,9 @@ import uvicorn
 
 from navgraph import load_testbed
 
+from ai_client import AiClient
 from api import make_app
+from camera import Cameras
 from manager import Manager
 from ros_driver import RosDriver
 from trace_log import Trace
@@ -20,15 +22,34 @@ DT = 0.1
 
 def main():
     g, data = load_testbed()
+    if os.environ.get("MAP_DIR"):
+        import footprint
+        g.fit = footprint.load(os.environ["MAP_DIR"])         # 모퉁이에서 서는 방향이 벽에 닿으면 들어오던 방향으로 (navgraph.poses)
     try:
         ids = sorted({int(x) for x in os.environ.get("ROBOTS", "1").split(",")})
     except ValueError:
         ids = []
-    if not ids or not set(ids) <= {1, 2, 3, 4}:
-        raise SystemExit("ROBOTS 는 1 ~ 4 (예: ROBOTS=1,2)")
-    robots = {i: f"PAD_{i}" for i in ids}               # 로봇 N 의 집 = 충전소 C{N}
+    if not ids or not all(1 <= i <= 9 for i in ids):
+        raise SystemExit("ROBOTS 는 1 ~ 9 (예: ROBOTS=1,2)")
+    # 로봇 N 의 집 = 충전소 C{N}. 다르게 하려면 HOMES=5:C1,4:C4 (12-11 mate5 를 C1 에서)
+    try:
+        homes = {int(k): v.strip() for k, v in (x.split(":") for x in os.environ.get("HOMES", "").split(",") if x.strip())}
+    except ValueError:
+        raise SystemExit("HOMES 는 로봇:충전소 (예: HOMES=5:C1)")
+    robots = {i: homes.get(i, f"C{i}") for i in ids}
+    bad = [f"mate{i} → {n}" for i, n in robots.items() if n not in g.nodes]
+    if bad or len(set(robots.values())) < len(robots):
+        raise SystemExit(f"집 충전소가 그래프에 없거나 겹침: {robots} {bad}  (HOMES=5:C1 처럼 정해 주세요)")
+    print("로봇 집: " + " · ".join(f"mate{i}={n}" for i, n in robots.items()), flush=True)
     driver = RosDriver(g, robots, data.get("home_yaw"))   # 충전소 방향: 그래프 파일에 있으면 (실제 코스 · farm 지도)
-    m = Manager(g, data, driver, robots, ai=None)
+    cams = Cameras(int(os.environ.get("CAM_PORT", 5000)))   # VF (UDP)
+    cams.start()
+    url = os.environ.get("AI_URL")                         # AR · AT · AN, 없으면 AI 없이
+    ai = AiClient(url, cams, float(os.environ.get("AI_TIMEOUT", 1.0))) if url else None
+    m = Manager(g, data, driver, robots, ai=ai)
+    if ai:
+        ai.bind(m)
+        ai.start()
     m.on_trace = Trace(os.environ.get("TRACE"))          # 오간 것을 화면에 한 줄씩, TRACE=파일 이면 파일에도
     driver.bind(m)
     driver.start()
@@ -45,7 +66,7 @@ def main():
 
     threading.Thread(target=loop, daemon=True).start()
     try:
-        uvicorn.run(make_app(m, data), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
+        uvicorn.run(make_app(m, data, cams, ai), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
     finally:
         driver.stop()
 

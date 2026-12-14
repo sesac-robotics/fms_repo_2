@@ -26,7 +26,8 @@ class TrafficManager:
 
     # ---------- 시작 · 도착 ----------
     def place(self, rid: int, node: str) -> None:
-        self.node_holder[node] = rid
+        if not self.g.is_free(node):                   # 비전 구역 노드는 잡지 않음 (대수만)
+            self.node_holder[node] = rid
         z = self.g.nodes[node].zone
         if z:
             self.zone_holder.setdefault(z, set()).add(rid)
@@ -44,10 +45,27 @@ class TrafficManager:
                 inside = self.zone_holder.get(zn, set())
                 if rid not in inside and len(inside) >= self.g.zone_capacity.get(zn, 1):
                     return Waiting(rid, "zone:" + zn, min(inside))
-        h = self.node_holder.get(to)
+        for slot in (to, nxt):                         # 규칙 A: 도킹할 칸의 맞은편 칸에 로봇이 있으면 접근 노드에 들어가기 전부터 기다림 (12-12)
+            for o in self.g.across.get(slot, ()) if slot is not None else ():
+                ho = self.node_holder.get(o)
+                if ho is not None and ho != rid:
+                    return Waiting(rid, to, ho)
+        free = self.g.is_free(to)                      # 비전 구역 (재배지 안): 노드 예약 없이 구역 정원만 본다
+        h = self.node_holder.get(to) if not free or nxt is None else None   # 비전 구역: 거기서 설 거면(목적지) 서 있는 로봇이 있나만 봄
         if h is not None and h != rid:
             return Waiting(rid, to, h)
-        for d in self.g.adj[to]:                       # 칸 그림자: to 앞 칸에 다른 로봇이 서 있으면 to 도 막힘
+        for d in self.g.near.get(to, ()):                                # 가까운 노드에 다른 로봇이 있으면 몸이 겹침
+            hd = self.node_holder.get(d)
+            if hd is not None and hd != rid:
+                return Waiting(rid, to, hd)
+        if nxt is not None and nxt in self.g.near.get(to, ()) and not self.g.is_free(nxt):
+            # 다음 노드 미리 보기 (12-14): 들어갈 노드가 다음 노드 바로 옆(가까운 노드)인데 다음 노드가 다른 로봇 때문에 막혀 있으면
+            # 들어가지 않고 앞 노드에서 기다림 → 들어가서 서로 막는 교착 · 되돌아가기 없음 (t2: R2 에서 대기, G1 에 들어가 T1 을 막지 않음)
+            for d in [nxt, *self.g.near.get(nxt, ())]:
+                hd = self.node_holder.get(d) if d not in (to, frm) else None
+                if hd is not None and hd != rid:
+                    return Waiting(rid, to, hd)
+        for d in ([] if free else self.g.adj[to]):                       # 칸 그림자: to 앞 칸에 다른 로봇이 서 있으면 to 도 막힘
             if self.g.nodes[d].kind == "dock" and self.g.nodes[to].kind != "dock" and d not in self.g.no_shadow:
                 hd = self.node_holder.get(d)
                 if hd is not None and hd != rid:
@@ -59,10 +77,14 @@ class TrafficManager:
                 return Waiting(rid, "zone:" + z, min(inside))
         y = self.yield_to.get(rid)                     # 비켜 선 로봇은 상대가 지나갈 때까지 상대 길에 안 들어감
         if y is not None:
-            if to in others_paths.get(y, []):
+            their = others_paths.get(y, [])
+            # 상대 길의 노드, 또는 상대 길이 지나갈 한 대 구역(붙은 노드 묶음 등)이면 아직 안 들어감 (12-10: 묶음 구역에서 비켰다 다시 막는 반복)
+            if to in their or (self.g.nodes[to].zone is not None and self.g.nodes[to].zone in {self.g.nodes[n].zone for n in their}) \
+                    or any(n in their for n in self.g.near.get(to, ())):     # 상대 길의 가까운 노드도 (거기 서면 상대가 못 지나감)
                 return Waiting(rid, to, y)
             del self.yield_to[rid]
-        self.node_holder[to] = rid
+        if not free or nxt is None:                    # 비전 구역도 거기서 설 자리(목적지)는 미리 잡아 둠
+            self.node_holder[to] = rid
         for z in zones:
             self.zone_holder.setdefault(z, set()).add(rid)
         return None
@@ -117,6 +139,7 @@ class TrafficManager:
         for victim in cycle:
             here, goal = pos[victim], goals[victim]
             held = {n for n, h in self.node_holder.items() if h != victim}
+            held |= {m for n in list(held) for m in self.g.near.get(n, ())}   # 다른 로봇 옆 가까운 노드도 못 감
             # 꽉 찬 구역 안 노드도 막힌 것
             held |= {n for n, nd in self.g.nodes.items() if nd.zone and victim not in self.zone_holder.get(nd.zone, set())
                      and len(self.zone_holder.get(nd.zone, set())) >= self.g.zone_capacity.get(nd.zone, 1)}
@@ -133,6 +156,13 @@ class TrafficManager:
             others = [r for r in cycle if r != victim]
             full = {n for r in others for n in self.g.astar(pos[r], goals[r])}
             near = {n for r, p in paths.items() if r != victim for n in p[:3]}
+            # 상대 길이 지나는 한 대 구역 안 노드로 비켜도 소용없음 (12-10: O1 · CA1 · CA2 묶음 안에서 왔다 갔다)
+            zs = lambda ns: {self.g.nodes[n].zone for n in ns} - {None} - self.g.free_zones   # 비전 구역은 여럿이 같이 있으니 제외
+            fz, nz = zs(full), zs(near)
+            full = full | {n for n, nd in self.g.nodes.items() if nd.zone in fz}
+            near = near | {n for n, nd in self.g.nodes.items() if nd.zone in nz}
+            full |= {m for n in list(full) for m in self.g.near.get(n, ())}     # 상대 길의 가까운 노드로 비켜도 소용없음
+            near |= {m for n in list(near) for m in self.g.near.get(n, ())}
             for avoid, only_wait, cost0 in ((full, True, self.WAIT_NODE_COST), (full, False, self.OTHER_NODE_COST),
                                             (near, False, self.OTHER_NODE_COST + 0.5)):
                 if only_wait and not self.g.wait:

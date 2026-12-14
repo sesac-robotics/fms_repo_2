@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parent / "testbed_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
+DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parents[2] / "Shared/Config/final_map/course_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
 
 
 @dataclass
@@ -29,6 +29,14 @@ class NavGraph:
     wait: set = field(default_factory=set)                            # 대기 노드 (비켜 설 때 먼저 고름, 그래프 JSON wait_nodes)
     no_shadow: set = field(default_factory=set)                       # 그림자 없는 칸 (깊은 충전 칸: 들어가 있어도 앞 줄을 안 막음)
     area: dict = field(default_factory=dict)                          # 노드 → 일 있을 때만 들어가는 곳 (재배지 · 창고)
+    free_zones: set = field(default_factory=set)                      # 비전 구역 (재배지 안): 노드 예약 없이 대수(정원)만 센다. 안에서는 로봇이 알아서 비켜 감 (12-10)
+
+    near: dict = field(default_factory=dict)                         # 노드 → 가까운 노드들 (동시에 못 섬)
+    across: dict = field(default_factory=dict)                       # 선반 칸 → 맞은편 칸들 (같은 접근 노드, 통로 반대쪽). 한쪽에 로봇이 있으면 다른 쪽 도킹은 기다림 (12-12 사용자 규칙 A)
+    fit: object = None                                                # footprint.MapFit: 지나가는 노드 방향이 지도에 들어가는지 (없으면 검사 안 함)
+
+    def is_free(self, nid: str) -> bool:
+        return self.nodes[nid].zone in self.free_zones
 
     # ---------- 만들기 ----------
     def add_node(self, nid: str, x: float, y: float, kind: str = "waypoint", zone: str | None = None) -> None:
@@ -56,11 +64,13 @@ class NavGraph:
         return self.edge_zone.get(frozenset((a, b)))
 
     # ---------- 최단 경로 ----------
-    def astar(self, start: str, goal: str, blocked: set[str] | None = None, penalty: dict[str, float] | None = None) -> list[str]:
+    def astar(self, start: str, goal: str, blocked: set[str] | None = None, penalty: dict[str, float] | None = None,
+              ban: set | None = None) -> list[str]:
         """A*: 거리 + (선택) 막힌 노드 · 벌점. 휴리스틱 = 직선 거리라 항상 최단을 준다.
 
         blocked: 지나가면 안 되는 노드 (교착을 풀 때 다른 로봇이 잡은 노드)
         penalty: 노드마다 더하는 비용 (붐비는 곳 피하기)
+        ban: 가면 안 되는 방향 간선 (u, v) (창고 도킹 방향, aisle.entry_bans)
         """
         if start == goal:
             return [start]
@@ -81,7 +91,7 @@ class NavGraph:
             if gc > g.get(u, math.inf):
                 continue
             for v, w in self.adj[u].items():
-                if v in blocked or (v in self.area and self.area[v] not in ok_area):
+                if v in blocked or (v in self.area and self.area[v] not in ok_area) or (ban and (u, v) in ban):
                     continue
                 ng = gc + w + penalty.get(v, 0.0)
                 if ng < g.get(v, math.inf):
@@ -98,13 +108,19 @@ class NavGraph:
         return self.path_length(p) if p else math.inf
 
     def poses(self, path: list[str]) -> list[tuple[float, float, float]]:
-        """노드 순서 → (x, y, yaw) 웨이포인트. yaw 는 다음 노드를 바라보는 방향 (Nav2 goal 용)."""
+        """노드 순서 → (x, y, yaw) 웨이포인트. yaw 는 다음 노드를 바라보는 방향 (Nav2 goal 용).
+        모퉁이에서 그 방향으로 서면 몸(꼬리)이 벽에 닿으면 들어오던 방향으로 (12-11 EB: 북쪽을 보면 꼬리가 아래 벽에 닿아 Nav2 계획 실패)"""
         out = []
         for i, n in enumerate(path):
             nx, ny = self.nodes[n].x, self.nodes[n].y
             ref = path[i + 1] if i + 1 < len(path) else (path[i - 1] if i else n)
             rx, ry = self.nodes[ref].x, self.nodes[ref].y
             yaw = math.atan2(ry - ny, rx - nx) if i + 1 < len(path) else math.atan2(ny - ry, nx - rx)
+            if i + 1 < len(path) and i and self.fit is not None and not self.fit.fits(nx, ny, yaw):
+                p = self.nodes[path[i - 1]]
+                came = math.atan2(ny - p.y, nx - p.x)
+                if self.fit.fits(nx, ny, came):
+                    yaw = came
             out.append((nx, ny, yaw))
         return out
 
@@ -142,6 +158,7 @@ def load_testbed(path: str | Path = DEFAULT_GRAPH) -> tuple[NavGraph, dict]:
         zones = {z: [tuple(e) for e in v.get("edges", [])] for z, v in zd.items()}
         node_zone = {n: z for z, v in zd.items() for n in v.get("nodes", [])}
         g.zone_capacity = {z: int(v.get("capacity", 1)) for z, v in zd.items()}
+        g.free_zones = {z for z, v in zd.items() if v.get("free")}
     else:
         zones, node_zone, g.zone_capacity = ZONES, NODE_ZONE, dict(ZONE_CAPACITY)
     for nid, (x, y) in data["nodes"].items():
@@ -153,5 +170,26 @@ def load_testbed(path: str | Path = DEFAULT_GRAPH) -> tuple[NavGraph, dict]:
         g.add_edge(a, b, ez.get(frozenset((a, b))), oneway=True)
     g.wait = set(data.get("wait_nodes", []))
     g.no_shadow = set(data.get("no_shadow", []))
+    g.near = {}                                     # 가까운 노드: 한쪽에 로봇이 서 있으면 다른 쪽에 못 섬 (몸이 겹침)
+    for a, b in data.get("near", []):
+        g.near.setdefault(a, set()).add(b)
+        g.near.setdefault(b, set()).add(a)
     g.area = {n: a for a, ns in data.get("areas", {}).items() for n in ns}
+    g.across = across_slots(g)
     return g, data
+
+
+def across_slots(g: NavGraph) -> dict:
+    """선반 칸(충전 칸 빼고)마다: 같은 접근 노드에 붙은 칸 중 통로 반대쪽(접근 노드 x 를 사이에 둔 쪽)에 있는 칸.
+    맞은편에 로봇이 서 있으면 앞이 좁아 돌 자리가 없다 (12-12 가제보: E3 에서 3-3 앞코에 막혀 교착)"""
+    out = {}
+    for s, nd in g.nodes.items():
+        if nd.kind != "dock" or s.startswith("C"):
+            continue
+        for a in g.adj[s]:
+            ax = g.nodes[a].x
+            for o in g.adj[a]:
+                on = g.nodes[o]
+                if o != s and on.kind == "dock" and not o.startswith("C") and (on.x - ax) * (nd.x - ax) < 0:
+                    out.setdefault(s, set()).add(o)
+    return out
