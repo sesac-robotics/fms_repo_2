@@ -46,6 +46,11 @@ class RowParams:
     occ_pts: int = 3             # 이 점 수 이상이면 찬 V
     track_r: float = 0.06
     track_crop: float = 0.30
+    # 지정 V (12-14 충전 칸): 'near' = 빈 V 중 입구가 가장 가까운 것 (예전) / 'lateral' = 로봇이 V 축에서 옆으로
+    # 가장 적게 벗어난 것 (충전 칸 앞 CA 줄에 맞춰 선 뒤 바로 뒤의 V). max_lat 넘게 옆 · max_yaw 넘게 틀어진 V 는 버림
+    pick: str = 'near'
+    max_lat: float = None        # [m] 충전 칸 간격 17 ~ 18cm 의 절반 아래 (옆 칸 V 를 고르느니 못 찾음)
+    max_yaw: float = None        # [도] V 가 로봇 바로 뒤에 있어야 (정렬 뒤 도킹)
 
 
 def _points(ranges, angle_min, angle_inc, p):
@@ -166,11 +171,18 @@ def detect_v_row(ranges, angle_min, angle_inc, p: RowParams = None, prev_apex=No
                 best = (res, jump)
         return (best[0] if best else None), segs_draw
     for res, apex, u1, u2, bis in cands:
+        if p.max_lat is not None and abs(res.lateral) > p.max_lat:
+            continue
+        if p.max_yaw is not None and abs(math.degrees(res.yaw_err)) > p.max_yaw:
+            continue
         if occupied(P_all, apex, u1, u2, bis, p):
             continue
-        cos_h = float(np.clip(u1 @ bis, -1, 1))
-        mouth = apex + bis * p.arm_nom * cos_h           # 입구 가운데
-        d = float(np.hypot(*mouth))
+        if p.pick == 'lateral':
+            d = abs(res.lateral)
+        else:
+            cos_h = float(np.clip(u1 @ bis, -1, 1))
+            mouth = apex + bis * p.arm_nom * cos_h           # 입구 가운데
+            d = float(np.hypot(*mouth))
         if best is None or d < best[1]:
             best = (res, d)
     return (best[0] if best else None), segs_draw

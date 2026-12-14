@@ -90,7 +90,7 @@ ros2 topic pub -r 10 /mate4/cmd_vel geometry_msgs/msg/Twist "{}"
   → 기본을 heading: along 으로 (nav 의 `axis`: 통로 방향 또는 반대 중 지금 위치에서 목표로 가는 쪽, 구간 시작 때 정함). 90° 회전은 도킹 노드가 회전 감시하며 함
 - Nav2 로그 경고: 전역 costmap inflation 0.15 < 외접 반지름 0.18 (SE2 충돌 검사 최적화 못 씀) — 실패 원인은 아님
 
-## FM 명령 실행 — move_node (2026-12-10 ~ 12-11)
+## FM 명령 실행 — move_node (2026-12-10 ~ 12-14)
 
 관제(FM)가 `/mateN/move_cmd`(farmmate_msgs/MoveCommand)로 노드 1~2개씩 보내면, 위 구간들로 바꿔 실행하고 `/mateN/move_status`로 ACCEPTED · PASSED · ARRIVED · DONE · FAILED 를 보고합니다. 로봇에서는 [`../farmmate_mission`](../farmmate_mission) 패키지로 실행합니다.
 
@@ -127,5 +127,39 @@ DOCK_IN 은 앞쪽 접근 노드가 경유, 칸이 목표입니다.
 - 주행 중 새 MOVE 는 같은 액션이면 취소 없이 이어서 (가서 서기 ↔ 지나가기가 바뀌면 앞 것 취소 뒤 시작, 거절되면 0.3초 뒤 한 번 더)
 - Nav2 BT 반경도 같이 바꿔야 함: [`../nav2_bt`](../nav2_bt) (`RemovePassedGoals radius` 0.15, 매 틱)
 - 예전처럼 노드마다 서기: `move_config.yaml` 에 `nav_through: false`
+
+### 충전 칸 라이다 V 도킹 (12-14 오후)
+
+지도(AMCL) 만으로 칸 안까지 가면 AMCL · 그래프 좌표 오차가 그대로 남음 (12-14: AMCL 기준 0.4cm 인데 실제 2.5cm 덜 들어감).
+충전 칸마다 붙어 있는 V(12-07 park 시험에 쓴 V, 고정) 를 라이다로 보고 들어감 (`charger_mode: lidar`, 기본).
+
+- DOCK_IN `[…, CAn, Cn]`: Nav2 → CA → 정렬(지도로 돌 자리 확인) → CA 줄을 따라 V 꼭짓점에서 48cm 까지 앞으로 (좌우도 맞춤) → **cdock 노드**에 도킹 요청
+- cdock 노드 (`mission.launch.py` 가 같이 켬): `dock.py --target park --remote --topic cdock --pick-lat 9 --idle-skip --d-stop <charger_stop>`
+  - 바로 뒤 V (옆 오차가 가장 작은 빈 V, 9cm 넘게 옆 · 30° 넘게 틀어진 V 는 버림) → 12-07 실물 3/3 DONE 인 park 도킹 그대로
+  - 토픽 `/<ns>/cdock/enable · status`, 기록 `pdock_runs.csv`. 대기 중엔 인식 계산 안 함 (요청 받으면 새로)
+  - **정지 거리 `charger_stop`** (라이다 → V 꼭짓점, 기본 20.5cm = 12-07 '바구니가 V 에 닿기 1cm 전'): 충전 단자가 닿는 거리로 실측해서 정할 것
+- 시뮬 (가짜 라이다, V 3개 17.5cm 간격, 잡음 1.5mm): 시작 옆 ±4cm × 방향 ±8° 25곳 모두 맞는 V 에 DONE, 끝 옆 0.2cm · 방향 1.8° 안. 옆 칸에 다른 로봇 있어도 맞는 V. 지정 V 안에 물체 → 시작 안 함. 옆 10cm 넘게 벗어나면 옆 V 를 고를 수 있음 (줄 따라 앞으로가 먼저 좌우를 맞춤)
+- 예전처럼 지도만: `charger_mode: map`
+- 시험: `move_test.py` 28
+
+### 충전 칸 깊이 · 앞 정렬 (12-14)
+
+- **깊이**: base = 칸 노드에서 **4.0cm** 바깥 (`charger_back`, 예전 6.5cm). 손으로 꽂아 둔 로봇 4번(mate1 C1 ×2, mate2 C2 ×2)의 AMCL 평균이 노드에서 4.0cm → 예전엔 2.5cm 덜 들어감. `fm_sim home` 초기 위치도 같이. C3 · C4 는 실측 없음 (다르면 `charger_back_slots: {C3: 0.065}`)
+- **앞 정렬**: 예전 CA2 ~ CA4 ±10° 고정 한도 → Nav2(도착 각도 26° 까지 인정)가 15° 틀어져 서면 FAIL (12-14 mate2 C2, FM 재전송 30번 넘게).
+  이제 `map`(mate2_clean) 장애물로 몸이 도는 동안의 여유를 직접 계산: 1cm 넘으면 제자리에서 돎, 아니면 지금 방향으로 5 ~ 20cm 앞으로 빼서 돎 (가는 길도 확인), 어디서도 안 되면 FAIL
+  - mate2 실제 자리 (2.276, 2.293, −103.7°): 제자리 +14° 여유 2.9cm → 칸 안 좌우 0.1cm
+  - 가짜 로봇 + 지도, C1 ~ C4 × 옆 −3 · 0 · +3cm × 방향 ±25°: Nav2 가 설 수 있는 시작 114곳 모두 DONE (앞으로 빼서 돈 것 3곳), 몸-벽 최소 0.8cm
+  - `map` 을 지우면 예전 한도(`charger_turn`)
+- 시험: `move_test.py` 18 · 19 · 21 · 25 · 27
+
+### 칸에서 나와 볼 방향 (12-14)
+
+12-14 mate1: 1-1 DOCK_OUT 뒤 W1 에서 남쪽(−92°)을 보고 섬 → 다음 MOVE [T1, G1] 은 북쪽 → 35cm 통로에서 Nav2 로 못 돌아 ABORTED 반복.
+DOCK_OUT 명령엔 접근 노드 하나만 와서 다음 갈 곳을 모름 → 도킹 노드에 나와서 볼 지도 방향을 같이 보냄 (`<칸>@out:<도>`, 도킹 노드는 12-11 부터 받음).
+
+- 방향 = 그 칸에 들어올 때 접근 노드 바로 앞 노드 쪽 (T1 → W1 → 1-1 이면 T1 쪽 = 북). 켠 뒤 처음이라 모르면 그래프 `aisles` 의 입구 쪽 (W 통로 = T1, E 통로 = T2)
+- 돌 여유가 그쪽으로 없으면 도킹 노드가 반대쪽으로 섬 (예전과 같음)
+- 예전처럼: `move_config.yaml` 에 `undock_face: none`
+- 시험: `move_test.py` 26
 
 `route_vision*.yaml`, `route_bay.yaml` 은 예전 지도(1208.3edit) 좌표입니다.

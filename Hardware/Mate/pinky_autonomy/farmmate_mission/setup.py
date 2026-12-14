@@ -12,7 +12,7 @@ setup(
         ('share/ament_index/resource_index/packages', [f'resource/{PKG}']),
         (f'share/{PKG}', ['package.xml', 'README.md']),
         (f'share/{PKG}/launch', glob('launch/*.py')),
-        (f'share/{PKG}/config', glob('config/*.yaml') + glob('config/*.json')),
+        (f'share/{PKG}/config', glob('config/*.yaml') + glob('config/*.json') + glob('config/*.pgm')),
         (f'share/{PKG}/config/routes', glob('config/routes/*.yaml')),
     ],
     install_requires=['setuptools'],

@@ -41,7 +41,10 @@ class Target:
     def params(self, args, purpose):
         """purpose: 'dock' | 'live' | 'offline'"""
         if self.key == 'park':
-            return RowParams(angle_offset_deg=args.offset, **self.vparams)
+            kw = dict(self.vparams)
+            if getattr(args, 'pick_lat', 0) and args.pick_lat > 0:     # 12-14 충전 칸: 바로 뒤 V (옆 오차 최소)
+                kw.update(pick='lateral', max_lat=args.pick_lat / 100.0, max_yaw=args.pick_yaw)
+            return RowParams(angle_offset_deg=args.offset, **kw)
         if self.key in ('v', 'charger'):
             return VParams(angle_offset_deg=args.offset, **self.vparams)
         kw = dict(angle_offset_deg=args.offset, width=args.width / 100, depth=args.depth / 100,

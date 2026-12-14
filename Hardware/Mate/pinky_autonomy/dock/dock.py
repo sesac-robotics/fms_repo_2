@@ -172,10 +172,11 @@ class Dock(Node):
         self.start_deadline = None     # 요청 후 대상이 보이길 기다리는 마감 시각 (한 장 놓쳐도 바로 FAIL 안 되게)
         self.need_false = False        # 하트비트가 끊겼으면 False 를 한 번 받아야 다음 요청을 받음 (끊겼다 다시 오는 True 를 새 요청으로 오인하지 않게)
         if args.remote:
-            self.create_subscription(Bool, f'{pre}/dock/enable', self.on_enable, 10)
-            self.status_pub = self.create_publisher(String, f'{pre}/dock/status', 10)
+            tp = f'{pre}/{args.topic}'                # 12-14: 도킹 노드 두 개 (칸 = dock, 충전 V = cdock)
+            self.create_subscription(Bool, f'{tp}/enable', self.on_enable, 10)
+            self.status_pub = self.create_publisher(String, f'{tp}/status', 10)
             if self.bay is not None:
-                self.create_subscription(String, f'{pre}/dock/bay', self.on_bay, 10)
+                self.create_subscription(String, f'{tp}/bay', self.on_bay, 10)
 
     # ---------- 원격 모드 ----------
     def on_bay(self, m):
@@ -219,7 +220,11 @@ class Dock(Node):
                 self.req += 1
                 if self.state in ('IDLE', 'DONE', 'FAIL'):
                     self.state, self.msg = 'WAIT', '대상 찾는 중'
-                    self.start_deadline = now + 1.0
+                    self.start_deadline = now + self.args.start_wait
+                    if self.args.idle_skip:
+                        # 대기 중엔 인식을 안 했고, 겹쳐 둔 스캔은 로봇이 움직이던 때 것일 수 있음 → 지금부터 새로 (12-14)
+                        self.hist.clear()
+                        self.res, self.est, self.meas, self.t_seen = None, None, None, 0.0
             self.enable_t = now
         else:
             self.enable_on = False
@@ -236,7 +241,7 @@ class Dock(Node):
                 self.start()
             elif now > self.start_deadline:
                 self.start_deadline = None
-                self.state, self.msg = 'FAIL', self.not_seen_msg() + ' (1초)'
+                self.state, self.msg = 'FAIL', self.not_seen_msg() + f' ({self.args.start_wait:.0f}초)'
         if self.enable_on and now - self.enable_t > 1.0:
             self.enable_on = False
             self.need_false = True
@@ -324,6 +329,12 @@ class Dock(Node):
             self.hist.append(rng)
             rng = stack_min(self.hist)
         self.was_running = running
+        if (self.args.idle_skip and not running and self.state != 'WAIT'
+                and not (self.args.remote and self.enable_on)):
+            # 대기 중엔 인식 안 함 (도킹 노드 두 개가 라이다마다 계산하지 않게, 12-14). 요청이 오면 WAIT 에서 시작
+            self.res, self.segs = None, []
+            self.step(now)
+            return
         t_det = time.perf_counter()
         kw = {}
         if self.bay is not None:
@@ -1069,6 +1080,14 @@ def build_args(argv=None, default_target=None):
     ap.add_argument('--map-fallback', type=float, default=60.0,
                     help='지정 칸: 라이다로 칸이 안 잡히면 지도 위치로 대신 출발·접근 (칸 입구가 이 거리(cm) 안일 때만, 0 = 안 함). '
                          '정렬 검사(FINAL)는 라이다로 잡혀야 함')
+    ap.add_argument('--topic', default='dock',
+                    help='원격 모드 토픽 이름 (/<ns>/<topic>/enable · status · bay). 칸 도킹 = dock, 충전 V = cdock (12-14)')
+    ap.add_argument('--start-wait', type=float, default=1.0, help='원격 모드: 요청 뒤 대상을 찾을 최대 시간 (s)')
+    ap.add_argument('--idle-skip', action='store_true',
+                    help='원격 모드: 대기 중엔 인식 계산 안 함 (요청 받으면 스캔 겹침을 비우고 새로 찾음)')
+    ap.add_argument('--pick-lat', type=float, default=0.0,
+                    help='park: 빈 V 중 옆 오차가 가장 작은 V, 이 거리(cm) 넘게 옆인 V 는 버림 (충전 칸 지정, 0 = 예전 가장 가까운 V)')
+    ap.add_argument('--pick-yaw', type=float, default=30.0, help='park --pick-lat: V 가 이 각도(도) 넘게 틀어져 있으면 버림')
     ap.add_argument('--hint-max', type=float, default=7.0,
                     help='지정 칸: 지도에서 계산한 입구 위치와 라이다로 찾은 칸 입구가 이 거리(cm) 안이어야 함 (칸 간격 14.75 의 절반 아래)')
     tg.add_args(ap)
@@ -1093,7 +1112,7 @@ def main(argv=None, default_target=None):
     last_tick = 0.0
     if args.remote:
         pre = f'/{args.ns}' if args.ns else ''
-        print(f'  원격 모드: {pre}/dock/enable 하트비트를 기다림 (대상 {tg.name}){"  [DRY RUN]" if args.dry_run else ""}')
+        print(f'  원격 모드: {pre}/{args.topic}/enable 하트비트를 기다림 (대상 {tg.name}){"  [DRY RUN]" if args.dry_run else ""}')
     try:
         while args.remote:
             rclpy.spin_once(node, timeout_sec=0.01)

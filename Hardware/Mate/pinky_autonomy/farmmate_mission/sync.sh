@@ -17,6 +17,7 @@ for f in bay_map dock dock_ctrl dock_draw dock_search dock_targets lane_plan par
 for f in orch_core orchestrator move_core move_node pose_set fm_sim; do cp "$SRC/operator/$f.py" "$LIB/"; done
 cp "$SRC/dock/bays.yaml" "$SRC/dock/bays_mate2.yaml" "$HERE/config/"
 cp "$SRC"/operator/robot_graph_*.json "$HERE/config/"
+cp "$SRC"/operator/mate2_clean.yaml "$SRC"/operator/mate2_clean.pgm "$HERE/config/"   # 충전 칸 앞 정렬 돌 자리 계산용 (12-14)
 # move_config*.yaml 은 bays 경로만 다름 (../dock/<파일> → <파일>, 패키지에선 같은 config/ 폴더)
 for c in "$SRC"/operator/move_config*.yaml; do
   sed 's|^bays: \.\./dock/|bays: |' "$c" > "$HERE/config/$(basename "$c")"; done

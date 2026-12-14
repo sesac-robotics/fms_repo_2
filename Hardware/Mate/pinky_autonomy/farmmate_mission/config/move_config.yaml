@@ -13,10 +13,18 @@ bay_stage: 0.175                 # 칸 입구 → 칸 앞 Nav2 목표 (m) = 35cm
 #     → 통로 가운데(0.175)로 + 도착 뒤 통로 방향 정렬(bay_align). 벽을 실측만큼 얇게 한 지도로 0.15~0.20 모두 회전 여유 3cm
 bay_align: true                  # DOCK_IN: 칸 앞 도착 뒤 통로 방향(가까운 쪽)으로 제자리 정렬, 허용 3°
 
-# 충전 칸 C1~C4 (12-11): 그래프 kinds.charger. 칸 노드 = 도킹했을 때 몸 가운데 → base 는 6.5cm 바깥
-#   DOCK_IN  = 접근 노드(CA)에 밖을 보고 Nav2 → 정렬 → 곧게 후진 (방향 ±8°, 옆 5cm 넘게 어긋나면 FAIL)
+# 충전 칸 C1~C4 (12-11): 그래프 kinds.charger
+#   DOCK_IN  = 접근 노드(CA)에 밖을 보고 Nav2 → 정렬 → 줄 따라 앞으로 → 줄 따라 후진 (좌우 바로잡기)
 #   DOCK_OUT = 지금 방향 기준 CA 쪽으로 곧게만 (Nav2 없음)
-#   CA2~CA4 는 오른쪽 벽까지 10cm → 제자리 정렬은 ±10° 까지만 (넘으면 FAIL). CA1 은 회전 여유 7cm
+#   깊이 (12-14): base = 칸 노드에서 4.0cm 바깥 (charger_back). 손으로 꽂아 둔 로봇 AMCL 실측 평균 (mate1 C1 · mate2 C2)
+#     예전 6.5cm(몸 가운데라 봄)는 2.5cm 덜 들어갔음. C3 · C4 는 실측 없음 → 다르면 charger_back_slots: {C3: 0.065}
+#   정렬 (12-14): 지도(map)로 돌 자리를 직접 확인 → 제자리로 여유 1cm 가 안 되면 지금 방향으로 5 ~ 20cm 앞으로 빼서 돎
+#     예전 = CA2~CA4 ±10° 고정 한도 (Nav2 는 26° 까지 도착 인정 → 15° 로 서면 FAIL). map 을 지우면 예전처럼 charger_turn 한도
+#   칸 안으로 (12-14): lidar = CA 줄을 따라 V 에서 48cm 까지 앞으로 → 충전 칸 V 를 라이다로 보고 후진 도킹
+#     (launch 의 cdock 노드 = dock.py --target park --topic cdock --pick-lat 9, 정지 거리 charger_stop).
+#     map = 예전 (지도 위 CA 줄을 따라 후진, 깊이 = 칸 노드 + charger_back)
+charger_mode: lidar
+map: mate2_clean.yaml
 charger_turn: {C1: 180}
 
 slots: {}                        # 칸마다 바꿀 것: bay (bays 파일 이름이 slot_id 와 다를 때), stage, out_drive
