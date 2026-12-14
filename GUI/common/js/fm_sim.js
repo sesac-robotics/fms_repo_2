@@ -43,7 +43,7 @@ function createFMSim(FARM) {
   var DEMO_W = 3;                                  // 데모 작업자(이수확): 상하차 완료 · 추종 완료를 알아서 누름
   var nextUser = 4, seq = 0, events = [], tasks = [], nextTask = 1021, logs = [], nextLog = 801;
   var robots = [1, 2, 3, 4].map(function (i) {
-    var pad = "PAD_" + i;
+    var pad = "C" + i;
     return { id: i, state: "IDLE", x: N[pad][0], y: N[pad][1], yaw: 0, battery: [92, 71, 88, 26][i - 1], charging: false,
       online: true, task_id: 0, node: pad, pad: pad, path: [], timer: 0, lostIn: 0, offline: 0 };
   });
@@ -162,7 +162,7 @@ function createFMSim(FARM) {
     var t = task(r.task_id);
     if (t && t.status === "ASSIGNED" && /^(TO_STOP|TO_POINT|TO_CALL)$/.test(r.state)) { t.status = "IN_PROGRESS"; t.started_at = now(); }
     if (r.state === "FOLLOWING") {                     // 사람을 따라 천천히 이웃 지점으로
-      if (!r.path.length) { var nb = adj[r.node].filter(function (n) { return !/^PAD/.test(n[0]); }); var n = nb[Math.floor(Math.random() * nb.length)][0]; r.path = [{ node: n, x: N[n][0], y: N[n][1] }]; }
+      if (!r.path.length) { var nb = adj[r.node].filter(function (n) { return !/^C\d$/.test(n[0]); }); var n = nb[Math.floor(Math.random() * nb.length)][0]; r.path = [{ node: n, x: N[n][0], y: N[n][1] }]; }
       r.lostIn -= dt;
       if (r.lostIn <= 0) { r.state = "FOLLOW_WAIT"; t.wait_reason = "lost"; r.timer = 3.5; emit("STATUS", t, r, "추종자 찾는 중", { wait_reason: "lost" }); log(r, t, "추종자 놓침", 0, null, { frames: 5 }); }
     }
@@ -283,6 +283,14 @@ function createFMSim(FARM) {
       if (b.type === "follow" && !LOC[b.location_id]) return err(400, "호출 위치를 고르세요");
       return ok(pub(newTask(me, b)), 201);
     }
+    var mh = path.match(/^\/api\/robots\/(\d+)\/home$/);       // [RC] 충전소로 복귀 (관리자) [시험용 TEST-RECALL, 시험 끝나면 지우기]
+    if (m === "POST" && mh) {
+      if (!admin) return err(403, "충전소 복귀는 관리자만 할 수 있습니다");
+      var rh = robot(+mh[1]); if (!rh) return err(404, "없는 로봇입니다");
+      if (rh.state === "CHARGING" || rh.state === "TO_CHARGER" || (rh.node === rh.pad && !rh.task_id)) return err(409, "이미 충전소에 있거나 가는 중입니다");
+      var th = task(rh.task_id); if (th) { th.status = "CANCELED"; th.finished_at = now(); emit("DONE", th, rh, "관리자가 충전소로 복귀시킴 (작업 중단)"); }
+      toCharger(rh); return ok({ robot_id: rh.id, state: rh.state, goal: rh.pad });
+    }
     var mt = path.match(/^\/api\/tasks\/(\d+)(\/(stop_done|follow))?$/);
     if (mt) {
       var t = task(+mt[1]); if (!t) return err(404, "없는 작업입니다");
@@ -337,7 +345,14 @@ function createFMSim(FARM) {
     log(robot(1), null, "충전 완료", 0, null, { battery: 80 }, now() - 2400);
     log(robot(4), null, "충전 시작", 0, null, { battery: 29 }, now() - 1500);
     log(robot(2), { id: 1019 }, "상하차 완료", 2, "AISLE_4", { robot_no: 2 }, now() - 900);
-    log(robot(3), { id: 1020 }, "이상 감지", 7, "P_07", { kind: "disease", score: 0.88 }, now() - 600);
+    log(robot(3), { id: 1020 }, "순찰 시작", 0, null, { points: 8 }, now() - 1200);           // 끝난 순찰 1건 (모니터링 보고서)
+    for (var p = 1; p <= 8; p++) {
+      var pc = "P_0" + p;
+      if (p === 3) log(robot(3), { id: 1020 }, "이상 감지", 3, pc, { target: "crop", kind: "pest", score: 0.74 }, now() - 1200 + p * 70 - 5);
+      if (p === 7) log(robot(3), { id: 1020 }, "이상 감지", 7, pc, { target: "crop", kind: "disease", score: 0.88 }, now() - 600);
+      log(robot(3), { id: 1020 }, "점검 완료", p, pc, null, now() - 1200 + p * 70);
+    }
+    log(robot(3), { id: 1020 }, "순찰 완료", 0, null, { anomalies: 2, counts: { fruits: 12, ripe: 7, half_ripe: 0, unripe: 5 } }, now() - 560);
     robot(4).state = "CHARGING"; robot(4).charging = true;
     // 처음엔 작업 없음: 로봇은 요청이 들어올 때만 움직인다 (2026-11-29 사용자 요청)
   })();

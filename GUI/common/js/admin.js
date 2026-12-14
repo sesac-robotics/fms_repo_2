@@ -1,4 +1,4 @@
-/* 관리자 화면: 관제 · 작업 · 카메라 · 농장 장치 · 로그 · 계정
+/* 관리자 화면: 관제 · 작업 · 카메라 · 모니터링(온습도 · 최근 순찰 보고서) · 로그 · 계정
    받기 = ST(0.5초) 하나, 보내기 = TK · TC · SD · FL · FA, 조회 = CF(처음) · LQ · UL, 계정 = UA · UM */
 (function () {
   var $ = UI.$, h = UI.h;
@@ -28,12 +28,12 @@
     var want = (location.hash.match(/tab=(\w+)/) || [])[1]; if (want) show(want);
     // 모의 모드 캡처용: ?demo=draft (지도에서 지점 2개 고른 상태), ?demo=queue (작업 5개 요청 → 1개는 대기)
     var d = API.mode === "mock" && (location.search.match(/demo=(\w+)/) || [])[1];
-    if (d === "draft") { pickLoc(UI.LOC.WH_LOAD_A); pickLoc(UI.LOC.AISLE_2); }
+    if (d === "draft") { pickLoc(UI.LOC[UI.defLoc("load")]); pickLoc(UI.LOC[UI.defLoc("unload")]); }
     if (d === "queue") [
-      { type: "load", stops: [{ location_id: "WH_LOAD_A", kind: "load" }, { location_id: "AISLE_2", kind: "unload" }] },
-      { type: "follow", location_id: "GH_S_OUT" }, { type: "patrol", route_id: "ALL" },
-      { type: "load", stops: [{ location_id: "WH_LOAD_B", kind: "load" }, { location_id: "AISLE_4", kind: "unload" }] },
-      { type: "follow", location_id: "R_C" }].forEach(function (b) { API.post("/api/tasks", b); });
+      { type: "load", stops: [{ location_id: "1-1", kind: "load" }, { location_id: "F2M", kind: "unload" }] },
+      { type: "follow", location_id: "F1W" }, { type: "patrol", route_id: "ALL" },
+      { type: "load", stops: [{ location_id: "4-2", kind: "load" }, { location_id: "F3E", kind: "unload" }] },
+      { type: "follow", location_id: "F3M" }].forEach(function (b) { API.post("/api/tasks", b); });
     UI.poll(onState);
   }
   function show(t) {
@@ -41,6 +41,7 @@
     UI.$$("#tabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); });
     UI.$$("[data-view]").forEach(function (v) { v.hidden = v.dataset.view !== t; });
     if (t === "log") loadLogs(true);
+    if (t === "farm") loadLatestReport(); else monCam(null);
     if (t === "acct") loadUsers();
     if (t === "acct" && API.mode === "mock" && /newuser/.test(location.search))     // 캡처용
       API.post("/users", { nick_name: "박온실", birth: "010923" }).then(function () { loadUsers(); });
@@ -53,6 +54,7 @@
     s.events.forEach(function (e) {
       if (e.kind === "ANOMALY") return;                                  // 이상 감지는 순찰 보고서에서만
       alerts.unshift(e); if (alerts.length > 80) alerts.pop();
+      if (tab === "farm" && isPatrolDone(e)) loadLatestReport();                 // 순찰이 끝나면 모니터링 보고서를 새로
       if (!first && e.kind === "ALERT") UI.toast(who(e), e.data && e.data.reason !== "online" ? "bad" : "");
     });
     paint(s.events.length); first = false;
@@ -83,12 +85,19 @@
       if (cam) { cam.stop(); cam = null; camBox.hidden = true; camBtn.textContent = "카메라 켜기"; }
       else { camBox.hidden = false; cam = UI.camera(camBox, "robot", cfgR.id, cfgR.name); camBtn.textContent = "카메라 끄기"; }
     } }, "카메라 켜기");
+    var homeBtn = h("button", { class: "btn sm", onclick: function (ev) {          // [RC] 하던 작업을 멈추고 자기 충전소로 [시험용 TEST-RECALL]
+      ev.stopPropagation();
+      var rt = taskOf((lastR || {}).task_id);
+      if (!confirm(cfgR.name + " 을(를) 충전소로 돌려보낼까요?" + (rt ? "\n하던 작업 #" + rt.id + " 은 중단됩니다." : ""))) return;
+      API.post("/api/robots/" + cfgR.id + "/home").then(function () { UI.toast(cfgR.name + " 충전소로 복귀", "ok"); }).catch(function (e) { UI.toast(e.message, "bad"); });
+    } }, "충전소로 복귀"), lastR = null;
     el.appendChild(h("div", { class: "rline" }, [cId, cSt, cBat, cTask, cNet]));
     el.appendChild(det);
     el.addEventListener("click", function () { select(sel === cfgR.id ? null : cfgR.id); });
     el.addEventListener("mouseenter", function () { hover = cfgR.id; paintWatch(); });
     el.addEventListener("mouseleave", function () { hover = null; paintWatch(); });
     return { el: el, update: function (r) {
+      lastR = r;
       var t = taskOf(r.task_id), grp = (UI.STATE[r.state] || ["", "idle"])[1];
       cSt.textContent = UI.STATE[r.state][0] + (r.giving_way ? " · 비켜 섬" : r.wait ? " · 기다림" : "");
       cBat.textContent = r.battery == null ? "–" : r.battery; cBat.classList.toggle("low", r.battery != null && r.battery <= 30);
@@ -101,6 +110,7 @@
         det.innerHTML = "";
         [["상태", UI.STATE[r.state][0] + (r.charging ? " (충전 중)" : "")], ["위치", r.x == null ? "모름" : "x " + r.x.toFixed(2) + " m, y " + r.y.toFixed(2) + " m"],
          ["작업", t ? "#" + t.id + " " + UI.TYPE[t.type] + ", " + taskPlace(t) : "없음"], ["요청자", t ? t.user_name : "—"], ["진행", t ? UI.TASK[t.status] : "—"]].forEach(function (p) { det.appendChild(h("dt", null, p[0])); det.appendChild(h("dd", null, p[1])); });
+        det.appendChild(h("dt", null, "충전소")); det.appendChild(h("dd", null, homeBtn));
         det.appendChild(h("dt", null, "카메라")); det.appendChild(h("dd", null, camBtn)); det.appendChild(camBox);
       } else if (cam) { cam.stop(); cam = null; camBox.hidden = true; camBtn.textContent = "카메라 켜기"; }
     } };
@@ -131,8 +141,8 @@
 
   // ---------- 작업 요청 [TK] — 지도와 같이 ----------
   // 기본은 드롭다운으로 고른 값이 채워져 있고, 지도에서 지점을 눌러도 된다 (2026-11-30 사용자 요청)
-  function defStops() { return [{ location_id: "WH_LOAD_A", kind: "load" }, { location_id: "AISLE_1", kind: "unload" }]; }
-  var reqType = "load", reqStops = defStops(), reqCall = "AISLE_3", mapPicked = false;
+  function defStops() { return [{ location_id: UI.defLoc("load"), kind: "load" }, { location_id: UI.defLoc("unload"), kind: "unload" }]; }
+  var reqType = "load", reqStops = defStops(), reqCall = "", mapPicked = false;
   function locOk(l) { return l.uses.indexOf(reqType === "load" ? "load" : "call") >= 0; }
   function pickLoc(l) {                         // 지도에서 지점을 누르면
     if (reqType === "patrol") return;
@@ -150,7 +160,8 @@
   }
   function buildRequest() {
     var box = $("#req"); box.innerHTML = "";
-    box.appendChild(h("div", { class: "seg" }, [["load", "상하차"], ["follow", "로봇 호출"], ["patrol", "순찰"]].map(function (p) {
+    if (!mapPicked && reqStops.some(function (s) { return !s.location_id; })) reqStops = defStops();   // 설정을 받기 전에 만든 기본값 다시
+    box.appendChild(h("div", { class: "seg" }, [["load", "상하차"], ["follow", "추종 호출"], ["patrol", "순찰"]].map(function (p) {
       return h("button", { class: reqType === p[0] ? "on" : "", onclick: function () { reqType = p[0]; buildRequest(); paintWatch(); } }, p[1]);
     })));
     var locs = UI.cfg().locations.filter(locOk);
@@ -162,17 +173,17 @@
         box.appendChild(h("div", { class: "stoprow" }, [h("span", { class: "n" }, String(i + 1)), sel, kind,
           h("button", { class: "btn sm", title: "빼기", onclick: function () { reqStops.splice(i, 1); buildRequest(); paintWatch(); } }, "×")]));
       });
-      box.appendChild(h("button", { class: "btn", onclick: function () { reqStops.push({ location_id: reqStops.length ? "AISLE_2" : "WH_LOAD_A", kind: reqStops.length ? "unload" : "load" }); buildRequest(); paintWatch(); } }, "+ 지점 추가"));
+      box.appendChild(h("button", { class: "btn", onclick: function () { reqStops.push({ location_id: UI.defLoc(reqStops.length ? "unload" : "load"), kind: reqStops.length ? "unload" : "load" }); buildRequest(); paintWatch(); } }, "+ 지점 추가"));
       box.appendChild(h("div", { class: "tip" }, "지도에서 지점을 눌러도 순서대로 들어갑니다"));
     } else if (reqType === "follow") {
       if (!reqCall) reqCall = locs[0].id;
       var s2 = h("select", { onchange: function () { reqCall = s2.value; paintWatch(); } }, locs.map(function (l) { return h("option", { value: l.id, selected: l.id === reqCall }, l.name); }));
       box.appendChild(h("div", { class: "stoprow" }, [h("span", { class: "n" }, "★"), s2]));
       box.appendChild(h("div", { class: "tip" }, "지도에서 위치를 눌러도 바뀝니다"));
-    } else box.appendChild(h("div", { class: "hint" }, "온실 통로 4개와 창고를 도는 전체 경로, 포인트 " + UI.cfg().routes[0].points.length + "곳"));
+    } else box.appendChild(h("div", { class: "hint" }, "재배지와 창고를 도는 전체 경로, 포인트 " + UI.cfg().routes[0].points.length + "곳"));
     var ready = reqType === "patrol" || (reqType === "load" ? reqStops.length > 0 : !!reqCall);
     box.appendChild(h("div", { class: "reqbtns" }, [
-      reqType !== "patrol" ? h("button", { class: "btn", onclick: function () { reqStops = defStops(); reqCall = "AISLE_3"; mapPicked = false; buildRequest(); paintWatch(); } }, "처음대로") : null,
+      reqType !== "patrol" ? h("button", { class: "btn", onclick: function () { reqStops = defStops(); reqCall = UI.defLoc("call"); mapPicked = false; buildRequest(); paintWatch(); } }, "처음대로") : null,
       h("button", { class: "btn primary", disabled: !ready, onclick: sendTask }, "요청")]));
   }
   function sendTask() {
@@ -180,7 +191,7 @@
       : reqType === "follow" ? { type: "follow", location_id: reqCall } : { type: "patrol", route_id: "ALL" };
     API.post("/api/tasks", body).then(function (t) {     // [TK]
       UI.toast("#" + t.id + " " + UI.TYPE[t.type] + " — " + (t.robot_id ? "mate" + t.robot_id + " 배정" : "배정 대기"), "ok");
-      reqStops = defStops(); reqCall = "AISLE_3"; mapPicked = false; buildRequest(); paintWatch();
+      reqStops = defStops(); reqCall = UI.defLoc("call"); mapPicked = false; buildRequest(); paintWatch();
     }).catch(function (e) { UI.toast(e.message, "bad"); });
   }
   function act(p, body, okMsg) { API.post(p, body).then(function () { UI.toast(okMsg, "ok"); }).catch(function (e) { UI.toast(e.message, "bad"); }); }
@@ -205,6 +216,9 @@
         if (r.state === "FOLLOW_WAIT" && t.wait_reason === "paused") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "resume" }, "추종 재개"); } }, "재개"));
         if (r.state === "FOLLOWING" || r.state === "FOLLOW_WAIT") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "done" }, "추종 완료"); } }, "완료"));
       }
+      // [시험용 TEST-RECALL] 배정 · 진행 중 작업도 취소하고 로봇을 충전소로 (12-11, 시험 끝나면 이 3줄 지우기)
+      if (r && t.type !== "follow") btns.push(h("button", { class: "btn sm danger", onclick: function (e) { e.stopPropagation();
+        if (confirm("#" + t.id + " 작업을 취소하고 mate" + r.id + " 을(를) 충전소로 보낼까요?")) act("/api/robots/" + r.id + "/home", {}, "취소 · 충전소로 복귀"); } }, "취소·복귀"));
       var row = h("div", { class: "qrow" + (turn ? " turn" : "") + ((hover || sel) === t.robot_id ? " hl" : "") }, [
         h("span", { class: "qid num" }, "#" + t.id),
         h("div", { class: "qmain" }, [h("div", { class: "q1" }, [h("b", null, UI.TYPE[t.type]), " " + t.user_name]),
@@ -242,10 +256,12 @@
     if (API.mode === "mock" && /camon/.test(location.search)) UI.$$("#cams .ph .btn").slice(0, 3).forEach(function (b) { b.click(); });   // 캡처용
   }
 
-  // ---------- 농장 장치 [FA] ----------
+  // ---------- 모니터링: 온습도 장치 [FA] ----------
   var farmEls = {};
   function paintFarm() {
     var box = $("#farms");
+    if (!S.farm.length) { if (!box.firstChild) box.appendChild(h("div", { class: "panel empty" }, "온습도 장치 연결 전")); return; }
+    var ph = box.querySelector(".empty"); if (ph) ph.remove();
     S.farm.forEach(function (f) {
       var name = (UI.cfg().farms.find(function (x) { return x.id === f.id; }) || {}).name || "장치 " + f.id;
       var e = farmEls[f.id];
@@ -291,7 +307,7 @@
   function detailText(d) {
     if (!d) return "";
     var o = [];
-    if (d.kind) o.push((KIND[d.kind] || d.kind) + (d.score != null ? " " + Math.round(d.score * 100) + "%" : ""));
+    if (d.kind) o.push((d.disease || KIND[d.kind] || d.kind) + (d.score != null ? " " + Math.round(d.score * 100) + "%" : ""));
     if (d.battery != null) o.push("배터리 " + d.battery + "%");
     if (d.robot_no != null) o.push("로봇 번호 " + d.robot_no + " 확인");
     if (d.anomalies != null) o.push("이상 " + d.anomalies + "건");
@@ -315,6 +331,32 @@
     }).catch(function (e) { UI.toast(e.message, "bad"); });
   }
 
+  // ---------- 모니터링: 가장 최근에 끝난 순찰의 보고서 ----------
+  var monTid = null;
+  setInterval(function () { if (tab === "farm") loadLatestReport(); }, 3000);   // 진행 중인 순찰은 3초마다 새로
+  var mcam = null;                                                        // 모니터링: 순찰 중인 로봇 카메라 {rid, cam}
+  function monCam(rid) {                                                  // rid 로봇 카메라를 보고서 옆에 (null 이면 끔)
+    if (mcam && mcam.rid === rid) return;
+    if (mcam) { mcam.cam.stop(); mcam = null; }
+    $("#mcam").hidden = !rid; $("#mright").classList.toggle("live", !!rid);
+    if (!rid) return;
+    var cfgR = UI.cfg().robots.find(function (r) { return r.id === rid; }), name = cfgR ? cfgR.name : "로봇 " + rid;
+    $("#mcamt").textContent = name + " 카메라";
+    mcam = { rid: rid, cam: UI.camera($("#mcamv"), "robot", rid, name) };
+  }
+  function loadLatestReport() {
+    var run = S && S.tasks.find(function (t) { return t.type === "patrol" && (t.status === "ASSIGNED" || t.status === "IN_PROGRESS"); });
+    monCam(run && run.robot_id ? run.robot_id : null);                    // 순찰 중이면 그 로봇 카메라를 같이
+    if (run) { monTid = null; openReport(run.id, $("#mrep"), true); return; }      // 진행 중: 지금까지 찾은 이상
+    API.get("/api/logs?event_type=" + encodeURIComponent("순찰 완료")).then(function (r) {
+      var last = r.logs.find(function (l) { return l.task_id; });
+      if (!last) { monTid = null; $("#mrep").replaceChildren(h("div", { class: "empty" }, "아직 끝난 순찰이 없습니다")); return; }
+      if (last.task_id === monTid) return;
+      monTid = last.task_id;
+      openReport(last.task_id, $("#mrep"));
+    }).catch(function (e) { $("#mrep").replaceChildren(h("div", { class: "empty" }, e.message)); });
+  }
+
   // ---------- 순찰 보고서: 그 순찰의 로그 [LQ] 로 만든다 ----------
   function isPatrolDone(e) { return e.kind === "DONE" && e.task_id && /^순찰 완료/.test(e.text); }
   function taskLogs(tid, before, acc) {
@@ -323,48 +365,60 @@
       return r.next_before ? taskLogs(tid, r.next_before, acc) : acc;
     });
   }
-  function openReport(tid) {
-    taskLogs(tid).then(function (logs) {
+  function fruitText(c) {                                              // AI 가 센 딸기: "12개 (완숙 7 · 반숙 0 · 미숙 5)"
+    if (!c || c.fruits == null) return "—";
+    var p = [["완숙", c.ripe], ["반숙", c.half_ripe], ["미숙", c.unripe]].filter(function (x) { return x[1] != null; }).map(function (x) { return x[0] + " " + x[1]; });
+    return c.fruits + "개" + (p.length ? " (" + p.join(" · ") + ")" : "");
+  }
+  function openReport(tid, into, live) {                                    // into 가 있으면 그 칸에 (모니터링), 없으면 팝업
+    return taskLogs(tid).then(function (logs) {
       logs = logs.slice().reverse();                                   // 오래된 것부터
       var found = logs.filter(function (l) { return l.event_type === "이상 감지"; });
       var checked = logs.filter(function (l) { return l.event_type === "점검 완료"; }).length;
       var done = logs.find(function (l) { return l.event_type === "순찰 완료"; });
       var t0 = logs.length ? logs[0].logged_at : "", t1 = done ? done.logged_at : "";
+      var runT = S.tasks.find(function (x) { return x.id === tid; });
+      var counts = (done && done.detail && done.detail.counts) || (runT && runT.counts) || null;
       var hm = function (s) { return s ? s.slice(11, 16) : "—"; };
-      var count = {}; found.forEach(function (l) { var k = (l.detail && l.detail.kind) || "?"; count[k] = (count[k] || 0) + 1; });
+      var anom = function (d) { d = d || {}; return d.disease || KIND[d.kind] || d.kind || "이상"; };              // AI 가 준 병 이름이 먼저
+      var part = function (d) { return d && d.on_fruit === true ? "딸기" : d && d.on_fruit === false ? "잎 · 기타" : d && d.target === "facility" ? "시설물" : "—"; };
+      var count = {}; found.forEach(function (l) { var k = anom(l.detail); count[k] = (count[k] || 0) + 1; });
       var box = h("div", { class: "rmap" });
-      var bg = h("div", { class: "dim-bg", onclick: function (ev) { if (ev.target === bg) bg.remove(); } }, h("div", { class: "report" }, [
-        h("div", { class: "rtop" }, [h("h2", null, "순찰 보고서 #" + tid), h("span", { class: "sp" }),
+      var rep = h("div", { class: "report" }, [
+        h("div", { class: "rtop" }, [h("h2", null, "순찰 보고서 #" + tid + (live ? " (진행 중)" : "")), h("span", { class: "sp" }),
           h("button", { class: "btn sm", onclick: function () { saveCsv(); } }, "엑셀 저장"),
-          h("button", { class: "btn sm", onclick: function () { document.body.classList.add("printing"); window.print(); document.body.classList.remove("printing"); } }, "인쇄 · PDF"),
-          h("button", { class: "btn sm", onclick: function () { bg.remove(); } }, "닫기")]),
+          into ? h("button", { class: "btn sm", onclick: function () { openReport(tid); } }, "크게 보기 · 인쇄")
+               : h("button", { class: "btn sm", onclick: function () { document.body.classList.add("printing"); window.print(); document.body.classList.remove("printing"); } }, "인쇄 · PDF"),
+          into ? null : h("button", { class: "btn sm", onclick: function () { bg.remove(); } }, "닫기")]),
         h("div", { class: "rsum" }, [
           h("div", null, [h("small", null, "로봇"), h("b", null, logs[0] && logs[0].robot_id ? "mate" + logs[0].robot_id : "—")]),
           h("div", null, [h("small", null, "시간"), h("b", null, (t0 ? t0.slice(5, 10).replace("-", "/") + " " : "") + hm(t0) + " ~ " + hm(t1))]),
           h("div", null, [h("small", null, "점검 포인트"), h("b", null, checked + "곳")]),
           h("div", { class: found.length ? "bad" : "" }, [h("small", null, "이상"), h("b", null, found.length + "건")])
         ]),
-        found.length ? h("div", { class: "rkinds" }, Object.keys(count).map(function (k) { return h("span", { class: "chip" }, (KIND[k] || k) + " " + count[k]); })) : null,
+        h("div", { class: "rfruit" }, [h("small", null, "딸기 (AI)"), h("b", null, fruitText(counts))]),
+        found.length ? h("div", { class: "rkinds" }, Object.keys(count).map(function (k) { return h("span", { class: "chip" }, k + " " + count[k]); })) : null,
         h("div", { class: "rbody" }, [box,
           found.length ? table(found.map(function (l, i) {
             return h("tr", { class: "pick", onclick: function () { rm.focus(l.point_code); } }, [h("td", { class: "num" }, String(i + 1)), h("td", { class: "num" }, l.logged_at.slice(11, 19)),
-              h("td", null, l.point_code ? UI.locName(l.point_code) : "—"), h("td", { class: "ev-anom" }, KIND[l.detail && l.detail.kind] || "이상"),
+              h("td", null, l.point_code ? UI.locName(l.point_code) : "—"), h("td", { class: "ev-anom" }, anom(l.detail)), h("td", null, part(l.detail)),
               h("td", { class: "num" }, l.detail && l.detail.score != null ? Math.round(l.detail.score * 100) + "%" : "")]);
-          }), ["", "시각", "지점", "종류", "확신"]) : h("div", { class: "muted", style: "padding:24px;text-align:center" }, "이상 없음")])
-      ]));
+          }), ["", "시각", "지점", "종류", "부위", "확신"]) : h("div", { class: "muted", style: "padding:24px;text-align:center" }, "이상 없음")])
+      ]);
+      var bg = into ? null : h("div", { class: "dim-bg", onclick: function (ev) { if (ev.target === bg) bg.remove(); } }, rep);
       function saveCsv() {                                            // 엑셀에서 바로 열리는 CSV (UTF-8 BOM)
         var robot = logs[0] && logs[0].robot_id ? "mate" + logs[0].robot_id : "";
         var rows = [["순찰 보고서", "#" + tid], ["로봇", robot], ["시작", t0.replace("T", " ")], ["완료", t1.replace("T", " ")],
-          ["점검 포인트", checked], ["이상", found.length], [], ["번호", "시각", "지점", "대상", "종류", "확신(%)"]];
+          ["점검 포인트", checked], ["이상", found.length], ["딸기", fruitText(counts)], [], ["번호", "시각", "지점", "대상", "종류", "부위", "확신(%)"]];
         found.forEach(function (l, i) {
           var d = l.detail || {};
-          rows.push([i + 1, l.logged_at.replace("T", " "), l.point_code ? UI.locName(l.point_code) : "", d.target === "facility" ? "시설물" : "작물", KIND[d.kind] || d.kind || "", d.score != null ? Math.round(d.score * 100) : ""]);
+          rows.push([i + 1, l.logged_at.replace("T", " "), l.point_code ? UI.locName(l.point_code) : "", d.target === "facility" ? "시설물" : "작물", anom(d), part(d), d.score != null ? Math.round(d.score * 100) : ""]);
         });
         var csv = rows.map(function (r) { return r.map(function (c) { c = String(c == null ? "" : c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(","); }).join("\r\n");
         var a = h("a", { href: URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })), download: "순찰보고서_" + tid + "_" + t0.slice(0, 10) + ".csv" });
         document.body.appendChild(a); a.click(); a.remove();
       }
-      document.body.appendChild(bg);
+      if (into) into.replaceChildren(rep); else document.body.appendChild(bg);
       var rm = UI.Map(box, { showPatrol: true, labels: false });
       rm.mark(found.map(function (l) { return { location_id: l.point_code }; }));
     }).catch(function (e) { UI.toast(e.message, "bad"); });

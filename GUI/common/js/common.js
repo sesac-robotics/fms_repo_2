@@ -48,6 +48,13 @@ var UI = (function () {
     c.className = "conn " + (ok ? "ok" : "bad"); c.textContent = ok ? "ONLINE" : "OFFLINE · 관제 서버 연결 끊김";
     document.body.classList.toggle("offline", !ok);
   }
+  // 기본 지점 (지도마다 이름이 달라 설정에서 고름): load = 첫 선반 칸 · unload = 첫 재배지 노드 · call = 첫 호출 위치
+  function defLoc(kind) {
+    var L = (cfg && cfg.locations) || [], load = L.filter(function (l) { return l.uses.indexOf("load") >= 0; });
+    var pick = kind === "call" ? L.filter(function (l) { return l.uses.indexOf("call") >= 0; })
+      : kind === "unload" ? load.filter(function (l) { return /^F/.test(l.id); }).concat(load.slice(-1)) : load;
+    return pick.length ? pick[0].id : "";
+  }
   function loadConfig() { return API.get("/api/config").then(function (c) { cfg = c; c.locations.forEach(function (l) { LOC[l.id] = l; }); return c; }); }
 
   // ---------- 지도 (SVG, 단위 = 도면 mm. 서버 좌표 m 는 FARM.toMm 로 바꾼다) ----------
@@ -198,6 +205,6 @@ var UI = (function () {
 
   function logoSvg() { var s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = '<path d="M12 21c-4-3-7-6-7-10a7 7 0 0 1 14 0c0 4-3 7-7 10z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v6M9 11h6" stroke="currentColor" stroke-width="2"/>'; return s; }
 
-  return { STATE: STATE, TASK: TASK, TYPE: TYPE, $: $, $$: $$, h: h, toast: toast, hhmm: hhmm, locName: locName, batt: batt, stateChip: stateChip,
+  return { defLoc: defLoc, STATE: STATE, TASK: TASK, TYPE: TYPE, $: $, $$: $$, h: h, toast: toast, hhmm: hhmm, locName: locName, batt: batt, stateChip: stateChip,
     poll: poll, loadConfig: loadConfig, Map: Map, camera: camera, cfg: function () { return cfg; }, LOC: LOC, logo: logoSvg };
 })();

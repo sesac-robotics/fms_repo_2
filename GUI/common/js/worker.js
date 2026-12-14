@@ -1,4 +1,4 @@
-/* 작업자 화면 (폰 · 태블릿): 홈 → 요청(상하차 · 로봇 호출) → 내 작업 카드 → 로봇 번호 확인
+/* 작업자 화면 (폰 · 태블릿): 홈 → 요청(상하차 · 추종 호출) → 내 작업 카드 → 로봇 번호 확인
    받기 = ST(0.5초) 중 내 작업과 그 로봇, 보내기 = TK · TC · SD · FL */
 (function () {
   var $ = UI.$, h = UI.h;
@@ -20,12 +20,12 @@
       return UI.loadConfig().then(function () {
         // 모의 모드 데모: ?demo=load · ?demo=follow → 바로 요청, ?demo=dialog → 상하차 대기가 되면 번호 확인 창
         var d = API.mode === "mock" && (location.search.match(/demo=(\w+)/) || [])[1];
-        if (d === "load" || d === "dialog") API.post("/api/tasks", { type: "load", stops: [{ location_id: "WH_LOAD_B", kind: "load" }, { location_id: "AISLE_3", kind: "unload" }] });
-        if (d === "follow") API.post("/api/tasks", { type: "follow", location_id: "R_C" });
+        if (d === "load" || d === "dialog") API.post("/api/tasks", { type: "load", stops: [{ location_id: "3-2", kind: "load" }, { location_id: "F2M", kind: "unload" }] });
+        if (d === "follow") API.post("/api/tasks", { type: "follow", location_id: "F2M" });
         if (d === "dialog") demoDialog = true;
         UI.poll(onState);
         if (d === "reqload") setTimeout(openLoad, 300);      // 캡처용: 상하차 요청 칸 열기
-        if (d === "reqcall") setTimeout(openCall, 300);      // 캡처용: 로봇 호출 칸 열기
+        if (d === "reqcall") setTimeout(openCall, 300);      // 캡처용: 추종 호출 칸 열기
       });
     }).catch(function () { location.href = "index.html" + API.suffix; });
   }
@@ -53,7 +53,7 @@
     body.appendChild(h("div", { class: "sec" }, list.length ? "새 요청" : "무엇을 할까요?"));
     body.appendChild(h("div", { class: "bigbtns" }, [
       h("button", { class: "bigbtn", onclick: function () { openLoad(); } }, [svgIcon("load"), "상하차 요청"]),
-      h("button", { class: "bigbtn", onclick: function () { openCall(); } }, [svgIcon("call"), "로봇 호출"])]));
+      h("button", { class: "bigbtn", onclick: function () { openCall(); } }, [svgIcon("call"), "추종 호출"])]));
   }
 
   // ---------- 내 작업 카드 ----------
@@ -140,7 +140,7 @@
   }
   function back() { screen = "home"; sig = ""; renderHome(); window.scrollTo(0, 0); }
   function openLoad() {
-    var stops = [{ location_id: "WH_LOAD_A", kind: "load" }, { location_id: "AISLE_1", kind: "unload" }];
+    var stops = [{ location_id: UI.defLoc("load"), kind: "load" }, { location_id: UI.defLoc("unload"), kind: "unload" }];
     var locs = UI.cfg().locations.filter(function (l) { return l.uses.indexOf("load") >= 0; });
     var list = h("div", { class: "stack", style: "gap:10px" });
     function draw() {
@@ -151,14 +151,14 @@
           h("div", { class: "head" }, [h("span", null, (i + 1) + "번째 지점"), h("span", { class: "sp" }), stops.length > 1 ? h("button", { class: "btn sm", onclick: function () { stops.splice(i, 1); draw(); } }, "빼기") : null]),
           sel, h("div", { class: "seg" }, [["load", "상차"], ["unload", "하차"]].map(function (k) { return h("button", { class: s.kind === k[0] ? "on" : "", style: "padding:10px 0", onclick: function () { s.kind = k[0]; draw(); } }, k[1]); }))]));
       });
-      list.appendChild(h("button", { class: "btn", style: "padding:12px", onclick: function () { stops.push({ location_id: "AISLE_2", kind: "unload" }); draw(); } }, "+ 지점 추가"));
+      list.appendChild(h("button", { class: "btn", style: "padding:12px", onclick: function () { stops.push({ location_id: UI.defLoc("unload"), kind: "unload" }); draw(); } }, "+ 지점 추가"));
     }
     draw();
     sheet("상하차 요청", [list], "요청 보내기", function () {
       API.post("/api/tasks", { type: "load", stops: stops }).then(function () { back(); }).catch(fail);
     });
   }
-  // ---------- 로봇 호출 (추종) [TK] ----------
+  // ---------- 추종 호출 [TK] ----------
   function openCall() {
     var pick = null, grid = h("div", { class: "locgrid" });
     UI.cfg().locations.filter(function (l) { return l.uses.indexOf("call") >= 0; }).forEach(function (l) {
