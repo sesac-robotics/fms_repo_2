@@ -30,11 +30,12 @@ cd Servers/Web && WEB_HOST=0.0.0.0 python3 server.py
 |---|---|
 | `/login` · `/login/admin` · `/logout` · `/me` · `/users` | 여기서 바로 답함 (계정 파일 `web.db`) |
 | `/api/...` | 로그인 확인 → 사람 정보(user · user_name · role)를 붙여 FM 에 넘김 |
+| `/camera/...` | 로그인 확인 → FM 영상(MJPEG) 중계 |
 | 나머지 | 화면 파일: `GUI/Admin` · `GUI/User` 의 html, `GUI/common` 의 js · css · fonts. `MAP_DIR` 가 있으면 지도 파일은 거기서 |
 
 - 로그인은 쿠키(`sid`)
 - 계정은 지금 임시로 `web.db` (SQLite 파일, 처음 켤 때 자동 생성)에 둔다. FM 서버에 DB 를 만들면 계정도 그쪽(`UserInfo`)으로 옮긴다
-- 카메라 주소는 아직 "카메라 연결 전" 그림
+- `/camera/{robot|cctv}/{id}`: FM 의 MJPEG 영상을 그대로 흘려보냄. 영상이 없으면 "영상 없음" 그림
 
 ## 문제 해결
 
