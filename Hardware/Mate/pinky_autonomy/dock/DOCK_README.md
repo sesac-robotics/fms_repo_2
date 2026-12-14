@@ -22,7 +22,7 @@
 | 주차장 V 4개 (가장 가까운 빈 V, 어느 방향이든) | `python3 dock.py --target park` (인식만: `python3 dock_live.py --target park`) |
 | V자 도킹 | `python3 dock.py --target v` |
 | 모의 실행 (계산만, 로봇 안 움직임) | 위 명령 뒤에 `--dry-run` — **처음엔 이것부터** |
-| 오케스트레이터에서 부르는 원격 모드 | `python3 dock.py --target charger --remote` |
+| 오케스트레이터에서 부르는 원격 모드 | `python3 dock.py --target charger --remote` / 충전 칸 V (12-14): `python3 dock.py --target park --remote --topic cdock --pick-lat 9 --idle-skip` |
 | 실시간 인식 확인·정확도 측정 | `python3 dock_live.py --target shelf` (`m` 키 = 30프레임 평균을 `<대상>_meas.csv`에) |
 | 저장한 스캔으로 인식 시험 | `python3 dock_offline.py --target shelf scans/*_20261127_*.csv --rotate` |
 | 스캔 확인·저장 | `python3 scan_check.py` (3/5/8 키 = d30/d50/d80 이름으로 30프레임 → `scans/`) |
@@ -174,6 +174,17 @@ Gazebo에서는 **`--yaw-bias 0 --scan-timeout 1.0`** (시뮬 라이다는 치�
 - 기본값(dock_targets.py PARK): d_stop **20.5**(12-07 실측: 바구니가 V 에 닿음 dist 18.6, 1cm 앞 19.6, lat −0.8 → 정지 뒤 약 1cm 밀림 고려해 닿기 약 1cm 전에 섬. 처음 계산값 22.5 에서 바꿈), 정렬 검사 30cm · 옆 2.5cm · 8°, 빠져나옴 50, look 10 · k_w 1.2, lat_bias −0.7, 기본 `--search all`, 기록 `pdock_runs.csv`·`pdock_trace/`
 - 실물 스캔 13장(12-04 11:44~11:53, 거리별·방향별·텀블러): 13/13 알맞은 V (V2 정면·옆 90°·마주봄·45° → V2, V1 정면 → V1, V2 안 텀블러 → V1·V3, V3 입구 앞 텀블러 → V2). 프레임별 27~30/30. 80cm 는 옆 오차가 7cm 로 읽힘(각도 3° 오차가 멀어서 커짐) — 가까이 오면서 줄어듦
 - 시뮬(V 4개, 회전 중심 1.8cm, 잡음 1.5mm, 편향 0 으로 맞춤, V2 앞 40·55cm × 옆 ±5 × 등짐·옆 90°·마주봄·45°): 30/30 V2 로 DONE, 끝 옆 ≤0.4cm·각도 ≤3°, V 와 닿음 0(가장 가까이 0.86cm), 29초 이하. V2 안·입구 앞 텀블러: 29/30 이 V1·V3 로 DONE, V2 로 간 것 0, 텀블러 닿음 0. 꼭짓점 간격 19.5cm 도 30/30
+
+## 충전 칸 V 도킹 — park 를 오케스트레이터에서 (2026-12-14)
+실물 충전 칸 C1 ~ C4 에 12-07 park 시험의 V(한 변 12.5cm, 고정)를 붙여 씀 → `--target park` 를 두 번째 도킹 노드로.
+```bash
+python3 dock.py --target park --remote --ns mate1 --topic cdock --pick-lat 9 --idle-skip --start-wait 2 --d-stop 20.5
+```
+- `--topic cdock`: 원격 토픽 `/<ns>/cdock/enable · status` (칸 도킹 노드 `/<ns>/dock/…` 와 같이 켜도 안 겹침)
+- `--pick-lat 9`: 빈 V 중 **옆 오차가 가장 작은 V** (예전 = 입구가 가장 가까운 V), 9cm 넘게 옆 · `--pick-yaw` 30° 넘게 틀어진 V 는 버림. 오케스트레이터가 CA 줄에 맞춰 V 앞 48cm 에 세운 뒤 요청 → 바로 뒤 V = 지정 칸 (칸 간격 17.5cm)
+- `--idle-skip`: 대기 중엔 인식 계산 안 함, 요청 받으면 겹친 스캔을 비우고 새로 (움직이던 때 스캔이 섞이지 않게). `--start-wait 2`: 요청 뒤 2초까지 찾음
+- `--d-stop`: 충전 단자가 닿는 라이다 → V 꼭짓점 거리로 실측해서 (PC: `python3 dock_live.py --target park --topic /mate1/scan` 에서 로봇을 충전 칸에 꽂아 두고 `m`)
+- 시뮬 (`~/pinky_pro` 밖 vsim: 가짜 라이다 V 3개 17.5cm, 잡음 1.5mm): 옆 ±4cm × 방향 ±8° 25곳 모두 맞는 V 에 DONE, 끝 옆 ≤0.2cm · 방향 ≤1.8°. 옆 칸에 로봇 있어도 맞는 V, 지정 V 안 물체 → 시작 안 함
 
 ## 지정 칸 도킹 `--bay-id` (2026-12-09, bay_map.py · bays.yaml)
 창고 지도(mate4 `1208.3edit`)의 칸 S1~S12 중 **이름으로 정한 칸에만** 도킹. 칸 모양은 모두 같아서 라이다만으로는 어느 칸인지 모름 →

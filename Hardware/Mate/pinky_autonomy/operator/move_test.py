@@ -30,6 +30,7 @@ class FakeIO:
         self.d_req, self.d_state, self.d_bay, self.d_en, self.d_start = 0, 'IDLE', '-', False, None
         self.dock_result = dock_result
         self.dock_bays_seen = []
+        self.dock_topics = set()
         self.simul = 0
         self.n_through, self.through = 0, False
         self.lin, self.ang = 0.0, 0.0
@@ -95,7 +96,8 @@ class FakeIO:
         return self.v_text, self.t - self.v_t
 
     # 도킹
-    def dock_enable(self, on):
+    def dock_enable(self, on, topic='dock'):
+        self.dock_topics.add(topic)
         if on and not self.d_en and self.d_state in ('IDLE', 'DONE', 'FAIL'):
             self.d_req += 1
             self.d_state, self.d_start = 'APPROACH', self.t
@@ -103,11 +105,11 @@ class FakeIO:
             self.d_state = 'FAIL'
         self.d_en = on
 
-    def dock_bay(self, name):
+    def dock_bay(self, name, topic='dock'):
         self.d_bay = name
         self.dock_bays_seen.append(name)
 
-    def dock_status(self):
+    def dock_status(self, topic='dock'):
         return f'{self.d_state} req={self.d_req} run=- bay={self.d_bay} dist=- lat=- yaw=- | ', 0.0
 
     def cmd(self, lin, ang):
@@ -333,6 +335,8 @@ expect('15cm 밖이면 모름 → Nav2', not any('지금 노드' in l for l in i
 
 print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(통로 가운데 0.175m) → 통로 방향 정렬 → 도킹')
 cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
+cfg3['charger_mode'] = 'map'
 expect('칸 14개(1-1~4-4), 재배지 비전 길 12, 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 12 and len(cfg3['graph_nodes']) == 60)
 for slot in bays3:
     ex, ey, oyaw = bays3[slot]
@@ -359,7 +363,7 @@ seg = core.build_segments([dict(type='align', name='t', yaw=90, tol=3, either=Tr
 seg.start(io, 0.0)
 expect('목표 -90°', abs(math.degrees(seg.target) + 90) < 1e-6, math.degrees(seg.target))
 
-print('18) 충전 칸 DOCK_IN [N1, CA1, C1] → CA1 에 밖(-90°) 보고 → 정렬 → 줄 따라 앞으로 · 후진, base = C1 + 6.5cm')
+print('18) 충전 칸 DOCK_IN [N1, CA1, C1] → CA1 에 밖(-90°) 보고 → 정렬 → 줄 따라 앞으로 · 후진, base = C1 + 4.0cm (12-14 실측)')
 G3 = cfg3['graph_nodes']
 
 
@@ -378,11 +382,11 @@ def new3(x, y, yawd):
 r, io = new3(2.04, 1.48, 90)
 ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['N1', 'CA1', 'C1'], 'C1'))])
 expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N1'), ('PASSED', 1, 'CA1'), ('DONE', 1, 'C1')], short(ev))
-expect('C1 안 base (2.12, 2.386) -90°', abs(io.x - 2.12) < 0.005 and abs(io.y - 2.386) < 0.015 and abs(math.degrees(io.yaw) + 90) < 3,
+expect('C1 안 base (2.12, 2.411) -90°', abs(io.x - 2.12) < 0.005 and abs(io.y - 2.411) < 0.015 and abs(math.degrees(io.yaw) + 90) < 3,
        (round(io.x, 3), round(io.y, 3), round(math.degrees(io.yaw), 1)))
 
-print('19) 충전 칸 DOCK_OUT [CA1] (C1 에 밖 보고) → 앞으로 5.6cm, Nav2 없음')
-r, io = new3(2.12, 2.386, -90)
+print('19) 충전 칸 DOCK_OUT [CA1] (C1 에 밖 보고) → 앞으로 8.1cm, Nav2 없음')
+r, io = new3(2.12, 2.411, -90)
 ev = run(r, io, [(0, CG(1, mc.DOCK_OUT, ['CA1'], 'C1'))])
 expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('DONE', 1, 'CA1')], short(ev))
 expect('CA1 (y 2.33) 에, Nav2 목표 0', abs(io.y - 2.33) < 0.015 and io.n_goals == 0, (round(io.y, 3), io.n_goals))
@@ -405,14 +409,14 @@ seg.start(io, 0.0)
 expect('후진 FAIL', seg.tick(io, 0.1) == core.FAIL, seg.note)
 r, io = new3(2.04, 1.27, 0)
 ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['CA3', 'C3'], 'C3'))])
-expect('C3 정상: base y 1.114, x 는 CA 줄 2.29 (칸 노드 2.32 아님, 지도상 통로 가운데)', short(ev)[-1] == ('DONE', 1, 'C3') and abs(io.y - 1.114) < 0.01 and abs(io.x - 2.29) < 0.005,
+expect('C3 정상: base y 1.089, x 는 CA 줄 2.29 (칸 노드 2.32 아님, 지도상 통로 가운데)', short(ev)[-1] == ('DONE', 1, 'C3') and abs(io.y - 1.089) < 0.01 and abs(io.x - 2.29) < 0.005,
        (short(ev), round(io.x, 3), round(io.y, 3)))
 
 print('22) 선반 칸 DOCK_OUT 1-1: 나오기(1-1@out) → W1 nav / bay_undock false 면 예전처럼 접근 노드 쪽으로 15cm (뒤로)')
 r, io = new3(0.40, 0.965, 180)
 ev = run(r, io, [(0, CG(1, mc.DOCK_OUT, ['W1'], '1-1'))])
 expect('보고 DONE W1', short(ev) == [('ACCEPTED', 1, ''), ('DONE', 1, 'W1')], ev)
-expect('도킹 노드에 1-1@out', '1-1@out' in io.dock_bays_seen, io.dock_bays_seen)
+expect('도킹 노드에 1-1@out:90 (기록 없음 → 통로 W 입구 T1 쪽 = 북)', '1-1@out:90' in io.dock_bays_seen, io.dock_bays_seen[:1])
 cfg4 = dict(cfg3, bay_undock=False)
 io = FakeIO(); io.x, io.y, io.yaw = 0.40, 0.965, math.radians(180)
 r = mc.MoveRunner(cfg4, bays3, robot_id=4)
@@ -453,7 +457,7 @@ for bad in (dict(type='nav', x=0, y=0, yaw=0, via=[dict(name='a', x=0, y=0, yaw=
         ok = True
     expect(f'잘못된 through/via 거절 {sorted(bad)}', ok)
 
-print('25) 충전 칸 좌우 바로잡기 (line): CA 에서 옆으로 3cm · 5° 틀어져 있어도 칸 줄(CA 줄) 위로, 깊이 = 칸 노드 + 6.5cm')
+print('25) 충전 칸 좌우 바로잡기 (line): CA 에서 옆으로 3cm · 5° 틀어져 있어도 칸 줄(CA 줄) 위로, 깊이 = 칸 노드 + 4.0cm')
 for slot, ca in (('C1', 'CA1'), ('C2', 'CA2'), ('C3', 'CA3'), ('C4', 'CA4')):
     ch = cfg3['chargers'][slot]
     ux, uy = math.cos(ch['out']), math.sin(ch['out'])
@@ -471,6 +475,72 @@ for slot, ca in (('C1', 'CA1'), ('C2', 'CA2'), ('C3', 'CA3'), ('C4', 'CA4')):
         depth = (io.x - ch['tx']) * ux + (io.y - ch['ty']) * uy
         good = res[-1] == core.DONE and abs(e) < 0.004 and abs(depth) < 0.008 and abs(math.degrees(core.wrap(io.yaw - ch['out']))) < 1.5
         expect(f'{slot} 옆 {lat * 100:+.0f}cm → 좌우 {e * 100:+.1f}cm 깊이 {depth * 100:+.1f}cm 방향 {math.degrees(core.wrap(io.yaw - ch["out"])):+.1f}°', good, res)
+
+print('26) 칸에서 나와 볼 방향 (12-14 mate1 1-1: 남쪽을 보고 서서 북쪽 G1 으로 못 감) — 들어올 때 지나온 노드 쪽')
+r, io = new3(0.59, 1.13, -90)
+r.last_node = 'T1'
+ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['W1', '1-1'], '1-1'))])
+expect('T1 → W1 → 1-1 도킹: 들어온 쪽 T1 기억', r.came_from.get('1-1') == 'T1', r.came_from)
+io.dock_bays_seen.clear()
+ev = run(r, io, [(0, CG(2, mc.DOCK_OUT, ['W1'], '1-1'))])
+expect('DOCK_OUT → 1-1@out:90 (북, T1 쪽)', io.dock_bays_seen and io.dock_bays_seen[0] == '1-1@out:90', io.dock_bays_seen[:1])
+r, io = new3(0.59, 0.64, 90)
+r.last_node = 'W3'
+ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['W2', 'W1', '1-1'], '1-1'))])
+expect('W3 → W2 → W1 (남쪽에서 옴): W2 기억', r.came_from.get('1-1') == 'W2', r.came_from)
+io.dock_bays_seen.clear()
+ev = run(r, io, [(0, CG(2, mc.DOCK_OUT, ['W1'], '1-1'))])
+expect('DOCK_OUT → 1-1@out:-90 (남, W2 쪽)', io.dock_bays_seen and io.dock_bays_seen[0] == '1-1@out:-90', io.dock_bays_seen[:1])
+for ap, want in (('W2', 90), ('W3', 90), ('E1', 90), ('E3', 90)):
+    expect(f'기록 없음 {ap} → 통로 입구 쪽 {want}°', mc.undock_heading(cfg3, ap) == want, mc.undock_heading(cfg3, ap))
+raw, _ = mc.plan(CG(1, mc.DOCK_OUT, ['W1'], '1-1'), dict(cfg3, undock_face='none'), bays3, None, 'T1')
+expect("undock_face none = 예전 ('1-1@out')", raw[0]['bay'] == '1-1@out', raw[0])
+
+print('27) 충전 칸 앞 정렬: 지도로 돌 자리 확인 (12-14 mate2 C2: CA2 에 -103.7° 로 섬 → 10° 한도로 FAIL, FM 재전송 30번 넘게)')
+def ch_run(slot, x, y, yawd, c=None):
+    c = c or cfg3
+    io = FakeIO(); io.x, io.y, io.yaw = x, y, math.radians(yawd)
+    raw, _ = mc.plan(CG(1, mc.DOCK_IN, [c['chargers'][slot]['approach'], slot], slot), c, bays3, None)
+    out = []
+    for sg in core.build_segments([r_ for r_ in raw if r_['type'] != 'nav']):
+        sg.start(io, io.t)
+        while (rr := sg.tick(io, io.t)) == core.RUNNING and io.t < 300:
+            io.step()
+        out.append((rr, sg.note))
+        if rr != core.DONE:
+            break
+    return io, out
+expect('지도 장애물 읽음 (mate2_clean)', len(cfg3['map_pts']) > 1000, len(cfg3['map_pts']))
+io, out = ch_run('C2', 2.276, 2.293, -103.7)
+expect('mate2 실제 자리: 제자리로 돌 여유 있음 → 칸 안 (2.295, 2.412)', out[-1][0] == core.DONE and '제자리 +14°' in out[0][1]
+       and abs(io.x - 2.29) < 0.006 and abs(io.y - 2.412) < 0.01, (out, round(io.x, 3), round(io.y, 3)))
+ch4 = cfg3['chargers']['C4']
+io, out = ch_run('C4', ch4['ax'] + 0.03, ch4['ay'], math.degrees(ch4['out']) - 5)
+expect('C4 옆 +3cm · -5°: 제자리 여유 1cm 안 됨 → 앞으로 빼서 돎 → 칸 안', out[-1][0] == core.DONE and '앞으로' in out[0][1]
+       and abs(io.y - ch4['ty']) < 0.01, out[0])
+io, out = ch_run('C2', 2.32, 2.33, -110)
+expect('지도상 벽에 겹친 자리 → 움직이지 않고 FAIL', out[0][0] == core.FAIL and '겹침' in out[0][1]
+       and abs(io.x - 2.32) < 1e-6, out[0])
+cfg5 = dict(cfg3, map_pts=[])
+io, out = ch_run('C2', 2.276, 2.293, -103.7, cfg5)
+expect('지도 없으면 예전 ±10° 한도', out[0][0] == core.FAIL and '허용 10°' in out[0][1], out[0])
+
+print('28) 충전 칸 라이다 V 도킹 (charger_mode lidar, 기본): CA → 정렬 → 줄 따라 V 에서 48cm 까지 앞으로 → cdock 노드에 도킹 요청')
+expect('기본 설정이 lidar', cfg3l['charger_mode'] == 'lidar', cfg3l['charger_mode'])
+for slot in ('C1', 'C2', 'C3', 'C4'):
+    ch = cfg3l['chargers'][slot]
+    raw, marks = mc.plan(CG(1, mc.DOCK_IN, [ch['approach'], slot], slot), cfg3l, bays3, None)
+    kinds = [r_['type'] for r_ in raw]
+    run_v = [r_ for r_ in raw if r_['type'] == 'line'][0]['to_s']
+    s_t = (ch['tx'] - ch['ax']) * math.cos(ch['out']) + (ch['ty'] - ch['ay']) * math.sin(ch['out'])
+    expect(f'{slot}: nav → align → line(앞으로 {run_v * 100:+.1f}cm) → dock(cdock)', kinds == ['nav', 'align', 'line', 'dock']
+           and raw[-1]['topic'] == 'cdock' and abs(run_v - (s_t + 0.278)) < 1e-3 and marks[-1] == (mc.DONE, slot, ''), (kinds, raw[-1]))
+io = FakeIO(); ch = cfg3l['chargers']['C2']
+io.x, io.y, io.yaw = 2.276, 2.293, math.radians(-103.7)
+r = mc.MoveRunner(cfg3l, bays3, robot_id=4)
+ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['CA2', 'C2'], 'C2'))])
+expect('mate2 C2 실제 자리 → 정렬 → V 앞(라이다–꼭짓점 48cm) → cdock 도킹 DONE', short(ev)[-1] == ('DONE', 1, 'C2')
+       and io.dock_topics == {'cdock'} and abs(io.x - 2.29) < 0.005 and abs(io.y - (ch['ty'] - 0.278)) < 0.01, (short(ev), io.dock_topics, round(io.x, 3), round(io.y, 3)))
 
 print('\n결과: ' + ('모두 통과' if fails == 0 else f'{fails}개 실패'))
 sys.exit(1 if fails else 0)

@@ -176,7 +176,8 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
     runner = mc.MoveRunner(cfg, bays, robot_id=rid)
     try:
-        orch.check_needs.update(vision=bool(cfg['vision_edges']), dock=True, bay=True)
+        orch.check_needs.update(vision=bool(cfg['vision_edges']), dock=True, bay=True,
+                                cdock=cfg.get('charger_mode') == 'lidar' and bool(cfg.get('chargers')))
         ok = orch.check(io, timeout=5.0 if args.check else 3.0)
         if args.check:
             print('준비 완료' if ok else '빠진 것이 있음')
@@ -226,6 +227,7 @@ def main():
         for _ in range(5):
             io.vision_enable(False)
             io.dock_enable(False)
+            io.dock_enable(False, topic='cdock')
             io.cmd(0.0, 0.0)
             time.sleep(0.05)
         print('\n정지 후 종료')

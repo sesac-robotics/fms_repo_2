@@ -189,8 +189,13 @@ class AlignSeg(Segment):
     kind = 'align'
     # either (12-11): yaw 또는 반대 방향(+180°) 중 지금 방향에 가까운 쪽으로 (좁은 통로에서 '통로 방향'으로만 바로 세울 때)
     DEFAULTS = dict(yaw=REQ, tol=3.0, settle=0.3, k=1.5, max_w=0.5, min_w=0.15, timeout=15.0, either=False,
-                    max_turn=None)
+                    max_turn=None, room=None)
     # max_turn (12-11): 돌아야 할 각도가 이보다 크면 돌지 않고 FAIL (벽 옆이라 꼬리가 닿는 곳, 예: 충전 칸 앞 CA2~CA4 ±10°)
+    # room (12-14): 지도 장애물 점으로 돌 자리를 직접 확인 (있으면 max_turn 대신).
+    #   dict(pts=[[x, y], …] 지도 장애물 (m), fp=[앞, 뒤, 반폭] (m, base 기준), margin=0.015, steps=[0.05, …] 앞으로 뺄 거리, speed=0.05)
+    #   제자리에서 도는 동안 몸이 장애물에서 margin 넘게 떨어져 있으면 그냥 돎. 아니면 지금 방향으로 steps 만큼 앞으로 나가
+    #   (가는 길 · 거기서 도는 동안 모두 margin 넘게) 돎. 어디서도 안 되면 움직이지 않고 FAIL
+    #   12-14 mate2 C2: Nav2 가 CA2 에 15° 틀어져 섬 (Nav2 허용 26°) → 10° 한도로 FAIL, FM 재전송 30번 넘게
 
     def start(self, io, now):
         super().start(io, now)
@@ -200,19 +205,75 @@ class AlignSeg(Segment):
             if pose is not None and abs(wrap(self.target - pose[2])) > math.pi / 2:
                 self.target = wrap(self.target + math.pi)
         self.too_far = None
-        if self.p['max_turn'] is not None and pose is not None:
+        self.esc, self.esc_from, self.room_note = 0.0, None, ''
+        rm = self.p['room']
+        if rm and pose is not None:
+            self.plan_room(pose, rm)
+        elif self.p['max_turn'] is not None and pose is not None:
             e = math.degrees(wrap(self.target - pose[2]))
             if abs(e) > float(self.p['max_turn']):
                 self.too_far = e
         self.settle_t = None
         self.no_pose_t = None
-        self.phase = 'turn'
+        self.phase = 'escape' if self.esc > 0 else 'turn'
+
+    @staticmethod
+    def clearance(pts, x, y, th, fp):
+        """몸(base 기준 앞 fp[0], 뒤 fp[1](음수), 반폭 fp[2]) 과 장애물 점들 사이 가장 짧은 거리 (m, 겹치면 음수)"""
+        c, s = math.cos(th), math.sin(th)
+        f, r, w = fp
+        best = 9.0
+        for px, py in pts:
+            dx, dy = px - x, py - y
+            bx, by = c * dx + s * dy, -s * dx + c * dy
+            ex = max(r - bx, bx - f, 0.0)
+            ey = max(abs(by) - w, 0.0)
+            d = math.hypot(ex, ey) if (ex > 0 or ey > 0) else -1.0
+            if d < best:
+                best = d
+        return best
+
+    def sweep(self, pts, x, y, th0, th1, fp):
+        n = max(2, int(abs(wrap(th1 - th0)) / math.radians(1.0)) + 2)
+        return min(self.clearance(pts, x, y, th0 + wrap(th1 - th0) * k / (n - 1), fp) for k in range(n))
+
+    def plan_room(self, pose, rm):
+        x, y, th = pose
+        fp = [float(v) for v in rm.get('fp', (0.04, -0.17, 0.056))]
+        mg = float(rm.get('margin', 0.015))
+        pts = [(float(a), float(b)) for a, b in rm['pts'] if math.hypot(a - x, b - y) < 0.6]
+        e = math.degrees(wrap(self.target - th))
+        c0 = self.sweep(pts, x, y, th, self.target, fp)
+        if c0 >= mg:
+            self.room_note = f'제자리 {e:+.0f}° (여유 {c0 * 100:.1f}cm)'
+            return
+        cs = self.clearance(pts, x, y, th, fp)              # 지금 자리 (Nav2 가 세운 곳) 여유
+        if cs < 0:
+            self.too_far = e
+            self.room_note = '지도상 몸이 이미 벽에 겹침 → 움직이지 않음 (AMCL 위치 확인)'
+            return
+        need = min(mg, cs) - 0.002                          # 가는 길: margin 또는 지금보다 나빠지지만 않으면
+        for d in rm.get('steps', (0.05, 0.10, 0.15, 0.20)):
+            d = float(d)
+            k = max(2, int(d / 0.01) + 1)
+            path = min(self.clearance(pts, x + math.cos(th) * d * i / (k - 1), y + math.sin(th) * d * i / (k - 1), th, fp)
+                       for i in range(1, k))
+            if path < need:
+                break                                       # 더 가면 더 막힘
+            c = self.sweep(pts, x + math.cos(th) * d, y + math.sin(th) * d, th, self.target, fp)
+            if c >= mg:
+                self.esc, self.esc_from = d, (x, y)
+                self.room_note = f'제자리는 여유 {c0 * 100:.1f}cm → 앞으로 {d * 100:.0f}cm 가서 {e:+.0f}° (여유 {c * 100:.1f}cm)'
+                return
+        self.too_far = e
+        self.room_note = f'돌 자리 없음: 제자리 여유 {c0 * 100:.1f}cm, 앞으로 빼도 {mg * 100:.1f}cm 못 넘음'
 
     def tick(self, io, now):
         p = self.p
         if self.too_far is not None:
             io.cmd(0.0, 0.0)
-            self.note = f'돌 각도 {self.too_far:+.0f}° > 허용 {float(p["max_turn"]):.0f}° (벽 옆이라 제자리 회전 안 함)'
+            self.note = (f'돌 각도 {self.too_far:+.0f}° — {self.room_note}' if self.room_note else
+                         f'돌 각도 {self.too_far:+.0f}° > 허용 {float(p["max_turn"]):.0f}° (벽 옆이라 제자리 회전 안 함)')
             return FAIL
         if now - self.t0 > p['timeout']:
             io.cmd(0.0, 0.0)
@@ -227,12 +288,19 @@ class AlignSeg(Segment):
                 return FAIL
             return RUNNING
         self.no_pose_t = None
+        if self.phase == 'escape':
+            gone = math.hypot(pose[0] - self.esc_from[0], pose[1] - self.esc_from[1])
+            if gone < self.esc:
+                io.cmd(float((p['room'] or {}).get('speed', 0.05)), 0.0)
+                return RUNNING
+            io.cmd(0.0, 0.0)
+            self.phase = 'turn'
         err = wrap(self.target - pose[2])
         if abs(err) <= math.radians(p['tol']):
             io.cmd(0.0, 0.0)
             self.settle_t = self.settle_t or now
             if now - self.settle_t >= p['settle']:
-                self.note = f'yaw 오차 {math.degrees(err):+.1f}°'
+                self.note = f'yaw 오차 {math.degrees(err):+.1f}°' + (f' · {self.room_note}' if self.room_note else '')
                 return DONE
             return RUNNING
         self.settle_t = None
@@ -526,7 +594,8 @@ class DockSeg(Segment):
     시작할 때 /dock/status 의 req 번호를 기억 → 하트비트(True) → req 가 올라가면 그 요청의 DONE/FAIL 을 기다림
     bay (12-09): 지정 칸 이름. /dock/bay 로 보내고, 도킹 노드 상태에 bay=<이름> 이 보인 뒤에 요청 (다른 칸 위치로 시작하지 않게)"""
     kind = 'dock'
-    DEFAULTS = dict(target=None, bay=None, timeout=90.0, status_timeout=1.5, start_wait=2.0)
+    DEFAULTS = dict(target=None, bay=None, timeout=90.0, status_timeout=1.5, start_wait=2.0, topic='dock')
+    # topic (12-14): 어느 도킹 노드에 (dock = 칸 도킹 dock.py --target bay, cdock = 충전 V dock.py --target park --topic cdock)
     # WAIT = 요청 후 대상 찾는 중(최대 1초). TURN90·SLIDE·SHIFT = 복도 모드(--corridor) 상태 (12-09 추가: 빠져 있어 '상태 이상' FAIL 이었음)
     # LANE_T1·LANE_GO·LANE_T2 = 칸에서 비켜서기 (12-11 dock.py 추가. 빠져 있어 mate5 2-2 에서 '상태 이상: LANE_T1' → 중지 요청 FAIL)
     # OUT = 칸에서 나오기 (12-11, bay '<칸>@out')
@@ -539,17 +608,21 @@ class DockSeg(Segment):
         self.req_seen_t = None
         self.phase = 'wait_node'
         self.last = ''
-        io.dock_enable(False)      # 이전 하트비트 상태 초기화 (도킹 노드는 False 를 받아야 다음 True 를 새 요청으로 받음)
+        self._call(io, 'dock_enable', False)   # 이전 하트비트 상태 초기화 (도킹 노드는 False 를 받아야 다음 True 를 새 요청으로 받음)
+
+    def _call(self, io, name, *a):
+        tp = self.p['topic']
+        return getattr(io, name)(*a) if tp == 'dock' else getattr(io, name)(*a, topic=tp)
 
     def _end(self, io, result, note):
         for _ in range(3):
-            io.dock_enable(False)
+            self._call(io, 'dock_enable', False)
         self.note = note
         return result
 
     def tick(self, io, now):
         p = self.p
-        text, age = io.dock_status()
+        text, age = self._call(io, 'dock_status')
         state, req, msg = parse_dock_status(text)
         fresh = text is not None and age <= p['status_timeout']
         if self.phase == 'wait_node':                      # 요청 전 req 번호 읽기
@@ -557,16 +630,16 @@ class DockSeg(Segment):
                 self.req0 = req
                 if p['bay']:
                     self.phase, self.t_phase = 'bay', now
-                    io.dock_bay(str(p['bay']))
+                    self._call(io, 'dock_bay', str(p['bay']))
                     io.log(f'{self.label()} 칸 {p["bay"]} 알림 (현재 req={req})')
                 else:
                     self.phase, self.t_phase = 'request', now
                     io.log(f'{self.label()} 도킹 요청 (현재 req={req})')
             elif now - self.t0 > p['status_timeout']:
-                return self._end(io, FAIL, '도킹 노드 상태(/dock/status) 없음 — dock.py --remote 실행 중인지 확인')
+                return self._end(io, FAIL, f'도킹 노드 상태(/{p["topic"]}/status) 없음 — dock.py --remote 실행 중인지 확인')
             return RUNNING
         if p['bay']:
-            io.dock_bay(str(p['bay']))                    # 칸 이름은 계속 (노드가 늦게 켜져도)
+            self._call(io, 'dock_bay', str(p['bay']))      # 칸 이름은 계속 (노드가 늦게 켜져도)
         if self.phase == 'bay':                            # 도킹 노드가 그 칸으로 바꿨는지 상태로 확인한 뒤 요청
             b = dock_status_bay(text) if fresh else None
             if b == str(p['bay']):
@@ -578,7 +651,7 @@ class DockSeg(Segment):
                        else f'도킹 노드 칸이 {b} (요청 {p["bay"]}) — 도킹 중이라 못 바꿈')
                 return self._end(io, FAIL, why)
             return RUNNING
-        io.dock_enable(True)                              # 하트비트
+        self._call(io, 'dock_enable', True)               # 하트비트
         if now - self.t0 > p['timeout']:
             return self._end(io, FAIL, f'시간 초과 {p["timeout"]:.0f}s')
         if not fresh:
@@ -604,7 +677,7 @@ class DockSeg(Segment):
 
     def abort(self, io):
         for _ in range(3):
-            io.dock_enable(False)
+            self._call(io, 'dock_enable', False)
         io.cmd(0.0, 0.0)
 
 

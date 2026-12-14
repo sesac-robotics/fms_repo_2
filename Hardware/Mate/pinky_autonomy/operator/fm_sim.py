@@ -5,7 +5,7 @@ FM 없이 혼자 시험 — 관제(FM) 대신 move_cmd 를 보내고 move_status
 move_node(farmmate_mission launch) 가 떠 있어야 함. FM 서버와 동시에 쓰지 말 것 (cmd_no 가 섞임).
 좌표 · yaw 는 FM 그래프(robot_graph_mate2.json)에서 채움 (yaw = 다음 노드 쪽, FM 과 같게).
 
-  python3 fm_sim.py --ns mate4 home C1           # 초기 위치: 충전 칸 C1 (몸 가운데 → base 6.5cm 보정, 밖을 보는 방향)
+  python3 fm_sim.py --ns mate4 home C1           # 초기 위치: 충전 칸 C1 (칸 노드 → base 4.0cm 보정, 밖을 보는 방향)
   python3 fm_sim.py --ns mate4 trip C1 1-1       # FM 처럼: DOCK_OUT C1 → MOVE 2개씩 → DOCK_IN [W1, 1-1]
   python3 fm_sim.py --ns mate4 trip 1-1 C1 --step   # 명령마다 Enter 를 눌러야 보냄
   python3 fm_sim.py --ns mate4 move N1 R4        # 명령 하나씩
@@ -27,7 +27,7 @@ import time
 MOVE, DOCK_IN, DOCK_OUT, STOP = 1, 2, 3, 4
 TYPE_NAME = {MOVE: 'MOVE', DOCK_IN: 'DOCK_IN', DOCK_OUT: 'DOCK_OUT', STOP: 'STOP'}
 STATE_NAME = {1: 'ACCEPTED', 2: 'PASSED', 3: 'ARRIVED', 4: 'DONE', 5: 'FAILED'}
-BODY_TO_BASE = 0.065          # 몸 가운데 → base (footprint 앞 +0.04 / 뒤 -0.17)
+BODY_TO_BASE = 0.040          # 칸 노드 → 꽂혀 있을 때 base (12-14 실측, move_core charger_back 과 같게. 예전 0.065)
 HERE = os.path.dirname(os.path.abspath(__file__))
 
 

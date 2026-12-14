@@ -88,6 +88,14 @@ class RosIO(Node):
         self.dock_bay_pub = self.create_publisher(String, f'{pre}/dock/bay', 10)
         self.d_text, self.d_t = None, 0.0
         self.create_subscription(String, f'{pre}/dock/status', self.on_dstatus, 10)
+        # 12-14: 충전 칸 V 도킹 노드 (dock.py --target park --topic cdock). 도킹 구간 topic='cdock'
+        self.dk2 = {}
+        for tp in ('cdock',):
+            box = dict(en=self.create_publisher(Bool, f'{pre}/{tp}/enable', 10),
+                       bay=self.create_publisher(String, f'{pre}/{tp}/bay', 10), text=None, t=0.0)
+            self.create_subscription(String, f'{pre}/{tp}/status',
+                                     lambda msg, b=box: self._on_dstatus2(b, msg), 10)
+            self.dk2[tp] = box
         self.clear_clients = [self.create_client(ClearEntireCostmap, s) for s in
                               (f'{pre}/global_costmap/clear_entirely_global_costmap',
                                f'{pre}/local_costmap/clear_entirely_local_costmap')]
@@ -190,17 +198,24 @@ class RosIO(Node):
         with self.lock:
             self.d_text, self.d_t = msg.data, time.monotonic()
 
-    def dock_status(self):
+    def _on_dstatus2(self, box, msg):
         with self.lock:
+            box['text'], box['t'] = msg.data, time.monotonic()
+
+    def dock_status(self, topic='dock'):
+        with self.lock:
+            if topic != 'dock':
+                b = self.dk2[topic]
+                return (None, math.inf) if b['text'] is None else (b['text'], time.monotonic() - b['t'])
             if self.d_text is None:
                 return None, math.inf
             return self.d_text, time.monotonic() - self.d_t
 
-    def dock_enable(self, on):
-        self.dock_en_pub.publish(Bool(data=bool(on)))
+    def dock_enable(self, on, topic='dock'):
+        (self.dock_en_pub if topic == 'dock' else self.dk2[topic]['en']).publish(Bool(data=bool(on)))
 
-    def dock_bay(self, name):
-        self.dock_bay_pub.publish(String(data=str(name)))
+    def dock_bay(self, name, topic='dock'):
+        (self.dock_bay_pub if topic == 'dock' else self.dk2[topic]['bay']).publish(String(data=str(name)))
 
     # ---- 기타 ----
     def cmd(self, lin, ang):
@@ -256,6 +271,10 @@ def check(io, timeout=5.0):
             line(dt is not None and core.dock_status_bay(dt) is not None,
                  '도킹 노드가 지정 칸을 받는지 (상태에 bay=…)' + ('' if dt is None or core.dock_status_bay(dt) is not None
                                                           else '  → dock.py --remote --target bay --ns … 로 다시'))
+    if check_needs.get('cdock'):
+        dt, da = io.dock_status('cdock')
+        line(dt is not None, f'충전 V 도킹 노드 {io.pre}/cdock/status' + (f'  "{dt[:70]}" ({da:.1f}s 전)' if dt else
+                                                                        '  (launch charger_v:=true 필요)'))
     # 같은 프레임 TF 를 두 곳에서 보내면 TF_OLD_DATA (예: 같은 도메인의 실제 로봇, 안 꺼진 Gazebo)
     for topic, expect_one in (('/clock', True), (f'{io.pre}/tf', False)):
         try:

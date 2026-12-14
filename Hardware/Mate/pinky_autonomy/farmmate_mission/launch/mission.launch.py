@@ -6,6 +6,8 @@
 
 켜는 것
   dock_node  : 라이다 칸 도킹 (dock.py --target bay --remote --ns <ns> --corridor 35 --scan-timeout 0.8, 칸 앞 통로 실측 35cm)
+  cdock_node : 충전 칸 V 라이다 도킹 (12-14, dock.py --target park --remote --topic cdock --pick-lat 9 --idle-skip,
+               토픽 /<ns>/cdock/…, 기록 pdock_runs.csv). charger_stop = 라이다 → V 꼭짓점 정지 거리(cm), 실물 충전 단자에 맞게
   move_node  : /<ns>/move_cmd → /<ns>/move_status (설정 config/move_config.yaml)
   (vision:=true) ~/path_follow/path_follow_onboard.py — 카메라(camera_ros format:=RGB888)는 따로 켜야 함
 기록: MISSION_LOG (기본 ~/mission_log)
@@ -31,12 +33,28 @@ def generate_launch_description():
                               description='move_node 설정 (config/ 안 이름). 예전 지도 1208.3edit: move_config_1208.yaml'),
         DeclareLaunchArgument('bays', default_value='bays_mate2.yaml',
                               description='칸 좌표 (config/ 안 이름). 예전 지도 1208.3edit: bays.yaml'),
+        DeclareLaunchArgument('charger_v', default_value='true',
+                              description='충전 칸 V 라이다 도킹 노드 켜기 (move_config charger_mode: lidar 일 때 필요)'),
+        DeclareLaunchArgument('charger_stop', default_value='20.2',
+                              description='충전 칸 V 도킹 정지 거리 (cm, 라이다 → V 꼭짓점). 12-14 mate1 충전 중 실측 19.43, '
+                                          '정지 뒤 밀림 약 1cm (12-07) 고려. 바구니가 V 에 닿음 18.6'),
+        DeclareLaunchArgument('charger_lat', default_value='0.6',
+                              description='충전 V 도킹: 충전 자리에서 라이다가 읽는 옆 오차 (cm, dock_live 원값). 12-14 mate1 실측 +0.58 '
+                                          '(라이다 장착이 같은 로봇은 그대로, 다르면 로봇마다 재서 덮어쓰기)'),
+        DeclareLaunchArgument('charger_yaw', default_value='-1.4',
+                              description='충전 V 도킹: 충전 자리에서 라이다가 읽는 각도 (도, dock_live 원값). 12-14 mate1 실측 -1.42'),
         DeclareLaunchArgument('vision', default_value='false', description='비전 노드도 켜기 (~/path_follow)'),
         DeclareLaunchArgument('vision_dir', default_value=os.path.expanduser('~/path_follow')),
         Node(package='farmmate_mission', executable='dock_node', name='mission_dock', output='screen',
              condition=IfCondition(L('dock')),
              arguments=['--target', 'bay', '--remote', '--ns', ns, '--corridor', L('corridor'),
                         '--scan-timeout', L('scan_timeout'), '--bays', L('bays')]),
+        Node(package='farmmate_mission', executable='dock_node', name='mission_cdock', output='screen',
+             condition=IfCondition(L('charger_v')),
+             arguments=['--target', 'park', '--remote', '--ns', ns, '--topic', 'cdock', '--pick-lat', '9',
+                        '--idle-skip', '--start-wait', '2', '--d-stop', L('charger_stop'),
+                        '--lat-bias', L('charger_lat'), '--yaw-bias', L('charger_yaw'),
+                        '--scan-timeout', L('scan_timeout')]),
         Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen',
              arguments=['--ns', ns, '--robot-id', L('robot_id'), '--config', L('config')]),
         ExecuteProcess(

@@ -53,18 +53,32 @@ DEFAULT_CFG = dict(
     start_node_radius=0.15,
     # 충전 칸 (12-11). 그래프 slots 의 칸 노드 = 도킹했을 때 로봇 '몸 가운데' (그래프 _comment_slots)
     charger_slots=None,           # 충전 칸 이름 목록. None 이면 그래프 kinds.charger
-    charger_back=0.065,           # 몸 가운데 → base 거리 (m, footprint 앞 +0.04 / 뒤 -0.17 의 가운데)
+    charger_back=0.040,           # 칸 노드 → 도킹했을 때 base 거리 (m). 12-11 은 몸 가운데라 보고 0.065 →
+                                  #   12-14 손으로 꽂아 둔 로봇 4번(mate1 C1 · mate2 C2) AMCL 평균이 노드에서 0.040 → 2.5cm 덜 들어가던 것 고침
+    charger_back_slots={},        # 칸 → charger_back 덮어쓰기 (C3 · C4 는 12-14 실측 없음)
     charger_max_lat=0.05,         # 곧게 후진할 때 칸 노드가 방향 줄에서 옆으로 이만큼 넘게 벗어나면 FAIL (칸 안 여유 1.3~2.4cm + CA 줄 3cm)
     charger_max_yaw=8.0,          # 후진 시작 때 방향 허용 (도)
     charger_line_len=0.30,        # 칸 줄을 따라 후진하는 최소 거리 (m). CA 가 더 가까우면 먼저 앞으로 나감 (C1·C2 24cm, C3 14cm, C4 11cm) (12-11)
     charger_line_k=15.0,          # 좌우 바로잡기 세기: 줄에서 1cm 벗어나면 atan(0.15) ≈ 8.5° (max_ang 로 자름)
     charger_line_max_ang=8.0,     # 바로잡을 때 줄에서 틀 수 있는 최대 각 (도). 지도 계산: CA ±3cm 에서 시작해도 C1~C4 벽까지 1.7cm 이상
-    charger_turn={},              # 칸 → 접근 노드에서 제자리 정렬 허용 각도(도). 없으면 charger_turn_default
+    charger_turn={},              # 칸 → 접근 노드에서 제자리 정렬 허용 각도(도). 없으면 charger_turn_default (map 이 없을 때만 씀)
+    map=None,                     # 지도 yaml (config 폴더 기준). 있으면 충전 칸 앞 정렬이 지도 장애물로 돌 자리를 직접 확인 (12-14):
+                                  #   제자리로 여유 charger_room_margin 이 안 되면 지금 방향으로 앞으로(5 ~ 20cm) 빼서 돎
+    charger_room_margin=0.010,    # 돌 때 몸과 벽 사이 최소 여유 (m). 예전 ±10° 한도도 여유 1cm 기준
+    charger_room_steps=(0.05, 0.10, 0.15, 0.20),
+    charger_mode='lidar',         # 칸 안으로: lidar = 충전 칸 V 를 라이다로 보고 후진 도킹 (12-14, cdock 노드 필요)
+                                  #   / map = 지도(AMCL) 위 CA 줄을 따라 후진 (12-11 ~ 12-14 오전)
+    charger_v_start=0.48,         # lidar: V 도킹 시작 거리 (라이다 → V 꼭짓점, m). 12-07 실물 park 3/3 이 42 ~ 56cm 출발
+    charger_v_dstop=0.202,        # lidar: 도킹 노드 --d-stop(launch charger_stop) 과 같게 (m). V 시작 자리 계산에만 씀
+    charger_dock_timeout=60.0,
+    charger_fwd_max_lat=0.08,     # 줄 따라 앞으로 시작 때 허용 옆 거리 (m). 앞으로 빼서 돌면 옆으로 몇 cm 밀림 → 앞으로 가며 바로잡음
     charger_turn_default=10.0,    # CA2~CA4 는 오른쪽 벽까지 10cm → ±10° 까지만 회전 여유 1cm 넘음 (지도 계산)
     charger_out_max=0.30,         # DOCK_OUT 충전 칸 → 접근 노드 최대 거리 (C4 → CA4 18.6cm)
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
                                   #   → 접근 노드까지 Nav2 (지금 방향 그대로, 10cm 안이면 생략). false = 예전 (짧게 직진 → Nav2)
+    undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
+                                  #   came = 들어올 때 접근 노드 바로 앞 노드 쪽 (모르면 그래프 aisles 입구 쪽) / none = 예전 (도킹 노드 기본)
 )
 
 
@@ -86,6 +100,7 @@ def load_config(path):
         edges[(str(e['from']), str(e['to']))] = dict(segments=list(e['segments']), end_nav=bool(e.get('end_nav', True)))
     cfg['vision_edges'] = edges
     cfg['graph_nodes'], cfg['graph_slots'], chargers = {}, {}, []
+    cfg['graph_adj'], cfg['graph_entry'] = {}, {}
     if cfg['graph']:
         gp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['graph'])))
         import json
@@ -94,6 +109,19 @@ def load_config(path):
         cfg['graph_nodes'] = {str(k): (float(v[0]), float(v[1])) for k, v in g['nodes'].items()}
         cfg['graph_slots'] = {str(k): dict(v) for k, v in (g.get('slots') or {}).items()}
         chargers = list((g.get('kinds') or {}).get('charger') or [])
+        for a, b in g.get('edges') or []:
+            cfg['graph_adj'].setdefault(str(a), set()).add(str(b))
+            cfg['graph_adj'].setdefault(str(b), set()).add(str(a))
+        for ai in (g.get('aisles') or {}).values():         # 통로 노드 → 입구 노드 (통로 edges 중 통로 밖 끝)
+            inside = {str(n) for n in ai.get('nodes') or []}
+            ent = [str(n) for e in ai.get('edges') or [] for n in e if str(n) not in inside]
+            if ent:
+                for n in inside:
+                    cfg['graph_entry'][n] = ent[0]
+    cfg['map_pts'] = []
+    if cfg.get('map'):
+        mp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['map'])))
+        cfg['map_pts'] = load_map_points(mp)
     if cfg['charger_slots'] is not None:
         chargers = list(cfg['charger_slots'])
     cfg['chargers'] = {}
@@ -111,13 +139,51 @@ def load_config(path):
     return cfg, bays
 
 
+def load_map_points(yaml_path):
+    """지도 (yaml + P5 pgm) → 막힌 칸 가운데 점 [(x, y)] (m)"""
+    with open(yaml_path, encoding='utf-8') as f:
+        m = yaml.safe_load(f)
+    img = os.path.join(os.path.dirname(os.path.abspath(yaml_path)), m['image'])
+    with open(img, 'rb') as f:
+        data = f.read()
+    toks, i = [], 0
+    while len(toks) < 4:                                    # P5, 너비, 높이, 최댓값 (# 주석 건너뜀)
+        while data[i:i + 1].isspace():
+            i += 1
+        if data[i:i + 1] == b'#':
+            while data[i:i + 1] not in (b'\n', b''):
+                i += 1
+            continue
+        j = i
+        while not data[j:j + 1].isspace():
+            j += 1
+        toks.append(data[i:j])
+        i = j
+    if toks[0] != b'P5':
+        raise ValueError(f'지도 {img}: P5 pgm 만 읽음')
+    w, h, mx = int(toks[1]), int(toks[2]), int(toks[3])
+    px = data[i + 1:i + 1 + w * h]
+    res = float(m['resolution'])
+    ox, oy = float(m['origin'][0]), float(m['origin'][1])
+    neg = int(m.get('negate', 0))
+    occ = float(m.get('occupied_thresh', 0.65))
+    pts = []
+    for r in range(h):
+        row = px[r * w:(r + 1) * w]
+        for c in range(w):
+            v = row[c] / mx
+            if (v if neg else 1.0 - v) > occ:
+                pts.append((round(ox + (c + 0.5) * res, 3), round(oy + (h - 1 - r + 0.5) * res, 3)))
+    return pts
+
+
 def charger_geom(cfg, slot):
     """충전 칸 → dict(approach, out_yaw(rad, 칸에서 접근 노드 쪽 = 도킹했을 때 바라보는 쪽, 90° 단위), target(base x, y))"""
     sl = cfg['graph_slots'][slot]
     ax, ay = cfg['graph_nodes'][sl['approach']]
     cx, cy = float(sl['x']), float(sl['y'])
     out = round(math.atan2(ay - cy, ax - cx) / (math.pi / 2)) * (math.pi / 2)   # 창고 벽이 축에 나란함
-    b = float(cfg['charger_back'])
+    b = float(cfg['charger_back_slots'].get(slot, cfg['charger_back']))
     return dict(approach=sl['approach'], ax=ax, ay=ay, out=out,
                 tx=cx + b * math.cos(out), ty=cy + b * math.sin(out))
 
@@ -167,16 +233,48 @@ def merge_through(raw, marks):
     return out, om
 
 
-def plan(cmd, cfg, bays, last_node):
+def undock_heading(cfg, approach, came_from=None):
+    """칸에서 나와 볼 지도 방향(도) — 접근 노드에서 이웃 노드 쪽. came_from(들어올 때 접근 노드 앞 노드)이 이웃이면 그쪽,
+    아니면 그래프 aisles 의 입구 쪽 (통로 노드 → 입구까지 가는 이웃), 그래도 모르면 None (도킹 노드 기본)"""
+    nodes, adj = cfg.get('graph_nodes') or {}, cfg.get('graph_adj') or {}
+    if cfg.get('undock_face', 'came') != 'came' or approach not in nodes:
+        return None
+    nbs = [b for b in adj.get(approach, ()) if b in nodes]
+    to = came_from if came_from in nbs else None
+    if to is None:
+        ent = cfg.get('graph_entry', {}).get(approach)
+        if ent in nbs:
+            to = ent
+        elif ent:                                         # 입구까지 통로를 따라: 이웃 중 입구 쪽으로 가는 것 (BFS, 접근 노드 안 지나고)
+            for b in nbs:
+                seen, todo = {approach, b}, [b]
+                while todo:
+                    c = todo.pop()
+                    if c == ent:
+                        to = b
+                        break
+                    for d in adj.get(c, ()):
+                        if d not in seen and (d == ent or cfg['graph_entry'].get(d) == ent):
+                            seen.add(d)
+                            todo.append(d)
+                if to:
+                    break
+    if to is None:
+        return None
+    (ax, ay), (bx, by) = nodes[approach], nodes[to]
+    return math.degrees(math.atan2(by - ay, bx - ax))
+
+
+def plan(cmd, cfg, bays, last_node, came_from=None):
     """MoveCommand → (구간 목록(raw), 보고 표시). 보고 표시[i] = 그 구간이 DONE 일 때 보낼 (state, node, message) 또는 None.
-    nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through)"""
-    raw, marks = _plan(cmd, cfg, bays, last_node)
+    nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through). came_from = DOCK_OUT 칸에 들어올 때 접근 노드 앞 노드"""
+    raw, marks = _plan(cmd, cfg, bays, last_node, came_from)
     if cfg.get('nav_through'):
         raw, marks = merge_through(raw, marks)
     return raw, marks
 
 
-def _plan(cmd, cfg, bays, last_node):
+def _plan(cmd, cfg, bays, last_node, came_from=None):
     n = len(cmd.nodes)
     if cmd.type == STOP:
         return [], []
@@ -233,8 +331,15 @@ def _plan(cmd, cfg, bays, last_node):
             prev = node
         add([_nav(ca, ca_xy[0], ca_xy[1], out, cfg, clear=kind not in (None, 'nav'))], (PASSED, ca, ''))
         outd = round(math.degrees(out), 2)
-        add([dict(type='align', name=f'{slot} 앞 정렬', yaw=outd, tol=3,
-                  max_turn=float(cfg['charger_turn'].get(slot, cfg['charger_turn_default'])))])
+        al = dict(type='align', name=f'{slot} 앞 정렬', yaw=outd, tol=3,
+                  max_turn=float(cfg['charger_turn'].get(slot, cfg['charger_turn_default'])))
+        if cfg['map_pts']:
+            # 12-14 mate2 C2: Nav2 가 CA2 에 15° 틀어져 섬 → 10° 한도로 FAIL. 지도로 돌 자리를 보고, 모자라면 앞으로 빼서 돎
+            al['room'] = dict(pts=[p for p in cfg['map_pts'] if math.hypot(p[0] - ca_xy[0], p[1] - ca_xy[1]) < 0.6],
+                              fp=[0.04, -0.17, 0.056], margin=float(cfg['charger_room_margin']),
+                              steps=[float(v) for v in cfg['charger_room_steps']], speed=0.05)
+            al['timeout'] = 25.0
+        add([al])
         # 12-11: 곧게 후진은 CA 의 좌우 오차(Nav2 ≤4cm)를 칸 안까지 가져감 → 칸 줄을 따라가며 좌우를 바로잡음.
         #   칸 줄 = 접근 노드(CA)를 지나는 out 방향 줄. 칸 노드가 아니라 CA 줄: C3 · C4 는 칸 노드 x 가 CA 보다 3cm 옆인데
         #   지도상 칸 통로 가운데는 CA 쪽 (칸 노드 줄이면 벽까지 1cm 안팎, 지도 계산). 깊이(어디서 서는지)는 칸 노드 + charger_back.
@@ -244,10 +349,21 @@ def _plan(cmd, cfg, bays, last_node):
         tgt = dict(x=round(ca_xy[0], 4), y=round(ca_xy[1], 4), yaw=outd,
                    k_lat=float(cfg['charger_line_k']), max_ang=float(cfg['charger_line_max_ang']),
                    max_lat=float(cfg['charger_max_lat']), max_yaw=float(cfg['charger_max_yaw']), speed=0.04, tol=0.003)
+        if cfg['charger_mode'] == 'lidar':
+            # 12-14: 칸 안은 라이다로 충전 칸 V 를 보고 들어감 (dock.py --target park --topic cdock --pick-lat 9).
+            #   지도(AMCL) 만으로는 칸 안 깊이가 실제와 2.5cm 어긋났음. CA 줄을 따라 V 에서 charger_v_start 떨어진 곳까지
+            #   앞으로 나가 (좌우도 맞추며) → 바로 뒤 V 로 후진 도킹. 깊이는 도킹 노드 --d-stop (라이다 → V 꼭짓점)
+            run_v = s_t + float(cfg['charger_v_start']) - float(cfg['charger_v_dstop'])
+            add([dict(tgt, type='line', name=f'{slot} 줄 맞추며 V 앞으로', to_s=round(run_v, 3), timeout=15.0,
+                      max_lat=float(cfg['charger_fwd_max_lat'])),
+                 dict(type='dock', name=f'{slot} V 도킹', topic='cdock', timeout=float(cfg['charger_dock_timeout']))],
+                (DONE, cmd.nodes[-1], ''))
+            return raw, marks
         run = max(0.0, s_t + float(cfg['charger_line_len']))
         segs = []
         if run > 0.01:
-            segs.append(dict(tgt, type='line', name=f'{slot} 줄 맞추며 앞으로', to_s=round(run, 3), timeout=15.0))
+            segs.append(dict(tgt, type='line', name=f'{slot} 줄 맞추며 앞으로', to_s=round(run, 3), timeout=15.0,
+                             max_lat=float(cfg['charger_fwd_max_lat'])))
         segs.append(dict(tgt, type='line', name=f'{slot} 후진 도킹', to_s=round(s_t, 4), timeout=25.0))
         add(segs, (DONE, cmd.nodes[-1], ''))
         return raw, marks
@@ -299,7 +415,11 @@ def _plan(cmd, cfg, bays, last_node):
         return raw, marks
     if cfg['bay_undock'] and slot in bays:
         # 12-11 mate5: 칸에서 5cm 나와 Nav2 가 통로 안에서 돌려다 ABORTED ×6 → 도킹 노드가 나와서 통로 방향으로 섬
-        add([dict(type='dock', name=f'{slot} 나오기', bay=f'{slot}@out', timeout=float(cfg['dock_timeout'])),
+        # 12-14 mate1 1-1: 방향 없이 '@out' → 남쪽을 보고 섬, 다음 MOVE 는 북쪽 G1 → 35cm 통로에서 Nav2 로 못 돌아 ABORTED 반복
+        #   → 들어올 때 지나온 노드 쪽(모르면 통로 입구 쪽)을 보고 서게 지도 방향을 같이 보냄 ('<칸>@out:<도>')
+        hd = undock_heading(cfg, cmd.nodes[k], came_from)
+        out = f'{slot}@out' if hd is None else f'{slot}@out:{hd:.0f}'
+        add([dict(type='dock', name=f'{slot} 나오기', bay=out, timeout=float(cfg['dock_timeout'])),
              dict(type='nav', name=cmd.nodes[k], x=to[0], y=to[1], yaw_keep=True, skip_within=0.10,
                   timeout=float(cfg['nav_timeout']), clear_costmaps=True)], (DONE, cmd.nodes[-1], ''))
         return raw, marks
@@ -321,6 +441,7 @@ class MoveRunner:
         self.done_seen = 0
         self.via_sent = {}         # 구간 번호 → 보낸 경유 PASSED 수 (through nav)
         self.last_node = None
+        self.came_from = {}           # 칸 → 들어올 때 접근 노드 바로 앞 노드 (DOCK_OUT 때 그쪽을 보고 나옴, 12-14)
         self.events = []
         self.history = []          # (cmd_no, 결과) — 기록용
 
@@ -347,7 +468,7 @@ class MoveRunner:
                     io.log(f'지금 노드 = {nm} (그래프에서 가장 가까움, {d * 100:.0f}cm)')
         err = None
         try:
-            raw, marks = plan(cmd, self.cfg, self.bays, self.last_node)
+            raw, marks = plan(cmd, self.cfg, self.bays, self.last_node, self.came_from.get(cmd.slot_id))
             segs = core.build_segments(raw, self.bays) if raw else []
         except ValueError as e:
             err, raw, segs, marks = e, [], [], []
@@ -374,6 +495,12 @@ class MoveRunner:
             io.log(f'move_cmd {cmd.describe()}: 못 함 — {err}')
             self._emit(FAILED, self.last_node or '', f'명령 오류: {err}')
             return True
+        if cmd.type == DOCK_IN:
+            slot = cmd.slot_id or cmd.nodes[-1]
+            path = [self.last_node] + [nd for nd in cmd.nodes if nd != slot]
+            path = [nd for i, nd in enumerate(path) if nd and (i == 0 or nd != path[i - 1])]
+            if len(path) >= 2:
+                self.came_from[slot] = path[-2]
         self.mission, self.marks = core.Mission(segs), marks
         io.log(f'move_cmd {cmd.describe()} → ' + ' → '.join(f'{s.kind}:{s.name}' for s in segs))
         self._emit(ACCEPTED)
