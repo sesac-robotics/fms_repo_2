@@ -54,7 +54,7 @@ fi
 # Nav2 설정 경로 자동 설정
 if [ -n "${NAV2_PARAMS:-}" ]; then
     if [[ "$NAV2_PARAMS" != */* ]]; then
-        NAV2_PARAMS="$CONFIG_DIR/nav2/${NAV2_PARAMS%.yaml}.yaml"
+        NAV2_PARAMS="$CONFIG_DIR/param/${NAV2_PARAMS%.yaml}.yaml"
     fi
 
     if [ ! -f "$NAV2_PARAMS" ]; then
