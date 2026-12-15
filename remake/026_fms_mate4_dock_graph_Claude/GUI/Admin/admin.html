@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FarmMate 관리자</title>
+<link rel="stylesheet" href="fonts/plex.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body class="admin">
+<header class="top">
+  <div class="brand"><span class="logo" id="logo"></span>FARMMATE</div>
+  <nav class="tabs" id="tabs">
+    <button data-tab="watch" class="on">관제</button>
+    <button data-tab="cam">카메라</button>
+    <button data-tab="farm">농장 장치</button>
+    <button data-tab="log">로그</button>
+    <button data-tab="acct">계정</button>
+  </nav>
+  <span class="sp"></span>
+  <span class="mode" id="mode" hidden>모의</span>
+  <span class="conn ok" id="conn">ONLINE</span>
+  <span class="clock" id="clock"></span>
+  <span class="who"><span id="me"></span><button class="btn sm" id="logout">나가기</button></span>
+</header>
+
+<!-- 관제: 왼쪽 요청 + 알림 · 가운데 지도 · 오른쪽 로봇 + 작업 큐 -->
+<section class="view" data-view="watch">
+  <div class="watch">
+    <div class="col">
+      <div class="panel"><h3>작업 요청</h3><div class="req" id="req"></div></div>
+      <div class="panel alerts"><h3>알림 <span class="sp"></span><span class="muted" id="alertcnt"></span></h3><ul id="alerts"></ul></div>
+    </div>
+    <div class="panel mapbox">
+      <div id="map" style="flex:1;min-height:0;display:flex"></div>
+      <div class="legend">
+        <span><i class="lg-bot"></i>로봇</span><span><i class="lg-turn"></i>사람</span><span><i class="lg-draft"></i>요청 중 지점</span>
+        <span><i class="lg-tag"></i>작업 목적지</span><span><i class="lg-off"></i>통신 끊김</span>
+      </div>
+    </div>
+    <div class="col">
+      <div class="panel robots"><h3>로봇</h3><div class="rline rhead"><span>ID</span><span>상태</span><span>BAT</span><span>작업</span><span></span></div><div id="robots"></div></div>
+      <div class="panel queue"><h3>작업 큐 <span class="sp"></span><span class="qsum" id="qsum"></span></h3><div id="queue"></div></div>
+    </div>
+  </div>
+</section>
+
+<!-- 카메라 -->
+<section class="view" data-view="cam" hidden><div class="cams" id="cams"></div></section>
+
+<!-- 농장 장치 -->
+<section class="view" data-view="farm" hidden><div class="farms" id="farms"></div></section>
+
+<!-- 로그 -->
+<section class="view" data-view="log" hidden>
+  <div class="panel">
+    <div class="filters" id="filters"></div>
+    <div id="logtable"></div>
+  </div>
+</section>
+
+<!-- 계정 -->
+<section class="view" data-view="acct" hidden>
+  <div class="acct">
+    <div class="panel"><h3>작업자</h3><div id="users"></div></div>
+    <div class="panel"><h3>작업자 등록</h3><form class="form" id="adduser">
+      <label>이름<input type="text" name="nick_name" required></label>
+      <label>생년월일<input type="text" name="birth" placeholder="880412" inputmode="numeric" pattern="\d{6}" maxlength="6" required></label>
+      <button class="btn primary" type="submit">등록</button>
+      <div class="muted" style="font-size:12px">작업자는 휴대폰에서 이름과 생년월일을 넣고 들어옵니다.</div>
+    </form></div>
+  </div>
+</section>
+
+<script src="js/farm_data.js"></script><script src="js/fm_sim.js"></script>
+<script src="js/api.js"></script><script src="js/common.js"></script>
+<script src="js/admin.js"></script>
+</body>
+</html>

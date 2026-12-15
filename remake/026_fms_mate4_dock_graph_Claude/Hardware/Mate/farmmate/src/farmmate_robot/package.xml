@@ -1,0 +1,17 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>farmmate_robot</name>
+  <version>0.2.0</version>
+  <description>로봇(Pinky) 안에서 도는 노드: 핑키 토픽을 farmmate_msgs 로 묶어 FM 에 보냄 (③ 보고 노드: MB 배터리 · MP 위치 · ME 이벤트)</description>
+  <maintainer email="dev@farmmate.local">FarmMate</maintainer>
+  <license>Apache-2.0</license>
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>std_msgs</exec_depend>
+  <exec_depend>nav_msgs</exec_depend>
+  <exec_depend>tf2_ros</exec_depend>
+  <exec_depend>nav2_msgs</exec_depend>
+  <exec_depend>launch_ros</exec_depend>
+  <exec_depend>farmmate_msgs</exec_depend>
+  <test_depend>python3-pytest</test_depend>
+  <export><build_type>ament_python</build_type></export>
+</package>

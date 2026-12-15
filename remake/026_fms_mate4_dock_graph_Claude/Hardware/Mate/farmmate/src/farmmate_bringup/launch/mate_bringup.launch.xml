@@ -1,0 +1,24 @@
+<?xml version='1.0' ?>
+<!--
+  실제 Pinky 를 mate{N} 네임스페이스로 띄우는 감싸기(wrapper) launch — 견본, 실제 로봇에서는 아직 시험 안 함.
+  Pinky 원본 파일(pinky_bringup)은 고치지 않고, 바깥에서 이름표만 붙인다.
+
+  로봇 안에서:
+    export ROS_DOMAIN_ID=10
+    ros2 launch ./mate_bringup.launch.xml ns:=mate3
+
+  결과: /mate1/cmd_vel, /mate1/odom, /mate1/scan, /mate1/joint_states, /mate1/tf, /mate1/tf_static ...
+-->
+<launch>
+    <arg name="ns" default="mate1"/>
+
+    <group>
+        <!-- 1) 이 안에서 띄우는 모든 노드의 상대 이름 토픽 앞에 /mate1/ 을 붙임 -->
+        <push-ros-namespace namespace="$(var ns)"/>
+        <!-- 2) tf 는 원래 /tf (절대 이름) 라서 따로 /mate1/tf 로 돌림 -->
+        <set_remap from="/tf" to="tf"/>
+        <set_remap from="/tf_static" to="tf_static"/>
+
+        <include file="$(find-pkg-share pinky_bringup)/launch/bringup_robot.launch.xml"/>
+    </group>
+</launch>

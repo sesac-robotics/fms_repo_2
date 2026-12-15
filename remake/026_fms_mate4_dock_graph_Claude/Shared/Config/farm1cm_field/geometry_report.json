@@ -1,0 +1,3872 @@
+{
+  "extra_padding_m": 0.008,
+  "sample_step_m": 0.005,
+  "survey_directions": [
+    {
+      "path": [
+        "F1W",
+        "F1M"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-1.107, -1.830) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F1M",
+        "F1W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F1M",
+        "F1E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F1E",
+        "F1M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2W",
+        "F2M"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.762, -1.830) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F2M",
+        "F2W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2M",
+        "F2E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2E",
+        "F2M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F3W",
+        "F3M"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.422, -1.830) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F3M",
+        "F3W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F3M",
+        "F3E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F3E",
+        "F3M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F1W",
+        "F2W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2W",
+        "F1W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2W",
+        "F3W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F3W",
+        "F2W"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.422, -1.830) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F1E",
+        "F2E"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-1.107, -0.370) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F2E",
+        "F1E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F2E",
+        "F3E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "F3E",
+        "F2E"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.422, -0.370) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "F2E",
+        "O1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "O1",
+        "F2E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "O1",
+        "H1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H1",
+        "O1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "O1",
+        "N1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N1",
+        "O1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N1",
+        "CA1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA1",
+        "N1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA1",
+        "CA2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA2",
+        "CA1"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.892, 0.299) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "R1",
+        "R2"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.037, -1.905) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "R2",
+        "R1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R2",
+        "R3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R3",
+        "R2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R3",
+        "R4"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R4",
+        "R3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R2",
+        "G1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G1",
+        "R2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R3",
+        "G2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G2",
+        "R3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G1",
+        "T1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "T1",
+        "G1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G2",
+        "T2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "T2",
+        "G2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "T1",
+        "TM"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "TM",
+        "T1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "TM",
+        "T2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "T2",
+        "TM"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "T1",
+        "W1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W1",
+        "T1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W1",
+        "W2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W2",
+        "W1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W2",
+        "W3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W3",
+        "W2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "W3",
+        "WB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "WB",
+        "W3"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.045, -1.450) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "T2",
+        "E1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E1",
+        "T2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E1",
+        "E2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E2",
+        "E1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E2",
+        "E3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E3",
+        "E2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "E3",
+        "EB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "EB",
+        "E3"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.045, -0.565) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "WB",
+        "MB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MB",
+        "WB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MB",
+        "EB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "EB",
+        "MB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R4",
+        "N3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N3",
+        "R4"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.037, 0.285) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "CA2",
+        "N3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N3",
+        "CA2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N3",
+        "CA3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA3",
+        "N3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R4",
+        "R5"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R5",
+        "R4"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R5",
+        "CA3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA3",
+        "R5"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (0.200, 0.285) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "R5",
+        "R6"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R6",
+        "R5"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R6",
+        "CA4"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "CA4",
+        "R6"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.100, 0.285) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "R6",
+        "R7"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R7",
+        "R6"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.323, 0.080) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "R7",
+        "R8"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R7"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R9"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R9",
+        "R8"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.323, -1.905) 로봇 외형이 지도 밖입니다."
+    },
+    {
+      "path": [
+        "R9",
+        "R10"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.323, -1.905) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "R10",
+        "R9"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R10",
+        "R1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R1",
+        "R10"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "N1",
+        "R4"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R4",
+        "N1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "TM",
+        "M1"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (0.335, -1.000) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "M1",
+        "TM"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M1",
+        "MB"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MB",
+        "M1"
+      ],
+      "failure": "계획 경로 여유 부족. 경로점 0: (1.045, -1.000) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    }
+  ],
+  "directions": [
+    {
+      "path": [
+        "H_G",
+        "H_M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "G_ENT"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_START"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_PC"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "H_G"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "R_N"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "M_A"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R_N",
+        "H_M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R_N",
+        "R8"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "H_G"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "G_N2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_N2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_M1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_ENT"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_M2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_N2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_M3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_N1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_S1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_N2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_S2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_N3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_S3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_M1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_S2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_M2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_M3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_S2"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "H_M"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "M_I"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "A_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_A"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_B"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "M_I"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "M_S"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "B_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_S",
+        "M_B"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "M_S",
+        "R_S"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "M_A"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "I_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "A_1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_C",
+        "A_1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_C",
+        "A_3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_E",
+        "I_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_E",
+        "A_3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "I_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "A_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "B_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "I_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "A_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "B_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "M_B"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "I_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "B_1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_C",
+        "B_1"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_C",
+        "B_3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_E",
+        "I_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_E",
+        "B_3"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R_S",
+        "M_S"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R_S",
+        "R8"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "H_G"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "MATE2_PC"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "H_G"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "MATE2_PARK"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "MATE2_START"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PARK",
+        "MATE2_PC"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R_N"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R_S"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_1",
+        "B_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_1",
+        "B_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_3",
+        "B_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "B_3",
+        "B_E"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_1",
+        "A_W"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_1",
+        "A_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_3",
+        "A_C"
+      ],
+      "failure": null
+    },
+    {
+      "path": [
+        "A_3",
+        "A_E"
+      ],
+      "failure": null
+    }
+  ],
+  "turns": [
+    {
+      "path": [
+        "H_M",
+        "H_G",
+        "H_M"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_ENT",
+        "H_G",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "H_G",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "H_G",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "H_G",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "H_G",
+        "G_ENT"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "H_G",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "H_G",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "H_G",
+        "MATE2_START"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "H_G",
+        "MATE2_START"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "H_G",
+        "MATE2_START"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "H_G",
+        "MATE2_START"
+      ],
+      "status": "제한",
+      "failure": "Nav2 진행 검사 실패(105): 위치 오차 0.0cm, 방향 오차 20.7°"
+    },
+    {
+      "path": [
+        "H_M",
+        "H_G",
+        "MATE2_PC"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "H_G",
+        "MATE2_PC"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "H_G",
+        "MATE2_PC"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "H_G",
+        "MATE2_PC"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "H_M",
+        "H_G"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R_N",
+        "H_M",
+        "H_G"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "H_M",
+        "H_G"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "H_M",
+        "R_N"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R_N",
+        "H_M",
+        "R_N"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_A",
+        "H_M",
+        "R_N"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "H_M",
+        "M_A"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R_N",
+        "H_M",
+        "M_A"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "H_M",
+        "M_A"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_M",
+        "R_N",
+        "H_M"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R8",
+        "R_N",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "R_N",
+        "R8"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R_N",
+        "R8"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "G_ENT",
+        "H_G"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_ENT",
+        "H_G"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_G",
+        "G_ENT",
+        "G_N2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_ENT",
+        "G_N2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N1",
+        "G_N2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_N1",
+        "G_N2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N1",
+        "G_M1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_N1",
+        "G_M1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_ENT",
+        "G_N2",
+        "G_ENT"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_N2",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_N2",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_N2",
+        "G_ENT"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "G_N2",
+        "G_N1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_N2",
+        "G_N1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_N2",
+        "G_N1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_N2",
+        "G_N1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "G_N2",
+        "G_N3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_N2",
+        "G_N3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_N2",
+        "G_N3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_N2",
+        "G_N3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_ENT",
+        "G_N2",
+        "G_M2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_N2",
+        "G_M2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_N2",
+        "G_M2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_N2",
+        "G_M2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N3",
+        "G_N2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_N3",
+        "G_N2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_N3",
+        "G_M3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_N3",
+        "G_M3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_M1",
+        "G_N1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_M1",
+        "G_N1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N1",
+        "G_M1",
+        "G_S1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_M1",
+        "G_S1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_M2",
+        "G_N2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_M2",
+        "G_N2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N2",
+        "G_M2",
+        "G_S2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_M2",
+        "G_S2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_M3",
+        "G_N3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_M3",
+        "G_N3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_N3",
+        "G_M3",
+        "G_S3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_M3",
+        "G_S3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_S1",
+        "G_M1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S1",
+        "G_M1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M1",
+        "G_S1",
+        "G_S2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S1",
+        "G_S2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_S2",
+        "G_M2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_S2",
+        "G_M2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_S2",
+        "G_M2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_S2",
+        "G_S1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_S2",
+        "G_S1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_S2",
+        "G_S1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_S2",
+        "G_S3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S1",
+        "G_S2",
+        "G_S3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S3",
+        "G_S2",
+        "G_S3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_S3",
+        "G_M3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S3",
+        "G_M3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_M3",
+        "G_S3",
+        "G_S2"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "G_S2",
+        "G_S3",
+        "G_S2"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_M",
+        "M_A",
+        "H_M"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_I",
+        "M_A",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "M_A",
+        "H_M"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "M_A",
+        "M_I"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_A",
+        "M_I"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_W",
+        "M_A",
+        "M_I"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "H_M",
+        "M_A",
+        "A_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_A",
+        "A_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "M_A",
+        "A_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_A",
+        "M_I",
+        "M_A"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_B",
+        "M_I",
+        "M_A"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "M_I",
+        "M_B"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "M_I",
+        "M_B"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_I",
+        "M_B",
+        "M_I"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_S",
+        "M_B",
+        "M_I"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "M_B",
+        "M_I"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_B",
+        "M_S"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_S",
+        "M_B",
+        "M_S"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_W",
+        "M_B",
+        "M_S"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_I",
+        "M_B",
+        "B_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_S",
+        "M_B",
+        "B_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "M_B",
+        "B_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_B",
+        "M_S",
+        "M_B"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R_S",
+        "M_S",
+        "M_B"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_B",
+        "M_S",
+        "R_S"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R_S",
+        "M_S",
+        "R_S"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_A",
+        "A_W",
+        "M_A"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_W",
+        "A_W",
+        "M_A"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_1",
+        "A_W",
+        "M_A"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "A_W",
+        "I_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "A_W",
+        "I_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_1",
+        "A_W",
+        "I_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_A",
+        "A_W",
+        "A_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "A_W",
+        "A_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_1",
+        "A_W",
+        "A_1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_1",
+        "A_C",
+        "A_1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_3",
+        "A_C",
+        "A_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_1",
+        "A_C",
+        "A_3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_3",
+        "A_C",
+        "A_3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_E",
+        "A_E",
+        "I_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_3",
+        "A_E",
+        "I_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "A_E",
+        "A_3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_3",
+        "A_E",
+        "A_3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_W",
+        "I_W",
+        "I_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_W",
+        "I_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_W",
+        "I_W",
+        "I_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "I_W",
+        "A_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_C",
+        "I_W",
+        "A_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "I_W",
+        "A_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "I_W",
+        "B_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_W",
+        "B_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "I_W",
+        "B_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_W",
+        "I_C",
+        "I_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_E",
+        "I_C",
+        "I_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "I_C",
+        "I_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "I_C",
+        "I_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_E",
+        "I_E",
+        "I_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E",
+        "I_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_E",
+        "I_E",
+        "I_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_E",
+        "I_E",
+        "A_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E",
+        "A_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_E",
+        "I_E",
+        "A_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_E",
+        "I_E",
+        "B_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E",
+        "B_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_E",
+        "I_E",
+        "B_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_B",
+        "B_W",
+        "M_B"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_W",
+        "B_W",
+        "M_B"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_1",
+        "B_W",
+        "M_B"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "B_W",
+        "I_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "B_W",
+        "I_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_1",
+        "B_W",
+        "I_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_B",
+        "B_W",
+        "B_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_W",
+        "B_W",
+        "B_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_1",
+        "B_W",
+        "B_1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_1",
+        "B_C",
+        "B_1"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_3",
+        "B_C",
+        "B_1"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_1",
+        "B_C",
+        "B_3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_3",
+        "B_C",
+        "B_3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "I_E",
+        "B_E",
+        "I_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_3",
+        "B_E",
+        "I_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "I_E",
+        "B_E",
+        "B_3"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_3",
+        "B_E",
+        "B_3"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "M_S",
+        "R_S",
+        "M_S"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R8",
+        "R_S",
+        "M_S"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "M_S",
+        "R_S",
+        "R8"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R8",
+        "R_S",
+        "R8"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_START",
+        "H_G"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "MATE2_START",
+        "H_G"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_START",
+        "MATE2_PC"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "MATE2_START",
+        "MATE2_PC"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_PC",
+        "H_G"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "MATE2_PC",
+        "H_G"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PARK",
+        "MATE2_PC",
+        "H_G"
+      ],
+      "status": "제한",
+      "failure": "계획 경로 여유 부족. 경로점 0: (-0.715, 0.250) 로봇 외형이 점유/미확인 셀과 겹칩니다."
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_PC",
+        "MATE2_PARK"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "MATE2_PC",
+        "MATE2_PARK"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PARK",
+        "MATE2_PC",
+        "MATE2_PARK"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "H_G",
+        "MATE2_PC",
+        "MATE2_START"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_START",
+        "MATE2_PC",
+        "MATE2_START"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "MATE2_PARK",
+        "MATE2_PC",
+        "MATE2_START"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "MATE2_PC",
+        "MATE2_PARK",
+        "MATE2_PC"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R_N",
+        "R8",
+        "R_N"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "R_S",
+        "R8",
+        "R_N"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R_N",
+        "R8",
+        "R_S"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "R_S",
+        "R8",
+        "R_S"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_W",
+        "B_1",
+        "B_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_C",
+        "B_1",
+        "B_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_W",
+        "B_1",
+        "B_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_C",
+        "B_1",
+        "B_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_C",
+        "B_3",
+        "B_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "B_E",
+        "B_3",
+        "B_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_C",
+        "B_3",
+        "B_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "B_E",
+        "B_3",
+        "B_E"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_W",
+        "A_1",
+        "A_W"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_C",
+        "A_1",
+        "A_W"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_W",
+        "A_1",
+        "A_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_C",
+        "A_1",
+        "A_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_C",
+        "A_3",
+        "A_C"
+      ],
+      "status": "기존 제한"
+    },
+    {
+      "path": [
+        "A_E",
+        "A_3",
+        "A_C"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_C",
+        "A_3",
+        "A_E"
+      ],
+      "status": "통과",
+      "failure": null
+    },
+    {
+      "path": [
+        "A_E",
+        "A_3",
+        "A_E"
+      ],
+      "status": "기존 제한"
+    }
+  ],
+  "reverse_parking": {
+    "path": [
+      "MATE2_PARK",
+      "MATE2_PC",
+      "MATE2_START"
+    ],
+    "failure": null
+  },
+  "corner_tuning": [
+    {
+      "path": [
+        "H_M",
+        "R_N",
+        "R8"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "R8",
+        "R_N",
+        "H_M"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "G_M2",
+        "G_S2",
+        "G_S1"
+      ],
+      "was_open": true,
+      "opened": false,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.07,
+        0.06,
+        0.04
+      ],
+      "margin_mm": 40,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "R_S",
+        "M_S",
+        "M_B"
+      ],
+      "was_open": false,
+      "opened": false,
+      "before": {
+        "margin_mm": 8,
+        "disturbed": [
+          5,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 8,
+      "disturbed": [
+        5,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_W",
+        "A_W",
+        "A_1"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 12,
+        "disturbed": [
+          7,
+          7
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 12,
+      "disturbed": [
+        7,
+        7
+      ]
+    },
+    {
+      "path": [
+        "A_1",
+        "A_W",
+        "I_W"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 30,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 30,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_E",
+        "A_E",
+        "A_3"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "A_3",
+        "A_E",
+        "I_E"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_C",
+        "I_W",
+        "A_W"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.07,
+        0.06,
+        0.04
+      ],
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E",
+        "A_E"
+      ],
+      "was_open": true,
+      "opened": false,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.07,
+        0.06,
+        0.04
+      ],
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_C",
+        "I_E",
+        "B_E"
+      ],
+      "was_open": true,
+      "opened": false,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.07,
+        0.06,
+        0.04
+      ],
+      "margin_mm": 16,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "B_E",
+        "I_E",
+        "I_C"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 8,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 8,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "M_B",
+        "B_W",
+        "I_W"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.15,
+        -0.04,
+        0.04
+      ],
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_W",
+        "B_W",
+        "B_1"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          7,
+          7
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        7,
+        7
+      ]
+    },
+    {
+      "path": [
+        "B_1",
+        "B_W",
+        "I_W"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "I_E",
+        "B_E",
+        "B_3"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 20,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "B_3",
+        "B_E",
+        "I_E"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": 30,
+        "disturbed": [
+          8,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 30,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "M_S",
+        "R_S",
+        "R8"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.12,
+        0.02,
+        -0.04
+      ],
+      "margin_mm": 16,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "R8",
+        "R_S",
+        "M_S"
+      ],
+      "was_open": false,
+      "opened": true,
+      "before": {
+        "margin_mm": -1,
+        "disturbed": [
+          0,
+          0
+        ]
+      },
+      "geometry": [
+        0.07,
+        0.06,
+        0
+      ],
+      "margin_mm": 20,
+      "disturbed": [
+        8,
+        8
+      ]
+    },
+    {
+      "path": [
+        "R_S",
+        "R8",
+        "R_N"
+      ],
+      "was_open": true,
+      "opened": false,
+      "before": {
+        "margin_mm": 12,
+        "disturbed": [
+          7,
+          8
+        ]
+      },
+      "geometry": null,
+      "margin_mm": 12,
+      "disturbed": [
+        7,
+        8
+      ]
+    }
+  ],
+  "survey_sha256": "44d25762068175ac5aab5478e316c1becf8737d8ba9f8069f1935908be3aa83c",
+  "survey_mapping": {
+    "G_S1": {
+      "source_id": "F1W",
+      "survey_map_xy": [
+        -1.107,
+        -1.83
+      ],
+      "used_xy": [
+        -1.107,
+        -1.8
+      ]
+    },
+    "G_M1": {
+      "source_id": "F1M",
+      "survey_map_xy": [
+        -1.107,
+        -1.1
+      ],
+      "used_xy": [
+        -1.107,
+        -1.1
+      ]
+    },
+    "G_N1": {
+      "source_id": "F1E",
+      "survey_map_xy": [
+        -1.107,
+        -0.37
+      ],
+      "used_xy": [
+        -1.077,
+        -0.37
+      ]
+    },
+    "G_S2": {
+      "source_id": "F2W",
+      "survey_map_xy": [
+        -0.762,
+        -1.83
+      ],
+      "used_xy": [
+        -0.762,
+        -1.81
+      ]
+    },
+    "G_M2": {
+      "source_id": "F2M",
+      "survey_map_xy": [
+        -0.762,
+        -1.1
+      ],
+      "used_xy": [
+        -0.762,
+        -1.1
+      ]
+    },
+    "G_N2": {
+      "source_id": "F2E",
+      "survey_map_xy": [
+        -0.762,
+        -0.37
+      ],
+      "used_xy": [
+        -0.762,
+        -0.37
+      ]
+    },
+    "G_S3": {
+      "source_id": "F3W",
+      "survey_map_xy": [
+        -0.422,
+        -1.83
+      ],
+      "used_xy": [
+        -0.472,
+        -1.8
+      ]
+    },
+    "G_M3": {
+      "source_id": "F3M",
+      "survey_map_xy": [
+        -0.422,
+        -1.1
+      ],
+      "used_xy": [
+        -0.422,
+        -1.1
+      ]
+    },
+    "G_N3": {
+      "source_id": "F3E",
+      "survey_map_xy": [
+        -0.422,
+        -0.37
+      ],
+      "used_xy": [
+        -0.442,
+        -0.38
+      ]
+    },
+    "M_S": {
+      "source_id": "R1",
+      "survey_map_xy": [
+        -0.037,
+        -1.905
+      ],
+      "used_xy": [
+        -0.027,
+        -1.845
+      ]
+    },
+    "M_B": {
+      "source_id": "R2",
+      "survey_map_xy": [
+        -0.037,
+        -1.45
+      ],
+      "used_xy": [
+        -0.037,
+        -1.45
+      ]
+    },
+    "M_A": {
+      "source_id": "R3",
+      "survey_map_xy": [
+        -0.037,
+        -0.565
+      ],
+      "used_xy": [
+        -0.037,
+        -0.565
+      ]
+    },
+    "H_M": {
+      "source_id": "R4",
+      "survey_map_xy": [
+        -0.037,
+        0.08
+      ],
+      "used_xy": [
+        -0.037,
+        0.08
+      ]
+    },
+    "R_N": {
+      "source_id": "R7",
+      "survey_map_xy": [
+        1.323,
+        0.08
+      ],
+      "used_xy": [
+        1.273,
+        0.08
+      ]
+    },
+    "R8": {
+      "source_id": "R8",
+      "survey_map_xy": [
+        1.323,
+        -1.0
+      ],
+      "used_xy": [
+        1.323,
+        -1.0
+      ]
+    },
+    "R_S": {
+      "source_id": "R9",
+      "survey_map_xy": [
+        1.323,
+        -1.905
+      ],
+      "used_xy": [
+        1.293,
+        -1.865
+      ]
+    },
+    "B_W": {
+      "source_id": "T1",
+      "survey_map_xy": [
+        0.335,
+        -1.45
+      ],
+      "used_xy": [
+        0.335,
+        -1.45
+      ]
+    },
+    "B_C": {
+      "source_id": "W2",
+      "survey_map_xy": [
+        0.663,
+        -1.45
+      ],
+      "used_xy": [
+        0.663,
+        -1.45
+      ]
+    },
+    "B_E": {
+      "source_id": "WB",
+      "survey_map_xy": [
+        1.045,
+        -1.45
+      ],
+      "used_xy": [
+        1.015,
+        -1.45
+      ]
+    },
+    "A_W": {
+      "source_id": "T2",
+      "survey_map_xy": [
+        0.335,
+        -0.565
+      ],
+      "used_xy": [
+        0.335,
+        -0.565
+      ]
+    },
+    "A_C": {
+      "source_id": "E2",
+      "survey_map_xy": [
+        0.663,
+        -0.565
+      ],
+      "used_xy": [
+        0.663,
+        -0.565
+      ]
+    },
+    "A_E": {
+      "source_id": "EB",
+      "survey_map_xy": [
+        1.045,
+        -0.565
+      ],
+      "used_xy": [
+        1.005,
+        -0.565
+      ]
+    },
+    "I_W": {
+      "source_id": "TM",
+      "survey_map_xy": [
+        0.335,
+        -1.0
+      ],
+      "used_xy": [
+        0.375,
+        -1.0
+      ]
+    },
+    "I_C": {
+      "source_id": "M1",
+      "survey_map_xy": [
+        0.693,
+        -1.0
+      ],
+      "used_xy": [
+        0.693,
+        -1.0
+      ]
+    },
+    "I_E": {
+      "source_id": "MB",
+      "survey_map_xy": [
+        1.045,
+        -1.0
+      ],
+      "used_xy": [
+        1.015,
+        -1.0
+      ]
+    },
+    "B_1": {
+      "source_id": "W1",
+      "survey_map_xy": [
+        0.513,
+        -1.45
+      ],
+      "used_xy": [
+        0.513,
+        -1.45
+      ]
+    },
+    "B_3": {
+      "source_id": "W3",
+      "survey_map_xy": [
+        0.823,
+        -1.45
+      ],
+      "used_xy": [
+        0.823,
+        -1.45
+      ]
+    },
+    "A_1": {
+      "source_id": "E1",
+      "survey_map_xy": [
+        0.513,
+        -0.565
+      ],
+      "used_xy": [
+        0.513,
+        -0.565
+      ]
+    },
+    "A_3": {
+      "source_id": "E3",
+      "survey_map_xy": [
+        0.823,
+        -0.565
+      ],
+      "used_xy": [
+        0.823,
+        -0.565
+      ]
+    }
+  },
+  "survey_only_nodes": [
+    "1-1",
+    "1-2",
+    "1-3",
+    "1-4",
+    "2-1",
+    "2-2",
+    "2-3",
+    "3-1",
+    "3-2",
+    "3-3",
+    "4-1",
+    "4-2",
+    "4-3",
+    "4-4",
+    "C1",
+    "C2",
+    "C3",
+    "C4",
+    "CA1",
+    "CA2",
+    "CA3",
+    "CA4",
+    "G1",
+    "G2",
+    "H1",
+    "N1",
+    "N3",
+    "O1",
+    "R10",
+    "R5",
+    "R6"
+  ]
+}

@@ -1,0 +1,13 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>farmmate_bringup</name>
+  <version>0.1.0</version>
+  <description>실제 Pinky 를 /mate{N} 이름표로 켜기 (bringup + Nav2 + 보고 노드). 원본 pinky_bringup 을 밖에서 감쌈</description>
+  <maintainer email="farmmate@example.com">farmmate</maintainer>
+  <license>Apache-2.0</license>
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <exec_depend>pinky_bringup</exec_depend>
+  <exec_depend>farmmate_navigation</exec_depend>
+  <exec_depend>farmmate_robot</exec_depend>
+  <export><build_type>ament_cmake</build_type></export>
+</package>

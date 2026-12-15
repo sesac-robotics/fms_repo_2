@@ -1,0 +1,1289 @@
+{
+  "schema_version": "farm_mate_graph_v1",
+  "description": "map_farm_1cm (farm_v3_1cm_close) 그래프. 재배 구역 3통로 + 상자 랙 구역(통로 A·B, 섬 가운데) + 외곽",
+  "runtime_enabled": true,
+  "map": {
+    "image": "farm.pgm",
+    "yaml": "farm.yaml",
+    "coordinate_frame": "map",
+    "resolution_m": 0.01,
+    "origin": [
+      -1.352,
+      -2.066,
+      0
+    ],
+    "image_size_px": {
+      "width": 286,
+      "height": 250
+    },
+    "source": "map_farm_1cm.pgm / map_farm_1cm.yaml (= farm_v3_1cm_close.yaml)"
+  },
+  "summary": {
+    "node_count": 28,
+    "edge_count": 33,
+    "min_node_clearance_cm": 11.0,
+    "min_edge_clearance_cm": 11.0,
+    "rack_count": 18
+  },
+  "patrol_routes": {
+    "monitor_left_all": [
+      "H_M",
+      "H_G",
+      "G_ENT",
+      "G_N2",
+      "G_M2",
+      "G_S2",
+      "G_S3",
+      "G_M3",
+      "G_N3",
+      "G_N2",
+      "G_N1",
+      "G_M1",
+      "G_S1",
+      "G_S2",
+      "G_M2",
+      "G_N2",
+      "G_ENT",
+      "H_G",
+      "H_M",
+      "M_A",
+      "A_W",
+      "A_C",
+      "A_E",
+      "I_E",
+      "I_C",
+      "I_W",
+      "B_W",
+      "B_C",
+      "B_E",
+      "I_E",
+      "A_E",
+      "A_C",
+      "A_W",
+      "I_W",
+      "I_C",
+      "I_E",
+      "B_E",
+      "B_C",
+      "B_W",
+      "M_B",
+      "M_I",
+      "M_A",
+      "H_M"
+    ],
+    "monitor_left_greenhouse": [
+      "H_M",
+      "H_G",
+      "G_ENT",
+      "G_N2",
+      "G_M2",
+      "G_S2",
+      "G_S3",
+      "G_M3",
+      "G_N3",
+      "G_N2",
+      "G_N1",
+      "G_M1",
+      "G_S1",
+      "G_S2",
+      "G_M2",
+      "G_N2",
+      "G_ENT",
+      "H_G",
+      "H_M"
+    ],
+    "monitor_left_racks": [
+      "H_M",
+      "M_A",
+      "A_W",
+      "A_C",
+      "A_E",
+      "I_E",
+      "I_C",
+      "I_W",
+      "B_W",
+      "B_C",
+      "B_E",
+      "I_E",
+      "A_E",
+      "A_C",
+      "A_W",
+      "I_W",
+      "I_C",
+      "I_E",
+      "B_E",
+      "B_C",
+      "B_W",
+      "M_B",
+      "M_I",
+      "M_A",
+      "H_M"
+    ],
+    "outer_loop": [
+      "H_M",
+      "R_N",
+      "R_S",
+      "M_S",
+      "M_B",
+      "M_I",
+      "M_A",
+      "H_M"
+    ]
+  },
+  "patrol_route_notes": {
+    "monitor_left_all": "왼쪽 카메라: 재배 구역 이랑1 서/동면, 이랑2 서/동면 + 상단 줄(통로A 동행), 섬 북줄(통로A 서행), 섬 남줄(통로B 동행), 하단 줄(통로B 서행)",
+    "monitor_left_greenhouse": "재배 구역만",
+    "monitor_left_racks": "상자 구역만",
+    "outer_loop": "외곽 순환"
+  },
+  "racks": [
+    {
+      "id": "U1",
+      "row": "상단 줄",
+      "x": 0.293,
+      "width_m": 0.18,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "U2",
+      "row": "상단 줄",
+      "x": 0.468,
+      "width_m": 0.11,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "U3",
+      "row": "상단 줄",
+      "x": 0.618,
+      "width_m": 0.13,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "U4",
+      "row": "상단 줄",
+      "x": 0.763,
+      "width_m": 0.12,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "U5",
+      "row": "상단 줄",
+      "x": 0.913,
+      "width_m": 0.14,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "U6",
+      "row": "상단 줄",
+      "x": 1.083,
+      "width_m": 0.16,
+      "opening_y": -0.4,
+      "back_y": -0.23,
+      "opening_faces": "south",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IN1",
+      "row": "섬 북쪽 줄",
+      "x": 0.543,
+      "width_m": 0.12,
+      "opening_y": -0.73,
+      "back_y": -0.885,
+      "opening_faces": "north",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IN2",
+      "row": "섬 북쪽 줄",
+      "x": 0.693,
+      "width_m": 0.12,
+      "opening_y": -0.73,
+      "back_y": -0.885,
+      "opening_faces": "north",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IN3",
+      "row": "섬 북쪽 줄",
+      "x": 0.833,
+      "width_m": 0.12,
+      "opening_y": -0.73,
+      "back_y": -0.885,
+      "opening_faces": "north",
+      "aisle": "A",
+      "aisle_y": -0.565,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IS1",
+      "row": "섬 남쪽 줄",
+      "x": 0.548,
+      "width_m": 0.11,
+      "opening_y": -1.28,
+      "back_y": -1.13,
+      "opening_faces": "south",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IS2",
+      "row": "섬 남쪽 줄",
+      "x": 0.693,
+      "width_m": 0.12,
+      "opening_y": -1.28,
+      "back_y": -1.13,
+      "opening_faces": "south",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "IS3",
+      "row": "섬 남쪽 줄",
+      "x": 0.843,
+      "width_m": 0.12,
+      "opening_y": -1.28,
+      "back_y": -1.13,
+      "opening_faces": "south",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L1",
+      "row": "하단 줄",
+      "x": 0.293,
+      "width_m": 0.2,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L2",
+      "row": "하단 줄",
+      "x": 0.483,
+      "width_m": 0.12,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L3",
+      "row": "하단 줄",
+      "x": 0.633,
+      "width_m": 0.12,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L4",
+      "row": "하단 줄",
+      "x": 0.773,
+      "width_m": 0.12,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L5",
+      "row": "하단 줄",
+      "x": 0.918,
+      "width_m": 0.13,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    },
+    {
+      "id": "L6",
+      "row": "하단 줄",
+      "x": 1.088,
+      "width_m": 0.17,
+      "opening_y": -1.62,
+      "back_y": -1.78,
+      "opening_faces": "north",
+      "aisle": "B",
+      "aisle_y": -1.45,
+      "note": "지도에서 잰 칸 (1 cm 지도, 칸막이 두께 오차 ±1 cm)"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "H_G",
+      "x": -0.715,
+      "y": 0.05,
+      "zone": "headland",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 27.2,
+      "pixel": {
+        "row": 37,
+        "col": 64
+      }
+    },
+    {
+      "id": "H_M",
+      "x": -0.037,
+      "y": 0.05,
+      "zone": "headland",
+      "roles": [
+        "junction",
+        "home"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 33.3,
+      "pixel": {
+        "row": 37,
+        "col": 132
+      }
+    },
+    {
+      "id": "R_N",
+      "x": 1.323,
+      "y": 0.05,
+      "zone": "headland",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 11.0,
+      "pixel": {
+        "row": 37,
+        "col": 268
+      }
+    },
+    {
+      "id": "G_ENT",
+      "x": -0.715,
+      "y": -0.18,
+      "zone": "greenhouse",
+      "roles": [
+        "entrance"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 14.0,
+      "pixel": {
+        "row": 60,
+        "col": 64
+      }
+    },
+    {
+      "id": "G_N1",
+      "x": -1.107,
+      "y": -0.37,
+      "zone": "greenhouse",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 15.0,
+      "pixel": {
+        "row": 79,
+        "col": 25
+      }
+    },
+    {
+      "id": "G_N2",
+      "x": -0.767,
+      "y": -0.37,
+      "zone": "greenhouse",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 20.2,
+      "pixel": {
+        "row": 79,
+        "col": 59
+      }
+    },
+    {
+      "id": "G_N3",
+      "x": -0.422,
+      "y": -0.37,
+      "zone": "greenhouse",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 15.0,
+      "pixel": {
+        "row": 79,
+        "col": 93
+      }
+    },
+    {
+      "id": "G_M1",
+      "x": -1.107,
+      "y": -1.1,
+      "zone": "greenhouse",
+      "roles": [
+        "aisle",
+        "inspection"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 13.0,
+      "pixel": {
+        "row": 152,
+        "col": 25
+      }
+    },
+    {
+      "id": "G_M2",
+      "x": -0.767,
+      "y": -1.1,
+      "zone": "greenhouse",
+      "roles": [
+        "aisle",
+        "inspection"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 13.0,
+      "pixel": {
+        "row": 152,
+        "col": 59
+      }
+    },
+    {
+      "id": "G_M3",
+      "x": -0.422,
+      "y": -1.1,
+      "zone": "greenhouse",
+      "roles": [
+        "aisle",
+        "inspection"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 14.0,
+      "pixel": {
+        "row": 152,
+        "col": 93
+      }
+    },
+    {
+      "id": "G_S1",
+      "x": -1.107,
+      "y": -1.83,
+      "zone": "greenhouse",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 15.0,
+      "pixel": {
+        "row": 225,
+        "col": 25
+      }
+    },
+    {
+      "id": "G_S2",
+      "x": -0.767,
+      "y": -1.83,
+      "zone": "greenhouse",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 16.0,
+      "pixel": {
+        "row": 225,
+        "col": 59
+      }
+    },
+    {
+      "id": "G_S3",
+      "x": -0.422,
+      "y": -1.83,
+      "zone": "greenhouse",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 11.7,
+      "pixel": {
+        "row": 225,
+        "col": 93
+      }
+    },
+    {
+      "id": "M_A",
+      "x": -0.037,
+      "y": -0.565,
+      "zone": "center",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 22.0,
+      "pixel": {
+        "row": 99,
+        "col": 132
+      }
+    },
+    {
+      "id": "M_I",
+      "x": -0.037,
+      "y": -1.006,
+      "zone": "center",
+      "roles": [
+        "aisle"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 21.0,
+      "pixel": {
+        "row": 143,
+        "col": 132
+      }
+    },
+    {
+      "id": "M_B",
+      "x": -0.037,
+      "y": -1.45,
+      "zone": "center",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 22.0,
+      "pixel": {
+        "row": 187,
+        "col": 132
+      }
+    },
+    {
+      "id": "M_S",
+      "x": -0.037,
+      "y": -1.915,
+      "zone": "south",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 11.0,
+      "pixel": {
+        "row": 234,
+        "col": 132
+      }
+    },
+    {
+      "id": "A_W",
+      "x": 0.335,
+      "y": -0.565,
+      "zone": "rack_aisle_A",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 19.0,
+      "pixel": {
+        "row": 99,
+        "col": 169
+      }
+    },
+    {
+      "id": "A_C",
+      "x": 0.693,
+      "y": -0.565,
+      "zone": "rack_aisle_A",
+      "roles": [
+        "aisle",
+        "inspection"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 17.0,
+      "pixel": {
+        "row": 99,
+        "col": 204
+      }
+    },
+    {
+      "id": "A_E",
+      "x": 1.045,
+      "y": -0.565,
+      "zone": "rack_aisle_A",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 12.0,
+      "pixel": {
+        "row": 99,
+        "col": 240
+      }
+    },
+    {
+      "id": "I_W",
+      "x": 0.335,
+      "y": -1.006,
+      "zone": "rack_island",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 14.0,
+      "pixel": {
+        "row": 143,
+        "col": 169
+      }
+    },
+    {
+      "id": "I_C",
+      "x": 0.693,
+      "y": -1.006,
+      "zone": "rack_island",
+      "roles": [
+        "aisle"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 12.0,
+      "pixel": {
+        "row": 143,
+        "col": 204
+      }
+    },
+    {
+      "id": "I_E",
+      "x": 1.045,
+      "y": -1.006,
+      "zone": "rack_island",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 13.0,
+      "pixel": {
+        "row": 143,
+        "col": 240
+      }
+    },
+    {
+      "id": "B_W",
+      "x": 0.335,
+      "y": -1.45,
+      "zone": "rack_aisle_B",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 18.0,
+      "pixel": {
+        "row": 187,
+        "col": 169
+      }
+    },
+    {
+      "id": "B_C",
+      "x": 0.693,
+      "y": -1.45,
+      "zone": "rack_aisle_B",
+      "roles": [
+        "aisle",
+        "inspection"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 17.0,
+      "pixel": {
+        "row": 187,
+        "col": 204
+      }
+    },
+    {
+      "id": "B_E",
+      "x": 1.045,
+      "y": -1.45,
+      "zone": "rack_aisle_B",
+      "roles": [
+        "junction"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 13.0,
+      "pixel": {
+        "row": 187,
+        "col": 240
+      }
+    },
+    {
+      "id": "R_S",
+      "x": 1.323,
+      "y": -1.915,
+      "zone": "south",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 12.6,
+      "pixel": {
+        "row": 234,
+        "col": 268
+      }
+    },
+    {
+      "id": "MATE3_START",
+      "x": -0.993,
+      "y": 0.3,
+      "zone": "headland",
+      "roles": [
+        "start"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 10.0,
+      "pixel": {
+        "row": 12,
+        "col": 36
+      },
+      "start_yaw_rad": -0.015,
+      "note": "mate3 시작점. 2026-12-11 실기 AMCL(-0.993,0.300,-0.9°) 그대로, 라이다-지도 2cm 이내 90%. 동쪽 향. 이전 (-0.983,0.140)"
+    },
+    {
+      "id": "MATE2_START",
+      "x": -0.975,
+      "y": 0.138,
+      "zone": "headland",
+      "roles": [
+        "start"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 17.0,
+      "start_yaw_rad": 0.0,
+      "pixel": {
+        "row": 29,
+        "col": 38
+      },
+      "note": "mate2 시작점. 동쪽(0°)을 보고 정차. 실기 AMCL(-0.999,0.136,0.2°)에서 2.4cm 동쪽: 동쪽 향일 때 바구니 뒤쪽이 서쪽 벽과 3.1cm (AMCL 위치는 0.9cm)"
+    },
+    {
+      "id": "MATE2_PC",
+      "x": -0.715,
+      "y": 0.138,
+      "zone": "headland",
+      "roles": [
+        "corner"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 22.0,
+      "pixel": {
+        "row": 29,
+        "col": 64
+      },
+      "note": "후진 주차 꺾임점 (H_G 북쪽, 시작점과 같은 y)"
+    },
+    {
+      "id": "MATE2_PARK",
+      "x": -0.715,
+      "y": 0.25,
+      "zone": "headland",
+      "roles": [
+        "reverse_park"
+      ],
+      "design_enabled": true,
+      "wall_clearance_cm": 15.0,
+      "pixel": {
+        "row": 18,
+        "col": 64
+      },
+      "note": "바구니형 후진 주차 시작점: H_G→MATE2_PC→여기까지 북쪽으로 전진 후 MATE2_PC→MATE2_START 로 후진, 동쪽(0°) 향해 정차"
+    }
+  ],
+  "edges": [
+    {
+      "id": "E_H_G_H_M",
+      "from": "H_G",
+      "to": "H_M",
+      "bidirectional": true,
+      "length_m": 0.678,
+      "min_clearance_cm": 24.0,
+      "zone": "headland",
+      "design_enabled": true
+    },
+    {
+      "id": "E_H_M_R_N",
+      "from": "H_M",
+      "to": "R_N",
+      "bidirectional": true,
+      "length_m": 1.36,
+      "min_clearance_cm": 11.0,
+      "zone": "headland",
+      "design_enabled": true
+    },
+    {
+      "id": "E_H_G_G_ENT",
+      "from": "H_G",
+      "to": "G_ENT",
+      "bidirectional": true,
+      "length_m": 0.23,
+      "min_clearance_cm": 14.0,
+      "zone": "headland",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_ENT_G_N2",
+      "from": "G_ENT",
+      "to": "G_N2",
+      "bidirectional": true,
+      "length_m": 0.197,
+      "min_clearance_cm": 13.6,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_N1_G_N2",
+      "from": "G_N1",
+      "to": "G_N2",
+      "bidirectional": true,
+      "length_m": 0.34,
+      "min_clearance_cm": 15.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_N2_G_N3",
+      "from": "G_N2",
+      "to": "G_N3",
+      "bidirectional": true,
+      "length_m": 0.345,
+      "min_clearance_cm": 15.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_N1_G_M1",
+      "from": "G_N1",
+      "to": "G_M1",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 13.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_M1_G_S1",
+      "from": "G_M1",
+      "to": "G_S1",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 11.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_N2_G_M2",
+      "from": "G_N2",
+      "to": "G_M2",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 13.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_M2_G_S2",
+      "from": "G_M2",
+      "to": "G_S2",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 11.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_N3_G_M3",
+      "from": "G_N3",
+      "to": "G_M3",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 14.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_M3_G_S3",
+      "from": "G_M3",
+      "to": "G_S3",
+      "bidirectional": true,
+      "length_m": 0.73,
+      "min_clearance_cm": 11.7,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_S1_G_S2",
+      "from": "G_S1",
+      "to": "G_S2",
+      "bidirectional": true,
+      "length_m": 0.34,
+      "min_clearance_cm": 15.0,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_G_S2_G_S3",
+      "from": "G_S2",
+      "to": "G_S3",
+      "bidirectional": true,
+      "length_m": 0.345,
+      "min_clearance_cm": 11.7,
+      "zone": "greenhouse",
+      "design_enabled": true
+    },
+    {
+      "id": "E_H_M_M_A",
+      "from": "H_M",
+      "to": "M_A",
+      "bidirectional": true,
+      "length_m": 0.615,
+      "min_clearance_cm": 21.0,
+      "zone": "headland",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_A_M_I",
+      "from": "M_A",
+      "to": "M_I",
+      "bidirectional": true,
+      "length_m": 0.441,
+      "min_clearance_cm": 21.0,
+      "zone": "center",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_I_M_B",
+      "from": "M_I",
+      "to": "M_B",
+      "bidirectional": true,
+      "length_m": 0.444,
+      "min_clearance_cm": 21.0,
+      "zone": "center",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_B_M_S",
+      "from": "M_B",
+      "to": "M_S",
+      "bidirectional": true,
+      "length_m": 0.465,
+      "min_clearance_cm": 11.0,
+      "zone": "center",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_S_R_S",
+      "from": "M_S",
+      "to": "R_S",
+      "bidirectional": true,
+      "length_m": 1.36,
+      "min_clearance_cm": 11.0,
+      "zone": "south",
+      "design_enabled": true
+    },
+    {
+      "id": "E_R_S_R_N",
+      "from": "R_S",
+      "to": "R_N",
+      "bidirectional": true,
+      "length_m": 1.965,
+      "min_clearance_cm": 11.0,
+      "zone": "south",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_A_A_W",
+      "from": "M_A",
+      "to": "A_W",
+      "bidirectional": true,
+      "length_m": 0.372,
+      "min_clearance_cm": 14.0,
+      "zone": "center",
+      "design_enabled": true
+    },
+    {
+      "id": "E_A_W_A_C",
+      "from": "A_W",
+      "to": "A_C",
+      "bidirectional": true,
+      "length_m": 0.358,
+      "min_clearance_cm": 16.0,
+      "zone": "rack_aisle_A",
+      "design_enabled": true
+    },
+    {
+      "id": "E_A_C_A_E",
+      "from": "A_C",
+      "to": "A_E",
+      "bidirectional": true,
+      "length_m": 0.352,
+      "min_clearance_cm": 12.0,
+      "zone": "rack_aisle_A",
+      "design_enabled": true
+    },
+    {
+      "id": "E_I_W_I_C",
+      "from": "I_W",
+      "to": "I_C",
+      "bidirectional": true,
+      "length_m": 0.358,
+      "min_clearance_cm": 11.0,
+      "zone": "rack_island",
+      "design_enabled": true
+    },
+    {
+      "id": "E_I_C_I_E",
+      "from": "I_C",
+      "to": "I_E",
+      "bidirectional": true,
+      "length_m": 0.352,
+      "min_clearance_cm": 11.0,
+      "zone": "rack_island",
+      "design_enabled": true
+    },
+    {
+      "id": "E_M_B_B_W",
+      "from": "M_B",
+      "to": "B_W",
+      "bidirectional": true,
+      "length_m": 0.372,
+      "min_clearance_cm": 12.0,
+      "zone": "center",
+      "design_enabled": true
+    },
+    {
+      "id": "E_B_W_B_C",
+      "from": "B_W",
+      "to": "B_C",
+      "bidirectional": true,
+      "length_m": 0.358,
+      "min_clearance_cm": 17.0,
+      "zone": "rack_aisle_B",
+      "design_enabled": true
+    },
+    {
+      "id": "E_B_C_B_E",
+      "from": "B_C",
+      "to": "B_E",
+      "bidirectional": true,
+      "length_m": 0.352,
+      "min_clearance_cm": 13.0,
+      "zone": "rack_aisle_B",
+      "design_enabled": true
+    },
+    {
+      "id": "E_A_W_I_W",
+      "from": "A_W",
+      "to": "I_W",
+      "bidirectional": true,
+      "length_m": 0.441,
+      "min_clearance_cm": 12.0,
+      "zone": "rack_aisle_A",
+      "design_enabled": true
+    },
+    {
+      "id": "E_I_W_B_W",
+      "from": "I_W",
+      "to": "B_W",
+      "bidirectional": true,
+      "length_m": 0.444,
+      "min_clearance_cm": 12.0,
+      "zone": "rack_island",
+      "design_enabled": true
+    },
+    {
+      "id": "E_A_E_I_E",
+      "from": "A_E",
+      "to": "I_E",
+      "bidirectional": true,
+      "length_m": 0.441,
+      "min_clearance_cm": 12.0,
+      "zone": "rack_aisle_A",
+      "design_enabled": true
+    },
+    {
+      "id": "E_I_E_B_E",
+      "from": "I_E",
+      "to": "B_E",
+      "bidirectional": true,
+      "length_m": 0.444,
+      "min_clearance_cm": 13.0,
+      "zone": "rack_island",
+      "design_enabled": true
+    },
+    {
+      "id": "E_MATE3_START_H_G",
+      "from": "MATE3_START",
+      "to": "H_G",
+      "bidirectional": true,
+      "length_m": 0.3739,
+      "min_clearance_cm": 10.0,
+      "zone": "headland",
+      "design_enabled": true,
+      "profile_access": "BASIC_ONLY"
+    },
+    {
+      "id": "E_MATE2_START_H_G",
+      "from": "MATE2_START",
+      "to": "H_G",
+      "bidirectional": true,
+      "length_m": 0.2745,
+      "min_clearance_cm": 17.0,
+      "zone": "headland",
+      "design_enabled": true,
+      "profile_access": "CARRIER_ONLY"
+    },
+    {
+      "id": "E_H_G_MATE2_PC",
+      "from": "H_G",
+      "to": "MATE2_PC",
+      "bidirectional": true,
+      "length_m": 0.088,
+      "min_clearance_cm": 22.0,
+      "zone": "headland",
+      "design_enabled": true,
+      "profile_access": "CARRIER_ONLY"
+    },
+    {
+      "id": "E_MATE2_PC_MATE2_PARK",
+      "from": "MATE2_PC",
+      "to": "MATE2_PARK",
+      "bidirectional": true,
+      "length_m": 0.112,
+      "min_clearance_cm": 15.0,
+      "zone": "headland",
+      "design_enabled": true,
+      "profile_access": "CARRIER_ONLY"
+    },
+    {
+      "id": "E_MATE2_PC_MATE2_START",
+      "from": "MATE2_PC",
+      "to": "MATE2_START",
+      "bidirectional": true,
+      "length_m": 0.26,
+      "min_clearance_cm": 17.0,
+      "zone": "headland",
+      "design_enabled": true,
+      "profile_access": "CARRIER_ONLY"
+    }
+  ],
+  "initial_routes": {
+    "mate3": [
+      "MATE3_START",
+      "H_M",
+      "R_N",
+      "R_S",
+      "M_S",
+      "M_B",
+      "M_I",
+      "M_A"
+    ],
+    "mate2": [
+      "MATE2_START",
+      "H_G",
+      "H_M"
+    ]
+  },
+  "cycle_routes": {
+    "mate3": [
+      "MATE3_START",
+      "M_A",
+      "A_E",
+      "I_E",
+      "I_W",
+      "B_W",
+      "B_E",
+      "A_E",
+      "M_A",
+      "M_S",
+      "R_S",
+      "R_N",
+      "H_G",
+      "G_N2",
+      "G_S2",
+      "G_S1",
+      "G_N1",
+      "G_N3",
+      "G_S3",
+      "G_S2",
+      "G_N2",
+      "G_N1",
+      "G_S1",
+      "G_S2",
+      "H_G",
+      "MATE3_START"
+    ],
+    "mate2": [
+      "MATE2_START",
+      "M_A",
+      "A_E",
+      "I_E",
+      "I_W",
+      "B_W",
+      "B_E",
+      "A_E",
+      "M_A",
+      "M_S",
+      "R_S",
+      "R_N",
+      "H_G",
+      "G_N2",
+      "G_S2",
+      "G_S1",
+      "G_N1",
+      "G_N3",
+      "G_S3",
+      "G_S2",
+      "G_N2",
+      "G_N1",
+      "G_S1",
+      "G_S2",
+      "H_G",
+      "MATE2_PARK",
+      "MATE2_START"
+    ]
+  }
+}

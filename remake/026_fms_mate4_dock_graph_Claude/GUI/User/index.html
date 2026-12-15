@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FarmMate</title>
+<link rel="stylesheet" href="fonts/plex.css">
+<link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+<!-- 로그인 [LG · LA]: 작업자 = 이름 + 생년월일, 관리자 = 이름 + 관리자 키 -->
+<div class="login">
+  <form id="f" autocomplete="on">
+    <div class="brand"><span class="logo" id="logo"></span>FARMMATE</div>
+    <div class="seg"><button type="button" id="t_worker" class="on">작업자</button><button type="button" id="t_admin">관리자</button></div>
+    <input type="text" id="name" placeholder="이름" autocomplete="name" required>
+    <input type="text" id="birth" placeholder="생년월일 6자리 (예: 880412)" inputmode="numeric" pattern="\d{6}" maxlength="6" autocomplete="off">
+    <input type="password" id="key" placeholder="관리자 키" autocomplete="current-password" hidden>
+    <label class="save" id="keepbox"><input type="checkbox" id="keep" checked> 이 기기 기억</label>
+    <button class="btn primary" type="submit">시작</button>
+    <div class="hint" id="hint" hidden></div>
+  </form>
+</div>
+<script src="js/farm_data.js"></script><script src="js/fm_sim.js"></script>
+<script src="js/api.js"></script><script src="js/common.js"></script>
+<script>
+  var $ = UI.$, admin = false;
+  $("#logo").appendChild(UI.logo());
+  function tab(a) {
+    admin = a;
+    $("#t_worker").classList.toggle("on", !a); $("#t_admin").classList.toggle("on", a);
+    $("#birth").hidden = a; $("#birth").required = !a;
+    $("#key").hidden = !a; $("#key").required = a;
+    $("#keepbox").hidden = a;
+    $("#hint").hidden = API.mode !== "mock";
+    $("#hint").textContent = a ? "모의 모드 · 관리자 키 farm-2026" : "모의 모드 · 김현장 / 880412";
+  }
+  $("#t_worker").addEventListener("click", function () { tab(false); });
+  $("#t_admin").addEventListener("click", function () { tab(true); });
+  tab(location.hash === "#admin");
+  var me = API.me();
+  if (me && me.role === "worker") location.href = "worker.html" + API.suffix;      // 기억된 기기는 바로
+  $("#f").addEventListener("submit", function (ev) {
+    ev.preventDefault();
+    var name = $("#name").value.trim();
+    (admin ? API.adminLogin(name, $("#key").value) : API.login(name, $("#birth").value.trim(), $("#keep").checked))
+      .then(function () { location.href = (admin ? "admin.html" : "worker.html") + API.suffix; })
+      .catch(function (e) { UI.toast(e.message, "bad"); });
+  });
+</script>
+</body>
+</html>

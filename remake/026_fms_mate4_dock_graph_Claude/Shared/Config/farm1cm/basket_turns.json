@@ -1,0 +1,172 @@
+{
+ "_note": "바구니형(CARRIER_210) 호출에서 순환 꺾임 외에 추가로 허용하는 꺾임(직전, 노드, 다음). 2026-12-11 Gazebo 단독 시험(codex/temp/gz_turns_1509, 원본 좌표, mate2 실기 yaml). 실기 미검증.",
+ "gazebo_single_ok": [
+  {
+   "turn": [
+    "A_C",
+    "A_W",
+    "I_W"
+   ],
+   "gazebo_min_clear_cm": 6.21
+  },
+  {
+   "turn": [
+    "A_W",
+    "I_W",
+    "I_C"
+   ],
+   "gazebo_min_clear_cm": 1.74
+  },
+  {
+   "turn": [
+    "B_C",
+    "B_W",
+    "I_W"
+   ],
+   "gazebo_min_clear_cm": 5.5
+  },
+  {
+   "turn": [
+    "B_W",
+    "I_W",
+    "I_C"
+   ],
+   "gazebo_min_clear_cm": 1.5
+  },
+  {
+   "turn": [
+    "G_M2",
+    "G_S2",
+    "G_S3"
+   ],
+   "gazebo_min_clear_cm": 4.6
+  },
+  {
+   "turn": [
+    "G_M3",
+    "G_N3",
+    "G_N2"
+   ],
+   "gazebo_min_clear_cm": 4.5
+  },
+  {
+   "turn": [
+    "G_S2",
+    "G_S3",
+    "G_M3"
+   ],
+   "gazebo_min_clear_cm": 4.5
+  },
+  {
+   "turn": [
+    "H_M",
+    "R_N",
+    "R_S"
+   ],
+   "gazebo_min_clear_cm": 5.5
+  },
+  {
+   "turn": [
+    "I_C",
+    "I_E",
+    "A_E"
+   ],
+   "gazebo_min_clear_cm": 2.5
+  },
+  {
+   "turn": [
+    "I_C",
+    "I_E",
+    "B_E"
+   ],
+   "gazebo_min_clear_cm": 1.5
+  },
+  {
+   "turn": [
+    "I_E",
+    "B_E",
+    "B_C"
+   ],
+   "gazebo_min_clear_cm": 3.5
+  },
+  {
+   "turn": [
+    "I_W",
+    "A_W",
+    "A_C"
+   ],
+   "gazebo_min_clear_cm": 3.5
+  },
+  {
+   "turn": [
+    "I_W",
+    "A_W",
+    "M_A"
+   ],
+   "gazebo_min_clear_cm": 2.5
+  },
+  {
+   "turn": [
+    "I_W",
+    "B_W",
+    "M_B"
+   ],
+   "gazebo_min_clear_cm": 2.5
+  },
+  {
+   "turn": [
+    "M_A",
+    "A_W",
+    "I_W"
+   ],
+   "gazebo_min_clear_cm": 4.5
+  }
+ ],
+ "excluded": [
+  {
+   "turn": [
+    "B_E",
+    "I_E",
+    "I_C"
+   ],
+   "reason": "단독 통과지만 최소 0.5cm",
+   "gazebo_min_clear_cm": 0.5
+  },
+  {
+   "turn": [
+    "I_C",
+    "I_W",
+    "A_W"
+   ],
+   "reason": "Gazebo 실패",
+   "gazebo_min_clear_cm": 4.5
+  },
+  {
+   "turn": [
+    "M_B",
+    "B_W",
+    "I_W"
+   ],
+   "reason": "단독 통과, 긴 호출 경로 안에서 충돌 감지 중단",
+   "gazebo_min_clear_cm": 2.33
+  },
+  {
+   "turn": [
+    "R_N",
+    "R_S",
+    "M_S"
+   ],
+   "reason": "단독 통과, 긴 호출 경로 안에서 충돌 감지 중단",
+   "gazebo_min_clear_cm": 1.74
+  },
+  {
+   "turn": [
+    "R_S",
+    "M_S",
+    "M_B"
+   ],
+   "reason": "Gazebo 실패",
+   "gazebo_min_clear_cm": 3.5
+  }
+ ]
+}

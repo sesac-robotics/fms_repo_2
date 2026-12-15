@@ -1,0 +1,51 @@
+<?xml version='1.0'?>
+<!--
+  Nav2 를 /mate{N} 이름표로 켠다. Pinky 원본(pinky_navigation)은 고치지 않는다.
+  원본처럼 Nav2 노드들을 한 프로그램(nav2_container)에 모아 실행한다 (use_composition=True).
+
+    ros2 launch mate_nav2.launch.xml ns:=mate1 map:=지도.yaml params_file:=/tmp/nav2_mate1.yaml
+  params_file 은 make_mate_nav2_params.py 로 만든 것 (설정 키 · 라이다 토픽을 이름표에 맞춤)
+
+  원본 bringup_launch.xml 을 그대로 감싸지 않는 이유:
+    그 파일은 그릇 이름을 'nav2_container' (이름표 없이) 로 찾아서, 바깥에서 /mate1 을 씌우면
+    노드가 /nav2_container 로 가려다 못 들어간다 (2026-12-03 가제보 시험).
+  그래서 bringup_launch.xml 이 하던 일 3가지를 여기서 그대로 하되, 그릇 이름만 /mate1/nav2_container 로 준다:
+    ① 그릇(nav2_container) 만들기  ② 원본 localization_launch.xml  ③ 원본 navigation_launch.xml
+-->
+<launch>
+    <arg name="ns"/>
+    <arg name="map"/>
+    <arg name="params_file"/>
+    <arg name="use_sim_time" default="False"/>   <!-- 가제보 가상 로봇으로 시험할 때만 True -->
+
+    <group>
+        <push-ros-namespace namespace="$(var ns)"/>
+
+        <!-- ① 그릇: /mate1/nav2_container -->
+        <node pkg="rclcpp_components" exec="component_container_isolated" name="nav2_container" output="screen">
+            <param from="$(var params_file)"/>
+            <param name="use_sim_time" value="$(var use_sim_time)"/>
+            <remap from="/tf" to="tf"/>
+            <remap from="/tf_static" to="tf_static"/>
+        </node>
+
+        <!-- ② 위치 파악: map_server · amcl -->
+        <include file="$(find-pkg-share pinky_navigation)/launch/localization_launch.xml">
+            <arg name="map" value="$(var map)"/>
+            <arg name="params_file" value="$(var params_file)"/>
+            <arg name="use_sim_time" value="$(var use_sim_time)"/>
+            <arg name="use_composition" value="True"/>
+            <arg name="container_name" value="/$(var ns)/nav2_container"/>
+            <arg name="lifecycle_nodes" value="['map_server', 'amcl']"/>
+        </include>
+
+        <!-- ③ 주행: controller · planner · smoother · behavior · bt_navigator · waypoint_follower · velocity_smoother -->
+        <include file="$(find-pkg-share pinky_navigation)/launch/navigation_launch.xml">
+            <arg name="params_file" value="$(var params_file)"/>
+            <arg name="use_sim_time" value="$(var use_sim_time)"/>
+            <arg name="use_composition" value="True"/>
+            <arg name="container_name" value="/$(var ns)/nav2_container"/>
+            <arg name="lifecycle_nodes" value="['controller_server', 'smoother_server', 'planner_server', 'behavior_server', 'bt_navigator', 'waypoint_follower', 'velocity_smoother']"/>
+        </include>
+    </group>
+</launch>

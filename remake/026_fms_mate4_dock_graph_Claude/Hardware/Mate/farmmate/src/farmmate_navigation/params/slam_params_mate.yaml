@@ -1,0 +1,73 @@
+# FarmMate SLAM 설정 (주행팀 최적화 값, 2026-12-08)
+# 로봇의 ~/mateN/src/farmmate_navigation/params/slam_params_mate.yaml 을 이 파일로 바꾼다.
+# 값은 /home/ljb/farm_nav2/slam_toolbox_farm_optimized.yaml 과 같고, namespace(/mateN)에서
+# 동작하도록 아래 세 가지만 FMS 원본 형식을 따른다.
+#   1) 맨 위 키 /**/slam_toolbox  : /mate1 ... 어느 namespace 의 slam_toolbox 에도 적용
+#   2) scan_topic: scan (앞에 / 없음) : /mateN/scan 을 듣는다 (/scan 이면 못 받음)
+#   3) map_name: map (앞에 / 없음)    : 맵을 /mateN/map 으로 낸다
+# use_sim_time 은 넣지 않는다 (실제 로봇은 false, launch 의 use_sim_time 인자가 정한다).
+/**/slam_toolbox:
+  ros__parameters:
+    solver_plugin: solver_plugins::CeresSolver
+    ceres_linear_solver: SPARSE_NORMAL_CHOLESKY
+    ceres_preconditioner: SCHUR_JACOBI
+    ceres_trust_strategy: LEVENBERG_MARQUARDT
+    ceres_dogleg_type: TRADITIONAL_DOGLEG
+    ceres_loss_function: HuberLoss
+
+    odom_frame: odom
+    map_frame: map
+    base_frame: base_footprint
+    scan_topic: scan
+    map_name: map
+    use_map_saver: true
+    mode: mapping
+
+    debug_logging: false
+    throttle_scans: 1
+    transform_publish_period: 0.02
+    map_update_interval: 1.0
+    resolution: 0.02
+    restamp_tf: false
+    min_laser_range: 0.12
+    max_laser_range: 4.5
+    minimum_time_interval: 0.15
+    transform_timeout: 0.3
+    tf_buffer_duration: 30.0
+    stack_size_to_use: 40000000
+    enable_interactive_mode: true
+
+    use_scan_matching: true
+    use_scan_barycenter: true
+    minimum_travel_distance: 0.08
+    minimum_travel_heading: 0.08
+    check_min_dist_and_heading_precisely: true
+    scan_buffer_size: 30
+    scan_buffer_maximum_scan_distance: 4.5
+    link_match_minimum_response_fine: 0.25
+    link_scan_maximum_distance: 1.5
+
+    do_loop_closing: true
+    loop_search_maximum_distance: 2.5
+    loop_match_minimum_chain_size: 5
+    loop_match_maximum_variance_coarse: 3.0
+    loop_match_minimum_response_coarse: 0.35
+    loop_match_minimum_response_fine: 0.45
+
+    correlation_search_space_dimension: 0.4
+    correlation_search_space_resolution: 0.01
+    correlation_search_space_smear_deviation: 0.02
+    loop_search_space_dimension: 4.0
+    loop_search_space_resolution: 0.02
+    loop_search_space_smear_deviation: 0.02
+
+    distance_variance_penalty: 0.10
+    angle_variance_penalty: 0.05
+    fine_search_angle_offset: 0.00349
+    coarse_search_angle_offset: 0.349
+    coarse_angle_resolution: 0.01745
+    minimum_angle_penalty: 0.10
+    minimum_distance_penalty: 0.10
+    use_response_expansion: true
+    min_pass_through: 2
+    occupancy_threshold: 0.1
