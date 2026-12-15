@@ -27,13 +27,14 @@ def test_expiry_and_bounds():
     assert a.feed(b'x'*1201) is None and a.stats['invalid']==1
 
 def test_direct_udp_metadata_matches():
-    recv=Receiver('127.0.0.1',0,robot_id=1).start();sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
+    recv=Receiver('127.0.0.1',0,robot_id=1,trace_frames=True).start();sock=socket.socket(socket.AF_INET,socket.SOCK_DGRAM)
     try:
         m=metadata();data=b'jpeg'*3000
         for p in packetize(data,m):sock.sendto(p,recv.sock.getsockname())
         end=time.monotonic()+2
         while not recv.get() and time.monotonic()<end:time.sleep(.01)
         got=recv.get();assert got and got[0]['frame_id']==1 and got[0]['x']==1.25 and got[1]==data
+        assert recv.completed_frames==[(m['stream_id'],1)]
     finally:sock.close();recv.close()
 
 def test_udp_relay_preserves_jpeg_and_metadata():

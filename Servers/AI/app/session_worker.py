@@ -99,7 +99,7 @@ def main():
                     if path.startswith('udp://'):
                         from urllib.parse import urlparse
                         from strawberry_transport.receiver import Receiver
-                        url=urlparse(path);receiver=Receiver(url.hostname or '0.0.0.0',url.port or 5101,robot_id=str(config['robot_id']).removeprefix('mate')).start();seen=None;stream=None;last=time.monotonic()
+                        url=urlparse(path);receiver=Receiver(url.hostname or '0.0.0.0',url.port or 5101,robot_id=str(config['robot_id']).removeprefix('mate'),trace_frames=os.getenv('STRAWBERRY_TRACE_FRAMES')=='1').start();seen=None;stream=None;last=time.monotonic()
                         while not read_stop.is_set():
                             got=receiver.get()
                             if not got or (got[0]['stream_id'],got[0]['frame_id'])==seen:
@@ -128,7 +128,7 @@ def main():
                 except Exception as exc:latest['error']=repr(exc)
                 finally:
                     if receiver:
-                        receiver.close();metrics.update(receiver_stats=dict(receiver.assembler.stats))
+                        receiver.close();metrics.update(receiver_stats=dict(receiver.assembler.stats),reassembled_frames=receiver.completed_frames)
                     if cap:cap.release()
                     latest['done']=True
             source=threading.Thread(target=read,daemon=True);source.start();status('ready',input='running',session_id=sid)
@@ -146,7 +146,7 @@ def main():
                         with disp.spool.lock:
                             jobs=dict(disp.spool.db.execute('SELECT state,count(*) FROM jobs GROUP BY state').fetchall())
                             finalized=disp.spool.db.execute('SELECT count(*) FROM final_results').fetchone()[0]
-                        row={'session_id':sid,'frame_id':fid,'objects':result['objects'],'previews':previews,'jobs':jobs,'finalized_count':finalized}
+                        row={'session_id':sid,'frame_id':fid,'objects':result['objects'],'previews':previews,'jobs':jobs,'finalized_count':finalized,'frame_metadata':meta}
                         encoded=json.dumps(row,ensure_ascii=False,default=str).encode()
                         atomic_write(out/'preview.json',encoded)
                         with (out/'frames_ai.jsonl').open('ab') as journal:journal.write(encoded+b'\n')
@@ -177,7 +177,7 @@ def main():
                     if summary.get('incomplete') or summary.get('failed') or summary.get('recovery_problems'):problems.append(str(summary))
                 except Exception as exc:problems.append('dispatcher: '+repr(exc))
             if not frames and not stop.is_set() and not error:error='input_no_frames'
-            session_status('FAILED' if error or problems else 'COMPLETED',error=error,problems=problems,processed_frames=frames,received_frames=len(received_ids),**metrics)
+            session_status('FAILED' if error or problems else 'COMPLETED',error=error,problems=problems,processed_frames=frames,received_frames=len(received_ids),receiver_stats=metrics.get('receiver_stats',{}))
             atomic_write(out/'transport_metrics.json',json.dumps({'received_frame_ids':received_ids,'processed_frame_ids':processed_ids,'arrival_monotonic':arrival_times,'processing_monotonic':processing_times,**metrics}).encode())
             with lock:
                 active.update(thread=None,stop=None,session=None)

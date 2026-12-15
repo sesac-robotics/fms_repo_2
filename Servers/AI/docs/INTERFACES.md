@@ -27,3 +27,5 @@ GPU 고정 입력의 검출·추적·crop·확정 분류 및 SQLite 조회가 �
 ## 동적 검사 세션
 
 입력 미설정 상태로 서버를 시작하면 GPU 모델을 한 번 준비한 뒤 대기한다. `POST /strawberry/session/start`의 JSON은 `robot_id`, `input` 필수, `session_id`(선택, 16진수와 하이픈), `task_id`, `location_id`를 받는다. 응답의 session_id로 `GET /strawberry/sessions/run_{session_id}/results`를 조회한다. 단일 활성 세션만 허용한다. `POST /strawberry/session/stop`은 비동기 종료를 요청하며 COMPLETED가 기록될 때까지 세션 상태를 조회해야 한다. 정상 종료 시 추적 객체 확정 및 SQLite 검사 큐를 마무리한다. 기본 파일·MJPEG·UDP 입력을 지원하며 검증 범위는 VALIDATION.md를 따른다. `STRAWBERRY_INPUT`을 미리 설정한 기존 실행은 이전 워커를 사용하며 동적 세션 모드는 `STRAWBERRY_DYNAMIC_SESSIONS=1`로 명시할 수 있다.
+
+mate3 bringup 설정은 `ROS_DOMAIN_ID=13`; 송신기를 같은 ROS 도메인으로 실행해야 `/mate3/robot_pose`를 수신한다. 예: `python3 -m strawberry_transport.sender --robot-id 3 --host FM_IP --device /dev/v4l/by-id/usb-Generic_USB2.0_PC_CAMERA-video-index0 --fps 30 --packet-interval-us 100 --active`. 조각 간격은 선택 설정이며 다른 네트워크에서 재측정해야 한다. 정확한 송수신 ID 감사가 필요할 때 송신기 `--frame-log PATH`와 AI `STRAWBERRY_TRACE_FRAMES=1`을 시험에 사용한다.
