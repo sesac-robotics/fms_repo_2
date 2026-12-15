@@ -65,10 +65,9 @@ def _frange(a, b, d):
 
 
 def load(map_dir: str | None = None):
-    """로봇 Nav2 가 쓰는 지도 (MAP_DIR/mate2_clean.yaml, 로봇 ~/mateN/maps 와 같은 파일) → MapFit. 없으면 None (검사 안 함)
-    final_map.pgm 은 벽이 더 두꺼워 실제로 되는 모퉁이(R6 동쪽)도 안 된다고 나와서 안 씀"""
-    d = Path(map_dir or os.environ.get("MAP_DIR") or Path(__file__).resolve().parents[2] / "Shared/Config/final_map")
-    for name in (os.environ.get("FM_NAV_MAP", "mate2_clean.yaml"),):
+    """로봇 Nav2 가 쓰는 지도 (MAP_DIR/map_farm_1cm.yaml = 로봇 config/maps 와 같은 확정 지도, 12-15) → MapFit. 없으면 None (검사 안 함)"""
+    d = Path(map_dir or os.environ.get("MAP_DIR") or Path(__file__).resolve().parent / "map")
+    for name in (os.environ.get("FM_NAV_MAP", "map_farm_1cm.yaml"),):
         if (d / name).exists():
             try:
                 return MapFit(d / name)

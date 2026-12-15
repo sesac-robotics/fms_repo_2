@@ -8,7 +8,7 @@ import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
-DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parents[2] / "Shared/Config/final_map/course_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
+DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parent / "map/course_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
 
 
 @dataclass
