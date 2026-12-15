@@ -77,6 +77,11 @@ DEFAULT_CFG = dict(
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
                                   #   → 접근 노드까지 Nav2 (지금 방향 그대로, 10cm 안이면 생략). false = 예전 (짧게 직진 → Nav2)
+    bay_nav_near_keep=0.15,       # 칸 앞 Nav2: 목표가 15cm 안이면 지금 방향 쪽으로 (12-15, 돌아 나가지 않게)
+    bay_nav_done_xy=0.05,         # 칸 앞 Nav2: 5cm · 20° 안에 0.5초 있으면 끝 → 정렬 · 도킹이 맞춤 (12-15, 40초 꼼지락)
+    bay_nav_done_yaw=20.0,
+    bay_flip_on_block=True,       # 도킹이 '옆 칸 로봇 → 이 방향에서는 못 돎' 으로 실패하면 다음 DOCK_IN 은 반대 방향으로 칸 앞에 섬 (12-15)
+    bay_block_ttl=600.0,          # 그 기억 유지 (s)
     undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
                                   #   came = 들어올 때 접근 노드 바로 앞 노드 쪽 (모르면 그래프 aisles 입구 쪽) / none = 예전 (도킹 노드 기본)
 )
@@ -265,16 +270,17 @@ def undock_heading(cfg, approach, came_from=None):
     return math.degrees(math.atan2(by - ay, bx - ax))
 
 
-def plan(cmd, cfg, bays, last_node, came_from=None):
+def plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
     """MoveCommand → (구간 목록(raw), 보고 표시). 보고 표시[i] = 그 구간이 DONE 일 때 보낼 (state, node, message) 또는 None.
     nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through). came_from = DOCK_OUT 칸에 들어올 때 접근 노드 앞 노드"""
-    raw, marks = _plan(cmd, cfg, bays, last_node, came_from)
+    raw, marks = _plan(cmd, cfg, bays, last_node, came_from, flip)
     if cfg.get('nav_through'):
         raw, marks = merge_through(raw, marks)
     return raw, marks
 
 
-def _plan(cmd, cfg, bays, last_node, came_from=None):
+def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
+    """flip (12-15): DOCK_IN 칸 앞에 이 지도 방향(도)으로 서기 (지난번 반대쪽에서 옆 칸 로봇 때문에 못 돌았을 때)"""
     n = len(cmd.nodes)
     if cmd.type == STOP:
         return [], []
@@ -388,13 +394,24 @@ def _plan(cmd, cfg, bays, last_node, came_from=None):
             specs = core.expand_bays([dict(type='bay', bay=bay, stage=stage, nav_timeout=cfg['nav_timeout'],
                                            dock_timeout=cfg['dock_timeout'])], bays)
             nav_spec, rest = specs[0], specs[1:]
+            axis_deg = nav_spec.get('axis')
+            nav_spec['done_xy'] = float(cfg['bay_nav_done_xy'])
+            nav_spec['done_yaw'] = float(cfg['bay_nav_done_yaw'])
+            if flip is not None and axis_deg is not None:
+                nav_spec.pop('axis')
+                nav_spec['yaw'] = round(float(flip), 2)
+            else:
+                nav_spec['near_keep'] = float(cfg['bay_nav_near_keep'])
             if merged:                              # 칸 앞 nav 가 끝나면 접근 노드를 지난 것으로 보고
                 nav_spec['name'] = f'{bay} 앞 ({merged} 옆)'
             raw.append(nav_spec)
             marks.append((PASSED, merged, '') if merged else None)
-            if cfg['bay_align'] and nav_spec.get('axis') is not None:
+            if cfg['bay_align'] and axis_deg is not None:
                 # 통로 방향(axis 두 방향 중 Nav2 가 실제로 선 쪽)으로 정렬 — 방향은 실행 때 정함 (align yaw='axis')
-                raw.append(dict(type='align', name=f'{bay} 앞 정렬', yaw=round(float(nav_spec['axis']), 2), tol=3, either=True))
+                if flip is not None:
+                    raw.append(dict(type='align', name=f'{bay} 앞 정렬 (반대쪽)', yaw=round(float(flip), 2), tol=3))
+                else:
+                    raw.append(dict(type='align', name=f'{bay} 앞 정렬', yaw=round(float(nav_spec['axis']), 2), tol=3, either=True))
                 marks.append(None)
             add(rest, (DONE, cmd.nodes[-1], ''))
         elif cfg['unknown_slot'] != 'approach_only':
@@ -442,6 +459,8 @@ class MoveRunner:
         self.via_sent = {}         # 구간 번호 → 보낸 경유 PASSED 수 (through nav)
         self.last_node = None
         self.came_from = {}           # 칸 → 들어올 때 접근 노드 바로 앞 노드 (DOCK_OUT 때 그쪽을 보고 나옴, 12-14)
+        self.bay_block = {}           # 칸 → (못 돈 방향 지도 도, 시각): 옆 칸 로봇 때문에 그 방향으로는 도킹 못 함 (12-15)
+        self.now = 0.0
         self.events = []
         self.history = []          # (cmd_no, 결과) — 기록용
 
@@ -468,7 +487,13 @@ class MoveRunner:
                     io.log(f'지금 노드 = {nm} (그래프에서 가장 가까움, {d * 100:.0f}cm)')
         err = None
         try:
-            raw, marks = plan(cmd, self.cfg, self.bays, self.last_node, self.came_from.get(cmd.slot_id))
+            flip = None
+            if cmd.type == DOCK_IN and self.cfg.get('bay_flip_on_block'):
+                b = self.bay_block.get(cmd.slot_id or cmd.nodes[-1])
+                if b is not None and now - b[1] <= float(self.cfg['bay_block_ttl']):
+                    flip = (b[0] + 180.0 + 180.0) % 360.0 - 180.0
+                    io.log(f'move_cmd {cmd.describe()}: 지난번 {b[0]:+.0f}° 방향은 옆 칸 로봇 때문에 못 돎 → 반대 {flip:+.0f}° 로 칸 앞에 섬')
+            raw, marks = plan(cmd, self.cfg, self.bays, self.last_node, self.came_from.get(cmd.slot_id), flip)
             segs = core.build_segments(raw, self.bays) if raw else []
         except ValueError as e:
             err, raw, segs, marks = e, [], [], []
@@ -523,6 +548,10 @@ class MoveRunner:
                 self._emit(state, node, msg)
             elif result == core.FAIL:
                 self._emit(FAILED, self.last_node or '', f'{kind} {name}: {note}')
+                if kind == 'dock' and '이 방향에서는 못 돎' in (note or '') and self.cmd.type == DOCK_IN:
+                    self._remember_block(io, now)
+            if result == core.DONE and kind == 'dock' and self.cmd.type == DOCK_IN:
+                self.bay_block.pop(self.cmd.slot_id or self.cmd.nodes[-1], None)
         cur = self.mission.cur
         if cur is not None and cur.kind == 'nav':
             self._via(cur, getattr(cur, 'passed', 0))
@@ -530,6 +559,18 @@ class MoveRunner:
             self.history.append((self.cmd.cmd_no, r))
             self.mission = None
         return r
+
+    def _remember_block(self, io, now):
+        """칸 앞에서 못 돈 방향 = 그 칸 통로 방향(axis 두 쪽) 중 지금 로봇 방향에 가까운 쪽"""
+        slot = self.cmd.slot_id or self.cmd.nodes[-1]
+        pose = io.pose()
+        if pose is None or not self.bays or slot not in self.bays:
+            return
+        ax = math.radians(math.degrees(self.bays[slot][2]) + 90.0)
+        if abs(core.wrap(ax - pose[2])) > math.pi / 2:
+            ax = core.wrap(ax + math.pi)
+        self.bay_block[slot] = (round(math.degrees(ax), 1), now)
+        io.log(f'{slot}: {math.degrees(ax):+.0f}° 방향으로는 옆 칸 로봇 때문에 못 돎 → 다음 DOCK_IN 은 반대쪽에서')
 
     def _via(self, seg, upto):
         """through nav 의 경유 노드 PASSED (upto 개까지, None = 전부)"""

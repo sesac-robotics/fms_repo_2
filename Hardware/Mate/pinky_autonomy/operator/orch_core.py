@@ -91,8 +91,13 @@ class NavSeg(Segment):
     # yaw_keep (12-11): 목표 방향 = 지금 방향 (좁은 통로에서 나온 뒤 통로를 따라 그대로). skip_within: 이미 이 거리(m) 안이면 바로 DONE
     # through (12-11): NavigateThroughPoses. via = [{name, x, y, yaw(도)}, …] 경유 지점 (멈추지 않고 지나감) → 마지막 (x, y, yaw) 에 섬
     #   passed = 지난 경유 지점 수 (Nav2 피드백의 남은 지점 수로 셈, 성공하면 전부)
+    # near_keep (12-15): axis 일 때 목표가 이 거리(m) 안이면 '목표 쪽' 대신 '지금 방향에 가까운 쪽' (칸 앞에서 몇 cm 지나쳐 다시 갈 때
+    #   반대 방향을 목표로 줘서 Nav2 가 통로 끝까지 가서 돌아오던 것, 12-15 mate2 1-3 재전송 58초)
+    # done_xy · done_yaw (12-15): Nav2 가 목표 done_xy(m) · done_yaw(도) 안에 done_hold 초 있으면 취소하고 DONE (뒤 정렬 구간이 마저 맞춤).
+    #   제자리 회전이 없는 Nav2 는 도착 각도 허용(12.6°)을 맞추려고 앞뒤로 조금씩 40초 넘게 움직였음 (12-15 mate2 1-3, 72° → 77°)
     DEFAULTS = dict(x=REQ, y=REQ, yaw=None, axis=None, timeout=120.0, clear_costmaps=True, server_wait=5.0,
-                    yaw_keep=False, skip_within=0.0, through=False, via=None)
+                    yaw_keep=False, skip_within=0.0, through=False, via=None,
+                    near_keep=0.0, done_xy=0.0, done_yaw=0.0, done_hold=0.5)
 
     def start(self, io, now):
         super().start(io, now)
@@ -113,9 +118,14 @@ class NavSeg(Segment):
         if self.p['axis'] is not None:
             a = math.radians(float(self.p['axis']))
             pose = io.pose()
-            if pose is not None and (x - pose[0]) * math.cos(a) + (y - pose[1]) * math.sin(a) < 0:
+            if (pose is not None and float(self.p['near_keep']) > 0
+                    and math.hypot(x - pose[0], y - pose[1]) <= float(self.p['near_keep'])):
+                if abs(wrap(a - pose[2])) > math.pi / 2:          # 가까우면 지금 방향에 가까운 쪽 (돌아 나가지 않게)
+                    a = wrap(a + math.pi)
+            elif pose is not None and (x - pose[0]) * math.cos(a) + (y - pose[1]) * math.sin(a) < 0:
                 a = wrap(a + math.pi)
             self.p['yaw'] = round(math.degrees(a), 2)
+        self.near_t = None
         self.goal = (x, y, math.radians(float(self.p['yaw'])))
         if self.p['clear_costmaps']:
             io.clear_costmaps()            # 앞 구간(비전 등)에서 찍힌 벽·장애물 지우기
@@ -161,6 +171,21 @@ class NavSeg(Segment):
                 io.nav_cancel()
                 self.note = f'시간 초과 {p["timeout"]:.0f}s → 취소'
                 return FAIL
+            if float(p['done_xy']) > 0 and not p['through']:
+                pose = io.pose()
+                ok = False
+                if pose is not None:
+                    dxy = math.hypot(pose[0] - self.goal[0], pose[1] - self.goal[1])
+                    dyaw = abs(math.degrees(wrap(pose[2] - self.goal[2])))
+                    ok = dxy <= float(p['done_xy']) and dyaw <= float(p['done_yaw'])
+                if not ok:
+                    self.near_t = None
+                elif self.near_t is None:
+                    self.near_t = now
+                elif now - self.near_t >= float(p['done_hold']):
+                    io.nav_cancel()
+                    self.note = f'가까이 와서 끝 (오차 {dxy * 100:.1f}cm, yaw {dyaw:.0f}° — 뒤 구간이 맞춤)'
+                    return DONE
             return RUNNING
         if r == 'REJECTED' and not getattr(self, 'retried', False) and now - self.t_phase < 3.0:
             # 앞 목표가 다른 액션(가서 서기 ↔ 지나가기)이었으면 취소가 끝나기 전에 와서 거절될 수 있음 → 0.3초 뒤 한 번 더

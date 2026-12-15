@@ -131,6 +131,10 @@ class Dock(Node):
         self.undock = False            # 지금 도킹이 나오기인지
         self.track = None              # 도킹 중 따라가는 칸 입구 가운데 (라이다 좌표, 움직임만큼 옮겨 둠)
         self.n_rej = {'jump': 0, 'map': 0}
+        # 옆 칸 로봇 (12-15): 이웃 칸 입구 밖으로 점이 찍히면 '로봇이 서 있음' 으로 보고 몸 크기 상자를 막힌 곳으로 넣음
+        self.nb_occ = {}               # 칸 이름 → 처음 본 점 수 (이번 도킹 동안 유지: 몸이 가려도 있다고 봄)
+        self.nb_box = None             # 상자 테두리 점 (인식 좌표 = 라이다 + offset), body_points 에 더함
+        self.rot_hold = None           # (시각, yaw) 회전 명령인데 안 돌고 있는지 (막힘) 보는 기준
         self.hint = None               # 지정 칸 (입구 x, y, 열린 방향 x, y) 라이다(dock) 좌표, 정지 상태에서만
         self.blocked = None            # 지정 칸 자리는 찾았는데 차 있으면 그 이유
         self.hidden = None             # 지정 칸 자리는 찾았는데 뒤판이 덜 보이면 (점 수·폭)
@@ -399,6 +403,7 @@ class Dock(Node):
             self.step(now)
             return
         self.res, self.segs = res, segs
+        self.nb_update(res)
         if res:
             yaw = wrap(res.yaw_err - math.radians(self.args.yaw_bias))
             # lat_bias: 로봇 몸체가 대상 가운데에 있을 때 라이다가 읽는 lat (라이다가 몸체 중심에서 벗어난 만큼)
@@ -527,6 +532,7 @@ class Dock(Node):
         self.laned, self.lane, self.lane_start, self.lane_why = False, None, None, ''
         self.track = self.res.apex if self.res is not None else None
         self.n_rej = {'jump': 0, 'map': 0}
+        self.nb_occ, self.rot_hold = {}, None
         self.undock = self.out_req
         self.out_req = False
         os.makedirs(self.trace_dir, exist_ok=True)
@@ -722,6 +728,9 @@ class Dock(Node):
 
         lin = max(-V_CAP, min(V_CAP, -v))      # 가상 전진 = 실제 후진
         ang = max(-W_CAP, min(W_CAP, w))
+        why = self.rot_stall(now, lin, ang, y)
+        if why:
+            return self.finish('FAIL', why)
         if self.corr:
             why = self.corridor_guard(lin, ang)
             if why:
@@ -750,7 +759,65 @@ class Dock(Node):
         a = amin + np.arange(len(r)) * inc + math.radians(self.args.offset) - math.radians(self.args.yaw_bias)
         ok = np.isfinite(r) & (r > 0.05)
         # 몸 가운데가 대상 축 위일 때 라이다가 lat_bias 로 읽음 → 몸 가운데 줄 = 라이다 y 로 lat_bias (lat + 쪽 = 라이다 −y)
-        return r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]) - self.args.lat_bias / 100.0
+        x, y = r[ok] * np.cos(a[ok]), r[ok] * np.sin(a[ok]) - self.args.lat_bias / 100.0
+        if self.nb_box is not None and len(self.nb_box):
+            # 옆 칸 로봇 상자 (인식 좌표) → 몸 좌표: yaw_bias 만큼 돌리고 lat_bias 빼기 (스캔 점과 같게)
+            yb = math.radians(self.args.yaw_bias)
+            c, s_ = math.cos(yb), math.sin(yb)
+            bx, by = self.nb_box[:, 0], self.nb_box[:, 1]
+            x = np.concatenate([x, c * bx + s_ * by])
+            y = np.concatenate([y, -s_ * bx + c * by - self.args.lat_bias / 100.0])
+        return x, y
+
+    def nb_update(self, res):
+        """옆 칸 로봇 (12-15, mate2 1-3 도킹 중 1-2 의 mate1 을 침): 라이다 높이에서 서 있는 로봇은 라이다 머리 · 바퀴 몇 점만 보여
+        돌 여유 계산(sweep_clear · 비켜서기)이 그 몸을 모름. → 지정 칸 둘레(nb_radius 안, 맞은편 줄 포함) 칸마다
+        입구 밖 nb_out 까지 · 칸 폭 안에 점이 nb_pts 개 넘게 있으면 '로봇 있음' 으로 보고, 칸 입구에서 nb_out 까지
+        로봇 폭(±nb_half) 상자를 막힌 곳으로 넣음 (025 의 '다른 로봇 = 보수적 상자' 와 같은 생각).
+        칸 위치는 지금 인식한 지정 칸 + 지도(bays) 의 칸 사이 상대 위치 (AMCL 안 씀). 한 번 보면 이번 도킹 동안 유지"""
+        a_ = self.args
+        bays = getattr(self.bay, 'bays', None) or {}
+        if (a_.nb_out <= 0 or self.bay is None or getattr(self.bay, 'bay_id', None) not in bays or res is None
+                or self.scan is None):
+            if res is not None or self.state in ('IDLE', 'DONE', 'FAIL', 'WAIT'):
+                self.nb_box = None if self.state in ('IDLE', 'DONE', 'FAIL', 'WAIT') else self.nb_box
+            return
+        tx, ty, tyaw = bays[self.bay.bay_id]
+        nx, ny = -math.cos(res.yaw_err), -math.sin(res.yaw_err)          # 지정 칸 열린 방향 (인식 좌표)
+        rho = math.atan2(ny, nx) - tyaw                                  # 지도 → 인식 좌표 회전
+        cr, sr = math.cos(rho), math.sin(rho)
+        ax, ay = res.apex
+        rng, amin, inc = self.scan
+        r = np.asarray(rng, dtype=np.float64)
+        ang = amin + np.arange(len(r)) * inc + math.radians(a_.offset)
+        ok = np.isfinite(r) & (r > 0.05)
+        px, py = r[ok] * np.cos(ang[ok]), r[ok] * np.sin(ang[ok])
+        out, half = a_.nb_out / 100.0, a_.nb_half / 100.0
+        boxes = []
+        for name, (bx, by, byaw) in bays.items():
+            if name == self.bay.bay_id:
+                continue
+            dx, dy = bx - tx, by - ty
+            if math.hypot(dx, dy) > a_.nb_radius / 100.0:
+                continue
+            ex, ey = ax + cr * dx - sr * dy, ay + sr * dx + cr * dy     # 그 칸 입구 가운데 (인식 좌표)
+            oa = byaw + rho
+            ox, oy = math.cos(oa), math.sin(oa)                         # 그 칸 열린 방향
+            ux, uy = -oy, ox
+            if name not in self.nb_occ:
+                t = (px - ex) * ox + (py - ey) * oy
+                s_ = (px - ex) * ux + (py - ey) * uy
+                # 찾는 곳은 상자보다 좁게: 칸 가운데 ±5cm, 입구 밖 3cm 부터 (칸막이 앞 모서리 · 지도 칸 위치 1~2cm 오차로
+                # 칸막이 점을 로봇으로 보지 않게). 서 있는 로봇의 라이다 머리는 입구 밖 약 3~10cm, 가운데
+                n = int(((np.abs(s_) < 0.05) & (t > 0.03) & (t < out + 0.01)).sum())
+                if n >= a_.nb_pts:
+                    self.nb_occ[name] = n
+                    print(f'  [run {self.run_no:02d}] 옆 칸 {name} 에 로봇 있음 (입구 밖 점 {n}개) → 몸 크기 상자로 막힌 곳 처리')
+            if name in self.nb_occ:
+                ts = np.r_[np.full(15, -0.02), np.linspace(-0.02, out, 30), np.full(15, out), np.linspace(-0.02, out, 30)]
+                ss = np.r_[np.linspace(-half, half, 15), np.full(30, half), np.linspace(-half, half, 15), np.full(30, -half)]
+                boxes.append(np.c_[ex + ts * ox + ss * ux, ey + ts * oy + ss * uy])
+        self.nb_box = np.vstack(boxes) if boxes else None
 
     def lane_min(self, forward, half=0.065):
         """로봇이 앞(forward)/뒤로 곧게 갈 때 지나갈 길 안 가장 가까운 물체까지 라이다 x 거리 [m].
@@ -761,6 +828,19 @@ class Dock(Node):
         hw = np.where((x > 0.06) & (not forward), 0.05, half)
         sel = (np.abs(yy) < hw) & ((x < 0) if forward else (x > 0))
         return float(np.abs(x[sel]).min()) if sel.any() else float('inf')
+
+    def rot_stall(self, now, lin, ang, y):
+        """제자리 회전 명령인데 라이다로 본 방향이 rot_stall_s 초 동안 2° 도 안 바뀜 = 무언가에 막혀 밀고 있음 → FAIL
+        (12-15 run 11: 비켜서기 틀기 중 옆 칸 mate1 에 닿아 0.15rad/s 명령으로 3초 넘게 74° 에서 멈춰 있었음)"""
+        if self.args.rot_stall_s <= 0 or abs(ang) < 0.1 or abs(lin) > 0.005:
+            self.rot_hold = None
+            return None
+        if self.rot_hold is None or abs(wrap(y - self.rot_hold[1])) > math.radians(2.0):
+            self.rot_hold = (now, y)
+            return None
+        if now - self.rot_hold[0] > self.args.rot_stall_s:
+            return f'회전 명령에도 안 돎 ({now - self.rot_hold[0]:.1f}s, 무언가에 막힘)'
+        return None
 
     def corridor_guard(self, lin, ang):
         """복도 모드 안전 감시: 앞으로 갈 때 앞 길, 복도 따라 뒤로 갈 때 뒤 길, 제자리 회전 때 쓸고 갈 곳"""
@@ -910,6 +990,8 @@ class Dock(Node):
         if cl < 0.006:
             # 어느 쪽으로, 앞뒤 어디서 돌아도 바구니·로봇 앞이 0.6cm 안으로 스침 → 돌기 시작했다 중간에 멈추지 말고 지금 멈춤 (12-04 run 34)
             extra = f'. 비켜서기: {self.lane_why}' if self.lane_why else ''
+            if self.nb_occ:
+                extra += f'. 옆 칸 {", ".join(sorted(self.nb_occ))} 에 로봇 → 이 방향에서는 못 돎 (반대쪽에서 들어오거나 그 로봇이 빠진 뒤)'
             self.finish('FAIL', f'회전할 공간 없음 (가장 넓은 쪽 여유 {cl * 100:.1f}cm){extra}. 복도 가운데·장애물에서 떨어진 곳에서 다시')
             return
         if sh != 0.0 and self.odom is not None:
@@ -1072,6 +1154,13 @@ def build_args(argv=None, default_target=None):
                     help='도킹 중 칸 위치가 한 프레임에 이 거리(cm) 넘게 튀면 그 인식을 버림 (옆 칸·오인식). 0 = 안 함')
     ap.add_argument('--track-map', type=float, default=9.0,
                     help='지정 칸: 도킹 중 인식한 칸 입구가 지도 칸 위치에서 이 거리(cm) 넘게 멀면 버림 (칸 간격 14.5). 0 = 안 함')
+    ap.add_argument('--nb-out', type=float, default=12.0,
+                    help='옆 칸 로봇 상자: 칸 입구에서 통로로 튀어나온 길이 (cm, 칸 도킹한 로봇 실측 약 11.8). 0 = 끔 (12-15)')
+    ap.add_argument('--nb-half', type=float, default=6.5, help='옆 칸 로봇 상자 반폭 (cm, 몸 5.6 + 칸 안 치우침)')
+    ap.add_argument('--nb-pts', type=int, default=3, help='옆 칸 입구 밖 점이 이만큼 있으면 로봇 있음')
+    ap.add_argument('--nb-radius', type=float, default=40.0, help='지정 칸에서 이 거리(cm) 안 칸만 봄 (이웃 · 맞은편)')
+    ap.add_argument('--rot-stall-s', type=float, default=1.5,
+                    help='제자리 회전 명령인데 이 시간(s) 동안 2° 도 안 돌면 FAIL (막힘). 0 = 끔 (12-15)')
     ap.add_argument('--lane-margin', type=float, default=2.0, help='비켜선 뒤 목표 회전 여유 (cm). 가장 작게 비켜서 이 여유가 되는 곳')
     ap.add_argument('--ns', default='', help='로봇 이름표 (예: mate4 → /mate4/scan, /mate4/odom, /mate4/cmd_vel, /mate4/tf). 기본 없음')
     ap.add_argument('--bay-id', default='', help='지정 칸 이름 (bays.yaml, 예: S4). 칸(--target bay)만. 지도 위치(TF)로 그 칸만 고름')

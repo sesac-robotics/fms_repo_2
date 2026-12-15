@@ -542,5 +542,59 @@ ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['CA2', 'C2'], 'C2'))])
 expect('mate2 C2 실제 자리 → 정렬 → V 앞(라이다–꼭짓점 48cm) → cdock 도킹 DONE', short(ev)[-1] == ('DONE', 1, 'C2')
        and io.dock_topics == {'cdock'} and abs(io.x - 2.29) < 0.005 and abs(io.y - (ch['ty'] - 0.278)) < 0.01, (short(ev), io.dock_topics, round(io.x, 3), round(io.y, 3)))
 
+
+print('29) 칸 앞 Nav2: 목표가 15cm 안이면 지금 방향 쪽으로 (12-15 mate2 1-3: 5cm 지나쳐 선 뒤 재전송 → 반대로 돌아 나가 58초)')
+st = core.bay_stage(bays3, '1-3', float(cfg3['bay_stage']))
+for yawd, want in ((-90, -90), (90, 90)):
+    r, io = new3(st[0] - 0.003, st[1] - 0.05, yawd)
+    ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['W3', '1-3'], '1-3'))])
+    sent = [l for l in io.logs if '1-3 앞' in l and '목표 전송' in l]
+    expect(f'칸 앞 5cm 남쪽 · {yawd:+d}° → Nav2 목표 yaw {want:+d}° (돌아 나가지 않음)', sent and f'yaw={want}°' in sent[0] and short(ev)[-1] == ('DONE', 1, '1-3'), sent[:1])
+r, io = new3(st[0], st[1] - 0.40, -90)            # 멀리서는 예전처럼 '목표 쪽'
+ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['W3', '1-3'], '1-3'))])
+sent = [l for l in io.logs if '1-3 앞' in l and '목표 전송' in l]
+expect('40cm 남쪽 · -90° → 예전처럼 목표 쪽 +90°', sent and 'yaw=90°' in sent[0], sent[:1])
+
+print('30) Nav2 가 목표 5cm · 20° 안에 0.5초 있으면 취소하고 끝 (40초 꼼지락 방지)')
+io = FakeIO(); io.x, io.y, io.yaw = 0.0, 0.0, math.radians(75)
+sg = core.build_segments([dict(type='nav', x=0.30, y=0.0, yaw=90, done_xy=0.05, done_yaw=20)])[0]
+sg.start(io, 0.0); io.t = 0.0
+while (rr := sg.tick(io, io.t)) == core.RUNNING and io.t < 30:
+    io.step()
+    if io.nav_active() and math.hypot(io.x - 0.30, io.y) < 0.002:
+        io.goal_t = 1e9                              # 가짜 Nav2: 자리는 왔는데 각도를 못 맞춰 안 끝남
+expect('DONE (취소 1번, 각도 15° 남음)', rr == core.DONE and io.cancels == 1 and '가까이 와서 끝' in sg.note, (rr, io.cancels, sg.note))
+io = FakeIO(); io.x, io.y, io.yaw = 0.0, 0.0, math.radians(60)
+sg = core.build_segments([dict(type='nav', x=0.30, y=0.0, yaw=90, done_xy=0.05, done_yaw=20, timeout=8)])[0]
+sg.start(io, 0.0); io.t = 0.0
+while (rr := sg.tick(io, io.t)) == core.RUNNING and io.t < 30:
+    io.step()
+    if io.nav_active() and math.hypot(io.x - 0.30, io.y) < 0.002:
+        io.goal_t = 1e9
+expect('30° 틀어져 있으면 끝내지 않음 (시간 초과)', rr == core.FAIL and '시간 초과' in sg.note, (rr, sg.note))
+
+print('31) 도킹이 "옆 칸 로봇 → 이 방향에서는 못 돎" 으로 실패 → 다음 DOCK_IN 은 반대 방향으로 칸 앞에 섬')
+class BlockIO(FakeIO):
+    def __init__(self):
+        super().__init__(dock_result='FAIL')
+        self.d_msg = ''
+    def dock_status(self, topic='dock'):
+        m = self.d_msg if self.d_state == 'FAIL' else ''
+        return f'{self.d_state} req={self.d_req} run=- bay={self.d_bay} dist=- lat=- yaw=- | {m}', 0.0
+io = BlockIO(); io.x, io.y, io.yaw = G3['W2'][0], G3['W2'][1], math.radians(-90)
+io.d_msg = '[1-3] 회전할 공간 없음 (가장 넓은 쪽 여유 -4.5cm). 옆 칸 1-2 에 로봇 → 이 방향에서는 못 돎 (반대쪽에서 들어오거나 그 로봇이 빠진 뒤)'
+r = mc.MoveRunner(cfg3, bays3, robot_id=4)
+ev = run(r, io, [(0, CG(1, mc.DOCK_IN, ['W3', '1-3'], '1-3'))])
+expect('첫 번째 FAILED, 막힌 방향 -90° 기억', short(ev)[-1][0] == 'FAILED' and r.bay_block.get('1-3', (None,))[0] == -90.0, (short(ev), r.bay_block))
+io.dock_result = 'DONE'; io.d_state = 'IDLE'; n0 = len(io.logs)
+ev = run(r, io, [(io.t, CG(2, mc.DOCK_IN, ['W3', '1-3'], '1-3'))], until=io.t + 120)
+logs = io.logs[n0:]
+sent = [l for l in logs if '1-3 앞' in l and '목표 전송' in l]
+expect('두 번째: 반대 +90° 로 칸 앞 → 정렬(반대쪽) → DONE, 기억 지움', any('반대 +90°' in l for l in logs) and sent and 'yaw=90°' in sent[0]
+       and short(ev)[-1] == ('DONE', 2, '1-3') and '1-3' not in r.bay_block, (sent[:1], short(ev)[-2:], r.bay_block))
+raw, _ = mc.plan(CG(3, mc.DOCK_IN, ['W3', '1-3'], '1-3'), cfg3, bays3, None, None, 90.0)
+al = [x for x in raw if x['type'] == 'align'][0]
+expect('plan flip: nav yaw 90 (axis 없음), align yaw 90 either 없음', raw[0].get('yaw') == 90.0 and 'axis' not in raw[0] and al['yaw'] == 90.0 and not al.get('either'), (raw[0], al))
+
 print('\n결과: ' + ('모두 통과' if fails == 0 else f'{fails}개 실패'))
 sys.exit(1 if fails else 0)
