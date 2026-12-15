@@ -8,7 +8,7 @@ Pinky Pro(ROS 2 Jazzy, 라즈베리파이 기반 소형 로봇)의 주행 · 도
 | [`vision/`](vision/) | 카메라 + YOLO11n-seg로 좁은 길(폭 22.5cm) 따라가기, 장애물 피하기. 데이터셋·학습·오프라인 시험·로봇 온보드 실행 | [vision/README.md](vision/README.md) |
 | [`dock/`](dock/) | 라이다로 후진 도킹: V자 스테이션 · 선반 · 충전소 V | [dock/DOCK_README.md](dock/DOCK_README.md) |
 | [`operator/`](operator/) | 오케스트레이터: 경로 파일대로 Nav2 이동 → 비전 주행 → 도킹을 한 구간씩 실행. FM 명령(move_cmd) 실행기 move_core · move_node, FM 없이 시험하는 fm_sim | [operator/README.md](operator/README.md) |
-| [`farmmate_mission/`](farmmate_mission/) | **로봇용 ROS 2 패키지** (ament_python): FM `/mateN/move_cmd` → Nav2 · 비전 · 라이다 도킹 → `/mateN/move_status`. `lib/` 는 `dock/` · `operator/` 원본 복사본 (`sync.sh`) | [farmmate_mission/README.md](farmmate_mission/README.md) |
+| [`farmmate_mission/`](farmmate_mission/) | **로봇용 ROS 2 패키지** (ament_python): FM `/mateN/move_cmd` → Nav2 · 비전 · 라이다 도킹 → `/mateN/move_status`. `core/` 는 `dock/` · `operator/` 원본 복사본 (`sync.sh`) | [farmmate_mission/README.md](farmmate_mission/README.md) |
 | [`nav2_bt/`](nav2_bt/) | Nav2 BT (제자리 회전 없음). 로봇 `~/nav2_bt_no_spin/` 에 복사. 지나가기 BT 는 경유 노드용으로 반경 0.15 (12-11) | [nav2_bt/README.md](nav2_bt/README.md) |
 
 **각 폴더 안에서 실행하세요.** 기록·데이터 경로(`runs/`, `dataset/`, `scans/`, `*_runs.csv`, `orch_runs.csv`)를 실행한 폴더 기준으로 찾습니다.
@@ -41,7 +41,7 @@ cd operator && python3 orchestrator.py route_dock.yaml --check
 ## 로봇에 올리기
 
 ```bash
-# 원본(dock/ · operator/)을 고쳤으면 먼저 패키지 lib/ 갱신
+# 원본(dock/ · operator/)을 고쳤으면 먼저 패키지 core/ 갱신
 bash farmmate_mission/sync.sh
 # 로봇: 워크스페이스에 링크(또는 복사) 후 빌드
 ln -s ~/fms_repo_2/Hardware/Mate/pinky_autonomy/farmmate_mission ~/mate4/src/farmmate_mission

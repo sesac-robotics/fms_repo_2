@@ -1,7 +1,7 @@
 """farmmate_mission 실행 입구 (ros2 run farmmate_mission <이름>) — 2026-12-09
 
-lib/ 안의 파일은 PC ~/pinky_pro (operator/ · dock/) 원본을 그대로 복사한 것 (sync.sh). 서로 'import orch_core' 처럼
-평평하게 부르므로 lib/ 를 sys.path 맨 앞에 넣고 실행한다. 원본 코드는 고치지 않음.
+core/ 안의 파일은 PC ~/pinky_pro (operator/ · dock/) 원본을 그대로 복사한 것 (sync.sh). 서로 'import orch_core' 처럼
+평평하게 부르므로 core/ 를 sys.path 맨 앞에 넣고 실행한다. 원본 코드는 고치지 않음.
 
   move_node     관제(FM) /<ns>/move_cmd 받아 주행·비전·도킹, /<ns>/move_status 보고
   dock_node     라이다 칸 도킹 (dock.py, 오케스트레이터·move_node 가 /<ns>/dock/… 로 요청)
@@ -16,7 +16,8 @@ import os
 import sys
 
 PKG = 'farmmate_mission'
-LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'lib')
+# 12-15: 폴더 이름 lib → core (저장소 .gitignore 의 lib/ 규칙에 걸려 git 에 안 올라가던 것)
+LIB = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'core')
 
 
 def _share():
