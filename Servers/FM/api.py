@@ -10,7 +10,7 @@ from fastapi.responses import JSONResponse, Response, StreamingResponse
 from manager import FmError, Manager
 
 
-def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
+def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> FastAPI:
     app = FastAPI(title="FarmMate FM")
 
     @app.exception_handler(FmError)
@@ -93,5 +93,29 @@ def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
                 idle += 0.05
 
         return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    @app.post('/strawberry/session/start')
+    def strawberry_start(payload: dict = Body(...)):
+        if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
+        try: return strawberry.start_session(payload)
+        except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+
+    @app.post('/strawberry/session/stop')
+    def strawberry_stop():
+        if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
+        try: return strawberry.stop_session()
+        except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+
+    @app.get('/strawberry/sessions')
+    def strawberry_sessions():
+        if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
+        try: return strawberry.sessions()
+        except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+
+    @app.get('/strawberry/sessions/{session}/results')
+    def strawberry_results(session: str, limit: int = 100, offset: int = 0):
+        if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
+        try: return strawberry.results(session,limit,offset)
+        except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
 
     return app
