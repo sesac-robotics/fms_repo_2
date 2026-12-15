@@ -1,8 +1,0 @@
-__pycache__/
-*.py[cod]
-*.pt
-*.pth
-*.onnx
-.env
-.venv/
-app/strawberry/weights/
