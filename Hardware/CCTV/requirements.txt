@@ -1,0 +1,8 @@
+# Direct dependency versions observed in the source .venv metadata.
+# Not a complete lockfile; fresh installation/hardware inference not verified.
+ultralytics==8.4.239
+torch==2.15.0
+torchvision==0.29.2
+opencv-python==5.1.0.95
+numpy==2.5.5
+pyserial==3.5
