@@ -125,7 +125,17 @@ class TrafficManager:
     OTHER_NODE_COST = 0.6     # 대기 노드가 아닌 빈 노드로 비켜 서기 (다니는 길 옆이라 덜 좋음)
     INSIDE_COST = 1.0         # 구역(좁은 길 · 창고) 안 로봇: 나가야 풀리니 덜 고름
     TIRED_COST = 1.0          # 이번 목적지로 가면서 이미 3 번 넘게 비킨 로봇
-    RANK_COST = 0.05          # 같은 비용이면 나중 작업의 로봇이 비킴
+    RANK_COST = 1.0           # 나보다 작업 종류가 낮은 로봇 한 대마다 (= 1 m 더 돌아가는 것만큼 덜 고름) (12-14 우선순위 통일)
+    ORDER_COST = 0.3          # 같은 종류인데 나보다 나중 작업인 로봇 한 대마다
+
+    def _rank_cost(self, v, cycle, prio):
+        """우선순위가 높은 로봇일수록 비키는 비용을 더 얹음. prio 끝 3개 = manager._prio (작업 종류, 작업 번호, 로봇 번호)"""
+        mine, c = prio[v][-3:], 0.0
+        for o in cycle:
+            p = prio[o][-3:]
+            if o != v and p > mine:
+                c += self.RANK_COST if p[0] > mine[0] else self.ORDER_COST
+        return c
 
     def resolve(self, cycle: list[int], prio: dict[int, tuple], pos: dict[int, str], goals: dict[int, str],
                 paths: dict[int, list[str]]) -> tuple[int, list[str], str]:
@@ -144,7 +154,7 @@ class TrafficManager:
             held |= {n for n, nd in self.g.nodes.items() if nd.zone and victim not in self.zone_holder.get(nd.zone, set())
                      and len(self.zone_holder.get(nd.zone, set())) >= self.g.zone_capacity.get(nd.zone, 1)}
             extra = (self.INSIDE_COST if self.g.nodes[here].zone is not None else 0.0) \
-                + (self.TIRED_COST if prio[victim][0] < 0 else 0.0) + self.RANK_COST * (len(order) - 1 - order.index(victim))
+                + (self.TIRED_COST if prio[victim][0] < 0 else 0.0) + self._rank_cost(victim, cycle, prio)
             # (a) 막힌 노드를 피해 다시 계획: 늘어나는 거리
             alt = self.g.astar(here, goal, blocked=held)
             if alt and len(alt) > 1 and alt != paths.get(victim):

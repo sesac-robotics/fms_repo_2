@@ -19,6 +19,7 @@ class Agent:
     prefix: list[str] = field(default_factory=list)   # 이미 보낸 노드 (바꿀 수 없음)
     fixed: bool = False                                # 서 있는 로봇 (상하차 대기 · 충전 등): 그 자리에 계속
     ban: frozenset = frozenset()                       # 가면 안 되는 방향 간선 (u, v) (창고 도킹 방향, aisle.entry_bans)
+    w: float = 1.0                                     # 우선순위 무게: 계획 비용 = Σ 무게 × 걸음 수 → 무게 큰 로봇이 덜 기다리게 (12-14 우선순위 통일)
 
 
 class Plan:
@@ -201,7 +202,7 @@ class CBS:
             paths[a.rid] = p
             if tr is not None:
                 tr["astar"][a.rid] = list(p)
-        cost = lambda ps: sum(len(p) for p in ps.values())
+        cost = lambda ps: sum(by[rid].w * len(p) for rid, p in ps.items())
         tie = itertools.count()
         openq = [(cost(paths), next(tie), cons, paths, 0)]
         if tr is not None:
