@@ -60,3 +60,7 @@ STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 기존 `/inspect` 핸들러는 그대로 남겨 두었지만 교체한 기존 딸기 엔진은 더 이상 초기화되지 않는다. 따라서 기존 딸기 `/inspect` 경로는 사용할 수 없다. 시설물 연동의 구현과 정책은 후속 작업이다. 확정 결과의 외부 전송·확인 응답과 FM 임무 트리거도 아직 구현되지 않았다.
 
 검증 내역과 한계는 `docs/VALIDATION.md`에 기록한다. 요구사항과 구조는 `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md`를 기준으로 한다.
+
+## UDP 영상 전송 개발 중
+
+저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0`로 송신기를 실행할 수 있다. 기본 비활성 상태이며 `/<노드명>/enable` SetBool 서비스로 활성화한다. FM에서는 `python -m strawberry_transport.relay --target AI_IP`로 전용 UDP 5100을 수신해 5101로 패킷을 전달한다. 현재 독립 수신기는 `strawberry_transport.receiver.Receiver`이며 AI 추론 워커에 아직 연결되지 않았다. 기존 TCP/MJPEG 실행기는 그대로 유지한다.
