@@ -12,7 +12,8 @@ from pathlib import Path
 
 import httpx
 from fastapi import FastAPI, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 _HERE = Path(__file__).resolve().parent
 if (_HERE.parent / "gui_v4").is_dir():                       # 예전 배치 (gui_v4 한 폴더)
@@ -24,7 +25,7 @@ MAP_DIR = Path(os.environ["MAP_DIR"]) if os.environ.get("MAP_DIR") else None   #
 BIRTH = re.compile(r"[0-9]{6}")
 DAYS30, HOURS12 = 30 * 86400, 12 * 3600
 NO_CAMERA = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><rect width="640" height="480" fill="#eef1ef"/>'
-             '<text x="320" y="250" font-size="28" text-anchor="middle" fill="#6b756f" font-family="sans-serif">카메라 연결 전</text></svg>')
+             '<text x="320" y="250" font-size="28" text-anchor="middle" fill="#6b756f" font-family="sans-serif">영상 없음</text></svg>')
 
 
 class WebError(Exception):
@@ -227,6 +228,10 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
     async def tk(req: Request):
         return await send(req, "/tasks")
 
+    @app.post("/api/robots/{rid}/home")                  # RC 충전소로 복귀 (관리자) [시험용 TEST-RECALL, 시험 끝나면 지우기]
+    async def rc(rid: int, req: Request):
+        return await send(req, f"/robots/{rid}/home")
+
     @app.post("/api/tasks/{tid}/stop_done")              # SD
     async def sd(tid: int, req: Request):
         return await send(req, f"/tasks/{tid}/stop_done")
@@ -240,10 +245,18 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
         me = need(req)
         return await relay("DELETE", f"/tasks/{tid}", {"user": me["user_id"], "role": me["role"]})
 
-    @app.get("/camera/{kind}/{cid}")                     # CM (카메라가 붙기 전)
+    @app.get("/camera/{kind}/{cid}")                     # CM: FM 의 MJPEG 를 그대로 흘려보냄, 영상이 없으면 안내 그림
     async def camera(kind: str, cid: int, req: Request):
         need(req)
-        return Response(NO_CAMERA, media_type="image/svg+xml")
+        try:
+            r = await fm.send(fm.build_request("GET", f"/camera/{kind}/{cid}", timeout=httpx.Timeout(5.0, read=5.0)), stream=True)
+        except httpx.HTTPError:
+            r = None
+        if r is None or r.status_code != 200:
+            if r is not None:
+                await r.aclose()
+            return Response(NO_CAMERA, media_type="image/svg+xml", headers={"Cache-Control": "no-store"})
+        return StreamingResponse(r.aiter_raw(), media_type=r.headers.get("content-type"), background=BackgroundTask(r.aclose))
 
     # ---------- 화면 파일 ----------
     @app.get("/")

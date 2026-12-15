@@ -12,20 +12,28 @@ from dataclasses import dataclass, field
 from allocator import RobotView, TaskView, allocate
 from traffic import TrafficManager, Waiting
 from mapf import CBS, Agent, Plan
+import aisle
 
 PASS_R = 0.10         # 노드에서 이 거리(m) 안이면 지났다고 본다
 LEAVE_R = 0.25        # 지나온 노드에서 이만큼(짧은 간선은 거의 끝까지) 떨어져야 그 노드를 놓는다
 ARRIVE_R = 0.15       # Nav2 성공이어도 노드에서 이보다 멀면 도착 아님
+MOVED_R = 0.30        # (FM_HOME_ANY) 쉬는 로봇이 지금 노드에서 이만큼 벗어나면 가장 가까운 노드로 다시 잡음
 HOME_R = 0.20         # 켤 때 충전소에서 이 거리(m) 안이어야 준비됨
+HOME_ANY = os.environ.get("FM_HOME_ANY") == "1"   # 시험용: 충전소가 아니어도 준비됨. 충전소에서 멀면 지금 자리에서 가장 가까운 노드에서 시작 (12-09)
 LOOKAHEAD = 2         # 한 번에 예약 · 주행할 노드 수
 OFFLINE_S = 3.0       # MB · MP 가 이 시간 넘게 없으면 끊김
 RETRY_S = 2.0         # 실패한 구간을 다시 보내기까지
+RETRY_MAX = int(os.environ.get("FM_RETRY_MAX", "0"))   # 연속 실패 뒤 다시 보내는 횟수, 넘으면 멈추고 관리자 알림. 0 = 제한 없음 (12-11 사용자: 제한 풀기, 기본 0)
+SLOT_BACK = 0.20      # 칸에 들어간 로봇: ROS 위치(base_link, 칸 밖을 봄)에서 뒤로 이만큼 = 칸 가운데쯤
+SLOT_TOL = 0.08       # 그 점이 다른 칸 가운데에서 이 안이면 그 칸에 들어간 것 (칸 간격 14.5 cm)
+ACK_S = 5.0           # (cmd) 명령을 보내고 이만큼 로봇 답(ACCEPTED)이 없으면 실패로 보고 다시 보냄 (12-11 mate5: 임무 노드가 꺼져 답 없음)
 CYCLE_S = 1.0         # (MAPF) 서로 기다림이 이만큼 이어져야 교착
 DETOUR_S = 4.0        # 서 있는 로봇에 막혀 이만큼 기다리면 돌아갈 길을 찾는다
 BATTERY_OK = 80.0     # 이 이상이면 충전 → 작업 대기
+REASSIGN = os.environ.get("FM_REASSIGN", "1") == "1"   # 충전소로 돌아가는 중인 로봇도 작업 후보 (배터리 조건은 할당 규칙 그대로) (12-12 사용자)
 KEEP_DONE_S = 600.0   # 끝난 작업을 ST 에 남겨 두는 시간
 AI_S = 0.2            # AR · AT 주기
-INSPECT_S = 1.0       # 순찰 중 AN 주기
+# 순찰 중 AN 은 주기 없이 FM 이 받은 로봇 사진을 모두 보낸다 (ai_client.stream)
 INSPECT_DWELL = 2.0   # 포인트에 서서 점검하는 시간 (이 안에 AN 답을 받아야 다음으로)
 AI_WAIT = 2.0         # AI 답을 이만큼 못 받으면 다시 묻는다
 AI_DOWN = 10.0        # 순찰 점검에서 이만큼 답이 없으면 알리고 다음 포인트로
@@ -33,7 +41,12 @@ REGISTER_N, LOST_N = 3, 5        # AR 연속 찾음 · AT 연속 놓침
 KIND_KO = {"load": "상차", "unload": "하차"}
 TARGET_KO = {"crop": "작물", "facility": "시설물"}
 ANOMALY_KO = {"disease": "병해", "pest": "해충", "wilting": "시듦", "crack": "벽 균열"}
-PLANNER = os.environ.get("FM_PLANNER", "reserve")   # reserve = 노드 예약만 (원래) · mapf = CBS 로 통과 순서까지
+YIELD_R = 0.9        # (비전 구역) 운반 로봇이 추종 로봇에 이만큼 가까워지고, 추종 로봇이 그 길 위(LANE_R 안)에 있으면 추종 로봇을 비켜 세운다
+LANE_R = 0.20        # 길에서 이 거리 안에 있으면 '길 위'
+PASSED_R = 0.45      # 운반 로봇이 추종 로봇을 지나 이만큼 멀어지면 (두 로봇 길이 반씩 + 여유) (그리고 추종 로봇이 남은 길 위에 없으면) 다시 따라가게 한다
+STOP_AT = {n for n in os.environ.get("FM_STOP_AT", "EB").split(",") if n}   # 좁은 모퉁이: 지나가지 않고 여기서 섰다가 꺾는다 (12-11: 로봇이 15 cm 앞에서 '지남' 처리하고 질러가다 EB 옆 블록 모서리에 낌)
+LINK_CMD = os.environ.get("FM_LINK", "cmd") == "cmd"   # 로봇이 주행 · 도킹을 함 → 마지막 구간에 접근 노드 + 칸을 한 명령으로 (12-09)
+PLANNER = os.environ.get("FM_PLANNER", "mapf")   # mapf = CBS 로 통과 순서까지 (기본) · reserve = 노드 예약만
 GOING = ("TO_STOP", "TO_POINT", "TO_CALL", "DOCKING", "TO_CHARGER")
 MOVING = {"load": "TO_STOP", "patrol": "TO_POINT", "follow": "TO_CALL"}
 
@@ -55,7 +68,8 @@ class Task:
     stops: list[dict] = field(default_factory=list)       # 상하차: {"location_id", "kind", "done"}
     route_id: str | None = None             # 순찰
     points: list[str] = field(default_factory=list)
-    found: dict = field(default_factory=dict)             # 순찰에서 찾은 이상 (지점, 대상, 종류) → 확신도
+    found: list = field(default_factory=list)             # 순찰에서 찾은 이상 (AI 가 새로 확정한 것마다 하나)
+    counts: dict | None = None                            # 순찰에서 AI 가 센 딸기 (fruits · ripe · half_ripe · unripe, 작업마다 누적)
     location_id: str | None = None          # 추종: 호출 위치
     person_id: str | None = None
     wait_reason: str | None = None
@@ -74,7 +88,7 @@ class Task:
         if self.type == "load":
             return d | {"current": self.current, "stops": [dict(s) for s in self.stops]}
         if self.type == "patrol":
-            return d | {"current": self.current, "route_id": self.route_id, "points": list(self.points), "anomalies": len(self.found)}
+            return d | {"current": self.current, "route_id": self.route_id, "points": list(self.points), "anomalies": len(self.found), "counts": self.counts}
         return d | {"location_id": self.location_id, "person_id": self.person_id, "wait_reason": self.wait_reason}
 
 
@@ -96,6 +110,10 @@ class Robot:
     wait_since: float | None = None
     gave_way: int = 0                       # 지금 목적지로 가면서 비킨 횟수
     failed: bool = False                    # 연속 실패 중 (알림을 한 번만)
+    fails: int = 0                          # 연속 실패 수 (성공하면 0)
+    stuck: bool = False                     # RETRY_MAX 넘게 실패 → 멈춤. 관리자가 '취소·복귀' 하면 풀림
+    cmd_at: float = 0.0                     # 지금 명령을 보낸 때
+    acked: bool = False                     # 지금 명령에 로봇이 답(ACCEPTED · PASSED)했나
     battery: float | None = None
     localized: bool = False
     x: float | None = None
@@ -105,12 +123,14 @@ class Robot:
     ai_no: int | None = None                # 답을 기다리는 AI 요청 번호
     ai_at: float = -1e9                     # 마지막으로 물은 때
     since: float = 0.0                      # 지금 상태가 된 때
-    ai_loc: str | None = None               # AN 을 물은 포인트
+    ai_loc: str | None = None               # AN 을 보내는 포인트 (ai_stream 으로 알려 준 값)
+    ai_stream: tuple | None = None          # AN: (작업 번호, 포인트) — 바뀔 때만 ai.stream 을 부른다
     answered: bool = False                  # 이 포인트에서 AN 답을 받았나
     ai_down: bool = False
     hits: tuple = (None, 0)                 # AR 연속 찾음 (사람, 횟수)
     misses: int = 0                         # AT 연속 놓침
     online: bool | None = None              # 마지막으로 본 연결 상태 (None = 아직 한 번도 안 옴)
+    yield_for: int | None = None            # (추종) 이 로봇이 지나가도록 비켜 서 있음
 
 
 class Manager:
@@ -118,8 +138,16 @@ class Manager:
         self.g, self.driver, self.clock, self.ai = g, driver, clock, ai
         self.routes = {r["id"]: r["points"] for r in data["routes"]}
         self.places = {l["id"]: l for l in data["locations"]}
+        # 작업 번호: 마지막 번호를 FM_TASK_FILE 에 남겨 다시 켜도 이어 붙인다 (DB 가 생기기 전까지).
+        # 다시 켜면 1 부터 시작해 AI 서버가 같은 task_id 에 딸기 수를 이어 셌다 (12-08)
+        self.task_file = os.environ.get("FM_TASK_FILE")
+        try:
+            self.task_base = int(open(self.task_file).read().strip()) if self.task_file else 0
+        except (OSError, ValueError):
+            self.task_base = 0
         self.lock = threading.RLock()
         self.tm = TrafficManager(g)
+        self.nbrs = aisle.row_neighbors(g)              # 선반 칸 → 같은 줄 옆 칸 (창고 통로 규칙, aisle.py)
         self.robots = {i: Robot(i, n, n, path=[n]) for i, n in robots.items()}
         for r in self.robots.values():
             self.tm.place(r.id, r.node)
@@ -129,7 +157,7 @@ class Manager:
         self.on_trace = None                             # 오간 것을 기록할 함수 (dict 하나). 설명 · 점검용
         self._seq = self._cmd = self._log_id = 0
         # MAPF 계획 상태
-        self.mapf = CBS(g) if PLANNER == "mapf" else None
+        self.mapf = CBS(g, trace=os.environ.get("FM_MAPF_TRACE", "1") == "1") if PLANNER == "mapf" else None   # trace = CBS 과정 기록 (RViz /fm/mapf · 검증 화면)
         self.plan: Plan | None = None
         self.plan_idx: dict[int, int] = {}
         self.plan_sig, self.plan_dirty, self.plan_off = None, False, None
@@ -144,8 +172,15 @@ class Manager:
             raise FmError(400, "작업 종류는 load · patrol · follow 입니다")
         what = make(b, role)
         with self.lock:
-            t = Task(len(self.tasks) + 1, b["type"], user, name, self.clock(), **what)
+            t = Task(self.task_base + len(self.tasks) + 1, b["type"], user, name, self.clock(), **what)
             self.tasks[t.id] = t
+            if self.task_file:
+                try:
+                    with open(self.task_file + ".tmp", "w") as f:
+                        f.write(str(t.id))
+                    os.replace(self.task_file + ".tmp", self.task_file)
+                except OSError as e:
+                    print("작업 번호 파일을 못 씀:", e, flush=True)
             self._trace("TK", task=t.id, type=t.type, user=name, places=t.places())
             self._allocate()
             return t.json()
@@ -238,6 +273,35 @@ class Manager:
             self._event("DONE", "작업 취소", t, None, {})
             return t.json()
 
+    def recall(self, rid: int, b: dict) -> dict:
+        """[시험용 TEST-RECALL, 시험 끝나면 지우기] RC 충전소로 복귀 (관리자): 하던 작업을 멈추고(중단) 로봇을 자기 충전소로 보낸다. 칸에 들어가 있으면 칸에서 나와서 간다."""
+        _, _, role = self._who(b, need_name=False)
+        if role != "admin":
+            raise FmError(403, "충전소 복귀는 관리자만 할 수 있습니다")
+        with self.lock:
+            r = self.robots.get(rid)
+            if r is None:
+                raise FmError(404, "없는 로봇입니다")
+            if not self._online(r) or not self._ready(r):
+                raise FmError(409, "로봇이 연결 · 위치 준비가 안 되었습니다")
+            if r.state in ("FOLLOWING", "FOLLOW_WAIT", "REGISTERING"):
+                raise FmError(409, "추종 중입니다. 추종을 먼저 끝내세요")
+            if r.state in ("CHARGING", "TO_CHARGER") or (r.node == r.charger and not r.task):
+                raise FmError(409, "이미 충전소에 있거나 가는 중입니다")
+            t = r.task
+            if t is not None:
+                r.task = None
+                t.status, t.finished_at, t.wait_reason = "CANCELED", self.clock(), None
+                self._show(r, "")
+                self._event("DONE", "관리자가 충전소로 복귀시킴 (작업 중단)", t, r, {})
+            # 하던 명령 · 재시도 · 기다림을 버리고 지금 노드에서 다시 계획 (새 move_cmd 가 앞 명령을 덮는다)
+            r.docking, r.segment, r.retry_at, r.failed, r.cmd, r.wait, r.wait_since = None, [], None, False, None, None, None
+            r.fails, r.stuck = 0, False
+            self._release(r, all_=True)
+            self._trace("RC", robot=r.id, node=r.node, task=t.id if t else None)
+            self._go(r, r.charger, "TO_CHARGER")
+            return {"robot_id": r.id, "state": r.state, "goal": r.charger, "canceled_task": t.id if t else None}
+
     def _my_task(self, tid, user, role):
         t = self.tasks.get(tid)
         if t is None:
@@ -257,7 +321,7 @@ class Manager:
         """ST 상태 조회."""
         with self.lock:
             now = self.clock()
-            robots = [{"id": r.id, "state": r.state, "x": r.x if r.localized else None, "y": r.y if r.localized else None,
+            robots = [{"id": r.id, "state": r.state, "node": r.node, "home": r.charger, "x": r.x if r.localized else None, "y": r.y if r.localized else None,
                        "yaw": r.yaw if r.localized else None, "battery": None if r.battery is None else round(r.battery), "charging": r.state == "CHARGING",
                        "online": self._online(r), "task_id": r.task.id if r.task else None,
                        "path": [[self.g.nodes[n].x, self.g.nodes[n].y] for n in r.path[1:]] if r.goal else [],
@@ -344,27 +408,42 @@ class Manager:
     def _accepted(self, rid, no):
         with self.lock:
             r = self._mine(rid, no)
+            if r:
+                r.acked = True
             if r and r.task and r.task.status == "ASSIGNED":
                 r.task.status, r.task.started_at = "IN_PROGRESS", self.clock()
 
-    def nav_result(self, rid: int, no: int, ok: bool) -> None:
+    def nav_result(self, rid: int, no: int, ok: bool, trust: bool = False) -> None:
+        """trust = 로봇이 '마지막 노드에 섰다'(MS ARRIVED)고 한 것 → 위치(MP)가 늦게 와도 도착으로 본다"""
         with self.lock:
             r = self._mine(rid, no)
             if r is None or r.docking:
                 return                                  # 옛 명령의 결과
             r.cmd = None
             self._trace("MN_OK" if ok else "MN_FAIL", robot=r.id, no=no, at=[round(r.x, 3), round(r.y, 3)] if r.x is not None else None)
-            if ok and r.segment and not self._near(r, r.segment[-1], ARRIVE_R):
+            if ok and not trust and r.segment and not self._near(r, r.segment[-1], ARRIVE_R):
                 r.retry_at = self.clock() + 0.5         # 남은 구간을 다시 보낸다
                 return
             if ok:
-                r.failed = False
+                r.failed, r.fails = False, 0
                 while r.segment:
-                    self._pass(r)
+                    self._pass(r, "robot" if trust else "pose")
                 self._release(r, all_=True)
                 self._advance(r)
             elif r.segment:
                 self._fail(r, "주행")
+
+    def node_passed(self, rid: int, no: int, node: str) -> None:
+        """MS PASSED: 로봇이 노드를 지났다고 알림 (FM_LINK=cmd). 위치(MP)로 보는 _check_pass 보다 먼저 오면 이것으로 지난다."""
+        with self.lock:
+            r = self._mine(rid, no)
+            if r is not None:
+                r.acked = True
+            if r is None or node not in r.segment:      # (도킹 중에도: 접근 노드 + 칸 명령의 접근 노드)
+                return
+            while r.segment and r.segment[0] != node:      # 앞 노드 보고를 못 받았으면 같이 지남
+                self._pass(r, "robot")
+            self._pass(r, "robot")
 
     def dock_result(self, rid: int, no: int, ok: bool, message: str = "") -> None:
         with self.lock:
@@ -374,13 +453,27 @@ class Manager:
             r.cmd = None
             self._trace("MK_OK" if ok else "MK_FAIL", robot=r.id, no=no, message=message)
             if not ok:
+                if r.docking[0] == "OUT":
+                    real = self._real_slot(r, r.docking[1])
+                    if real != r.docking[1]:                # 다른 칸에서 나오려 했음 → 실제 칸에서 나오게
+                        self._wrong_slot(r, r.docking[1], real)
+                        r.docking = ("OUT", real)
+                        r.path = self._astar(r, real) if r.goal else [real]
+                        self.plan_dirty = True
                 self._fail(r, "도킹", message)
                 return
-            way, r.failed, r.docking = r.docking, False, None
-            if way[0] == "IN" and r.task:
+            way, r.failed, r.fails, r.docking = r.docking, False, 0, None
+            if way[0] == "IN" and r.task and r.task.current < len(r.task.stops):     # 작업 끝난 뒤 충전소로 들어간 도킹은 단계 없음
                 self._log("도킹 완료", r, r.task, r.task.current + 1, r.task.stops[r.task.current]["location_id"])
+            while r.segment:                            # (접근 노드 + 칸) 접근 노드 지남 보고를 못 받았으면 같이
+                self._pass(r, "robot")
             r.segment = [r.path[1]]
-            self._pass(r)
+            self._pass(r, "robot")
+            if way[0] == "IN":
+                real = self._real_slot(r, r.node)
+                if real != r.node:                      # 로봇이 옆 칸으로 들어감 → 실제 칸을 지금 노드로 (12-11 mate5: 2-2 대신 2-1)
+                    self._wrong_slot(r, r.node, real)
+                    r.goal, r.path = real, [real]
             self._release(r, all_=True)
             self._advance(r)
 
@@ -405,7 +498,7 @@ class Manager:
     def track_result(self, rid: int, no: int, res) -> None:
         with self.lock:
             r = self._asked(rid, no)
-            if r is None or r.state not in ("FOLLOWING", "FOLLOW_WAIT") or r.task.wait_reason == "paused":
+            if r is None or r.state not in ("FOLLOWING", "FOLLOW_WAIT") or r.task.wait_reason in ("paused", "yield"):
                 return
             found, theta, dist = self._seen_person(res)
             if not found:
@@ -415,33 +508,46 @@ class Manager:
                     self._follow_wait(r, "lost", "LOST", "추종자 찾는 중")
                 return
             r.misses = 0
-            if r.state == "FOLLOW_WAIT":
+            if r.state == "FOLLOW_WAIT":            # (비켜 서는 중은 위에서 돌려보냄)
                 self._log("추종자 찾음", r, r.task)
                 self._follow_go(r, "FOUND", theta, dist)
             else:
                 self._mf(r, "UPDATE", "NONE", theta, dist)
 
-    def inspect_result(self, rid: int, no: int, res) -> None:
+    def inspect_result(self, rid: int, task_id, loc, res) -> None:
+        """AN 답 (사진마다). 그 순찰 작업이 아직 그 로봇에 있을 때만 쓴다."""
         with self.lock:
-            r = self._asked(rid, no)
-            if r is None or r.task is None or r.task.type != "patrol":
+            r = self.robots.get(rid)
+            if r is None or r.task is None or r.task.type != "patrol" or r.task.id != task_id or loc not in r.task.points:
                 return
             dets = res.get("detections") if isinstance(res, dict) else None
             if not isinstance(dets, list):
                 return                                  # 모양이 틀린 답은 못 받은 것과 같다
             r.ai_down = False
-            t, loc = r.task, r.ai_loc
+            t = r.task
+            c = res.get("counts")
+            if isinstance(c, dict):                     # AI 가 작업(task_id)마다 누적해 세므로 마지막 값을 둔다
+                new = {k: c.get(k) for k in ("fruits", "ripe", "half_ripe", "unripe") if isinstance(c.get(k), int)}
+                if new != t.counts:                     # 바뀔 때마다 기록 (AI 팀과 맞춰 보기, 12-08)
+                    self._trace("COUNTS", robot=rid, task=t.id, loc=loc, prev=t.counts, counts=new,
+                                raw={k: c.get(k) for k in ("fruits", "ripe", "half_ripe", "unripe")})
+                t.counts = new
             if r.state == "INSPECTING" and loc == t.points[t.current]:
                 r.answered = True
             for d in dets:
                 target, kind, score = (d.get("target"), d.get("kind"), d.get("score")) if isinstance(d, dict) else (None, None, None)
-                if not isinstance(target, str) or target not in TARGET_KO or not isinstance(kind, str) or not isinstance(score, (int, float)) or not math.isfinite(score):
+                if not isinstance(target, str) or target not in TARGET_KO or not isinstance(kind, str):
                     continue
-                key = (loc, target, kind)               # 같은 포인트의 같은 이상은 한 번만 남긴다
-                if key not in t.found:
-                    t.found[key] = score
-                    self._log("이상 감지", r, t, t.points.index(loc) + 1, loc,
-                              {"target": target, "kind": kind, "score": score, "text": f"{loc} {TARGET_KO[target]} {ANOMALY_KO.get(kind, kind)}"})
+                if not isinstance(score, (int, float)) or not math.isfinite(score):
+                    score = None                        # AI 서버는 score 없이 보낸다 (12-08)
+                disease = d.get("disease") if isinstance(d.get("disease"), str) else None   # 병 이름 (예: 잿빛곰팡이병)
+                on_fruit = d.get("on_fruit") if isinstance(d.get("on_fruit"), bool) else None   # true 딸기 · false 잎 · 기타
+                t.found.append((loc, target, kind, disease, on_fruit))   # AI 가 새로 확정한 것만 보내므로 FM 은 거르지 않는다 (12-08)
+                name = disease or ANOMALY_KO.get(kind, kind)
+                where = "" if on_fruit is None else (" (딸기)" if on_fruit else " (잎 · 기타)")
+                self._log("이상 감지", r, t, t.points.index(loc) + 1, loc,
+                          {"target": target, "kind": kind, "score": score, "disease": disease, "on_fruit": on_fruit,
+                           "text": f"{loc} {TARGET_KO[target]} {name}{where}"})
 
     def _asked(self, rid, no):
         r = self.robots.get(rid)
@@ -490,11 +596,25 @@ class Manager:
                     r.online = on
                 if r.state == "INIT" and self._ready(r) and r.battery is not None:
                     h = self.g.nodes[r.charger]
-                    if math.hypot(r.x - h.x, r.y - h.y) <= HOME_R:          # 충전소에 있는 것을 확인한 뒤에만
+                    if math.hypot(r.x - h.x, r.y - h.y) <= HOME_R:       # 충전소에 있는 것을 확인한 뒤에만
+                        r.state = "IDLE"
+                        self._trace("READY_AT", **self._where(r))
+                    elif HOME_ANY:                                       # 충전소 밖: 가장 가까운 노드에서 시작 (도킹 OUT 없이)
+                        self._snap(r)
+                        self._trace("START", **self._where(r))
                         r.state = "IDLE"
                 if r.state == "CHARGING" and r.battery is not None and r.battery >= BATTERY_OK:
                     r.state = "IDLE"
                     self._log("충전 완료", r, detail={"battery": round(r.battery)})
+            if HOME_ANY:                                # 쉬는 로봇을 손으로 옮기거나 위치를 다시 잡으면 (RViz) 지금 노드도 따라감
+                for r in self.robots.values():
+                    if r.state == "IDLE" and not r.task and self._ready(r):
+                        n = self.g.nodes[r.node]
+                        if math.hypot(r.x - n.x, r.y - n.y) > MOVED_R:
+                            old = r.node
+                            self._snap(r)
+                            if r.node != old:
+                                self._trace("MOVED", old=old, **self._where(r))
             self._allocate()
             self._mapf_update()
             for r in sorted(self.robots.values(), key=self._prio):      # 먼저 온 작업이 먼저 예약
@@ -502,6 +622,7 @@ class Manager:
                 self._release(r)
                 self._advance(r)
             self._unblock()
+            self._give_way_follow()
             for r in self.robots.values():
                 self._ask_ai(r)
                 self._track_place(r)
@@ -510,7 +631,8 @@ class Manager:
     def _allocate(self):
         """큐에 들어온 순서대로. 쉬는 로봇이 여럿이면 앞의 작업들을 놓고 어느 로봇이 갈지만 거리로 정한다 (헝가리안).
         맨 앞 작업을 할 배터리가 되는 로봇이 없으면 그 작업은 남겨 두고 다음 작업을 본다."""
-        free = [r for r in self.robots.values() if r.state in ("INIT", "IDLE") and self._can_work(r)]
+        free = [r for r in self.robots.values() if r.state in ("INIT", "IDLE") and self._can_work(r)
+                or REASSIGN and r.state == "TO_CHARGER" and not r.docking and self._ready(r) and r.battery is not None]
         waiting = [t for t in self.tasks.values() if t.status == "WAITING"]
         while waiting and free:
             batch, waiting = waiting[:len(free)], waiting[len(free):]
@@ -520,6 +642,10 @@ class Manager:
                 t, r = self.tasks[tid], self.robots[plan[tid]]
                 t.status, t.robot_id, t.assigned_at, r.task = "ASSIGNED", r.id, self.clock(), t
                 free.remove(r)
+                if r.state == "TO_CHARGER":             # 돌아가던 길을 버리고 지금 노드에서 작업 쪽으로 (recall 과 같은 방법)
+                    r.segment, r.retry_at, r.failed, r.cmd, r.wait, r.wait_since, r.fails, r.stuck = [], None, False, None, None, None, 0, False
+                    self._release(r, all_=True)
+                    self._trace("REASSIGN", robot=r.id, node=r.node, battery=round(r.battery), task=t.id)
                 self._event("ASSIGNED", f"로봇 {r.id}번 배정", t, r, {})
                 if t.type == "patrol":
                     self._log("순찰 시작", r, t, detail={"points": len(t.points)})
@@ -541,7 +667,7 @@ class Manager:
     def _go(self, r, place, state, rejoin=False):
         self._set(r, state)
         r.goal, r.gave_way, r.ai_no = self._node(place), 0, None
-        r.path = self.g.astar(r.node, r.goal)
+        r.path = self._astar(r, r.node)
         self._trace("PATH", robot=r.id, state=state, path=list(r.path), length=round(self.g.path_length(r.path), 2))
         if rejoin:                                      # 추종 뒤: 길에서 벗어나 있으니 먼저 지금 노드 위로
             r.path = [r.node] + r.path
@@ -551,7 +677,18 @@ class Manager:
     # ---------- AI 에 묻기 ----------
     def _ask_ai(self, r):
         t, now = r.task, self.clock()
-        if self.ai is None or t is None or not self._online(r):
+        if self.ai is None:                             # AI 없이 켬 (AI_URL=): 순찰 점검은 서 있는 시간만 채우고 다음으로 (12-12: 없으면 첫 포인트에서 영원히 멈춤)
+            if t is not None and r.state == "INSPECTING" and now - r.since >= INSPECT_DWELL:
+                self._inspected(r)
+            return
+        want = (t.id, t.points[t.current]) if t is not None and t.type == "patrol" and r.state in ("INSPECTING", "TO_POINT") else None
+        if want != r.ai_stream:                         # AN: 포인트가 바뀔 때만 알려 주면 ai_client 가 새 사진마다 보낸다
+            r.ai_stream, r.ai_loc = want, want[1] if want else None
+            if want:
+                self.ai.stream(r.id, want[1], t.id, self.places.get(want[1], {}).get("area"))
+            else:
+                self.ai.stream(r.id, None)
+        if t is None or not self._online(r):
             return
         if r.state == "INSPECTING":
             if r.answered and now - r.since >= INSPECT_DWELL:
@@ -563,7 +700,7 @@ class Manager:
                     self._event("ALERT", "AI 응답 없음", t, r, {"reason": "ai_down"})
                 self._inspected(r)
                 return
-        period = {"REGISTERING": AI_S, "FOLLOWING": AI_S, "FOLLOW_WAIT": AI_S, "INSPECTING": INSPECT_S, "TO_POINT": INSPECT_S}.get(r.state)
+        period = {"REGISTERING": AI_S, "FOLLOWING": AI_S, "FOLLOW_WAIT": AI_S}.get(r.state)
         if period is None or now - r.ai_at < (period if r.ai_no is None else AI_WAIT) - 1e-6:
             return
         if r.ai_no is not None and r.state in ("FOLLOWING", "FOLLOW_WAIT"):
@@ -572,9 +709,6 @@ class Manager:
         r.ai_no, r.ai_at = self._cmd, now
         if r.state == "REGISTERING":
             self.ai.register(r.id, r.ai_no, t.id)
-        elif r.state in ("INSPECTING", "TO_POINT"):
-            r.ai_loc = t.points[t.current]
-            self.ai.inspect(r.id, r.ai_no, r.ai_loc)
         else:
             self.ai.track(r.id, r.ai_no, t.person_id)
 
@@ -585,23 +719,89 @@ class Manager:
             t.current += 1
             self._go(r, t.points[t.current], "TO_POINT")
         else:
-            self._log("순찰 완료", r, t, detail={"anomalies": len(t.found)})
+            self._log("순찰 완료", r, t, detail={"anomalies": len(t.found), "counts": t.counts})
             self._complete(r, "순찰 완료", {})
 
     def _track_place(self, r):
         """추종 중에는 로봇이 길을 벗어나 사람을 따라간다 → 가장 가까운 빈 노드를 '지금 노드'로 잡아 둔다."""
         if r.state not in ("FOLLOWING", "FOLLOW_WAIT") or not self._ready(r):
             return
-        free = [n for n in self.g.nodes.values() if n.kind not in ("dock", "charger") and self.tm.node_holder.get(n.id) in (None, r.id)]
-        n = min(free, key=lambda n: math.hypot(n.x - r.x, n.y - r.y))
+        if self.g.is_free(r.node):                      # 비전 구역에서 따라다니는 중: 자리(노드)를 잡지 않음 → 지나가는 로봇은 관제가 이 로봇을 비켜 세움
+            self.tm.release_all(r.id, None)
+        self._snap(r)
+
+    def _snap(self, r):
+        """로봇 위치에서 가장 가까운 빈 길 노드(칸 · 충전소 제외)를 '지금 노드'로 잡는다."""
+        h = self.g.nodes[r.charger]
+        slot = self._real_slot(r, None)
+        if math.hypot(r.x - h.x, r.y - h.y) <= HOME_R:  # 집 충전소 안이면 충전소 노드 → 나갈 때 DOCK_OUT 부터 (12-11: C1 안의 mate5 를 CA1 로 잡아 바로 N1 로 보냄)
+            n = h
+        elif slot:                                      # 선반 칸 안이면 그 칸 → 나갈 때 DOCK_OUT 부터
+            n = self.g.nodes[slot]
+        else:
+            free = [n for n in self.g.nodes.values() if n.kind not in ("dock", "charger") and self.tm.node_holder.get(n.id) in (None, r.id)]
+            n = min(free, key=lambda n: math.hypot(n.x - r.x, n.y - r.y))
         if n.id != r.node:
             self.tm.arrive(r.id, r.node, n.id)
             r.node, r.path = n.id, [n.id]
             self.tm.place(r.id, n.id)
 
+    # ---------- 비전 구역: 추종 로봇 비켜 세우기 (12-10) ----------
+    def _ahead(self, r):
+        """가는 로봇의 지금 자리 → 남은 노드들 (비전 구역 안 부분만) 꺾은선"""
+        pts = [(r.x, r.y)]
+        for n in r.path[1:]:
+            if not self.g.is_free(n):
+                break
+            pts.append((self.g.nodes[n].x, self.g.nodes[n].y))
+        return pts
+
+    @staticmethod
+    def _dist_line(p, pts):
+        best = math.inf
+        for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+            dx, dy = bx - ax, by - ay
+            L = dx * dx + dy * dy
+            t = 0.0 if L == 0 else max(0.0, min(1.0, ((p[0] - ax) * dx + (p[1] - ay) * dy) / L))
+            best = min(best, math.hypot(p[0] - ax - t * dx, p[1] - ay - t * dy))
+        return best
+
+    def _give_way_follow(self):
+        """재배지(비전 구역) 안 추종 로봇 앞으로 운반 · 순찰 로봇이 지나가야 하면 추종 로봇을 줄 한쪽으로 비켜 세운다 (MF PAUSE, 이유 YIELD).
+        지나간 뒤 다시 따라가게 한다 (MF START, 이유 YIELD). 비켜 지나가는 주행은 로봇이 비전으로 한다."""
+        for f in self.robots.values():
+            if f.state not in ("FOLLOWING", "FOLLOW_WAIT") or not f.task or not self._ready(f) or not self.g.is_free(f.node):
+                continue
+            t = f.task
+            if t.wait_reason == "yield":
+                m = self.robots.get(f.yield_for)
+                gone = m is None or m.goal is None or not self._ready(m)
+                if not gone:                            # 지나감 = 멀어졌고, 남은 길(비전 구역 안)에 추종 로봇이 없음
+                    ahead = self._ahead(m)
+                    gone = math.hypot(m.x - f.x, m.y - f.y) > PASSED_R and (len(ahead) < 2 or self._dist_line((f.x, f.y), ahead) > LANE_R)
+                if gone:
+                    f.yield_for = None
+                    self._log("추종 재개 (비켜 섬 끝)", f, t)
+                    self._follow_go(f, "YIELD", 0.0, 0.0)
+                continue
+            if t.wait_reason is not None:               # 작업자 멈춤 · 놓침 중이면 그대로 (이미 서 있음)
+                continue
+            for m in self.robots.values():
+                if m is f or m.state not in GOING or m.goal is None or not self._ready(m) or not self.g.is_free(m.node) and not (m.segment and self.g.is_free(m.segment[0])):
+                    continue
+                if math.hypot(m.x - f.x, m.y - f.y) > YIELD_R:
+                    continue
+                ahead = self._ahead(m)
+                if len(ahead) >= 2 and self._dist_line((f.x, f.y), ahead) <= LANE_R:
+                    f.yield_for = m.id
+                    self._trace("YIELD", robot=f.id, for_robot=m.id)
+                    self._log("추종 로봇 비켜 섬", f, t, detail={"for_robot": m.id})
+                    self._follow_wait(f, "yield", "YIELD", f"로봇 {m.id}번 지나감 · 비켜 섬")
+                    break
+
     def _check_pass(self, r):
         """보낸 구간의 노드를 지났나. 목적지와 칸 앞 노드는 로봇이 다 왔다고 할 때(nav_result)만 지난 것으로 본다."""
-        while r.segment and not r.docking and self._ready(r):
+        while r.segment and self._ready(r):
             n = self.g.nodes[r.segment[0]]
             if math.hypot(r.x - n.x, r.y - n.y) > PASS_R:
                 return
@@ -609,11 +809,11 @@ class Manager:
                 return
             self._pass(r)
 
-    def _pass(self, r):
+    def _pass(self, r, by="pose"):
         prev, r.node = r.node, r.segment.pop(0)
         r.path = r.path[1:]
         r.leaving.append((prev, r.node))
-        self._trace("PASS", robot=r.id, node=r.node)
+        self._trace("PASS", robot=r.id, node=r.node, by=by)
         if self.plan and r.id in self.plan_idx and r.id not in self.plan.fixed:
             i, seq = self.plan_idx[r.id], self.plan.seq[r.id]
             if i + 1 < len(seq) and seq[i + 1] == r.node:
@@ -632,7 +832,7 @@ class Manager:
             self.tm.arrive(r.id, prev, node)
             # 앞 노드를 놓은 뒤 갈 길을 다시 잡는다
             way = [node] + [n for _, n in r.leaving] + r.segment
-            if prev in way:
+            if prev in way and (not self.g.is_free(prev) or prev == way[-1]):   # 다시 지나갈 노드 · (비전 구역) 다시 가서 설 노드는 계속 잡음
                 self.tm.node_holder[prev] = r.id
             zones = {self.g.nodes[n].zone for n in way} | {self.g.zone_of_edge(a, b) for a, b in zip(way, way[1:])}
             for z in zones - {None}:
@@ -642,11 +842,27 @@ class Manager:
         """다음에 할 일이 있으면 시킨다."""
         if r.state not in ("TO_STOP", "TO_POINT", "TO_CALL", "DOCKING", "TO_CHARGER") or not self._ready(r):
             return
+        if r.stuck:
+            return                                      # 멈춤: 관리자가 '취소·복귀' 할 때까지
         if r.retry_at is not None:                      # 실패한 명령을 다시
             if self.clock() >= r.retry_at:
                 r.retry_at = None
                 self._send_dock(r) if r.docking else self._send_nav(r)
             return
+        if LINK_CMD and r.cmd is not None:
+            if not r.acked:
+                if self.clock() - r.cmd_at > ACK_S:
+                    self._trace("NO_ACK", robot=r.id, no=r.cmd, sec=ACK_S)
+                    r.cmd = None
+                    self._fail(r, "명령 응답 없음", f"{ACK_S:.0f}초 동안 로봇 답 없음 (임무 노드 · 도메인 확인)")
+                return
+            # 도킹이 끼면(지금 도킹 중 · 다음 명령에 칸) 앞 명령이 끝날 때(ARRIVED · DONE · FAILED)까지 기다린다
+            # (12-11 14:37: 이동 중에 DOCK_IN 을 보내 Nav2 ABORTED). 이동 → 이동은 앞 구간을 지나면(위치) 바로 이어서 → 노드마다 서지 않고 부드럽게
+            nxt = r.path[:LOOKAHEAD + 3]
+            if r.docking or any(self.g.is_dock_edge(a, b) for a, b in zip(nxt, nxt[1:])):
+                return
+            if r.node in STOP_AT:
+                return                                  # 좁은 모퉁이: 다 와서 설 때(ARRIVED)까지 다음 명령 안 보냄
         if r.segment or r.docking:
             return                                      # 가는 중
         if r.node == r.goal and len(r.path) < 2:
@@ -654,28 +870,47 @@ class Manager:
                 self._arrived(r)
             return
         if len(r.path) < 2:                             # 비켜 선 뒤: 원래 목적지로 다시 계획
-            r.path = self.g.astar(r.node, r.goal)
+            r.path = self._astar(r, r.node)
         seg, wait = [], None
         paths = {o.id: o.path for o in self.robots.values()}
-        for k in range(min(LOOKAHEAD, len(r.path) - 1)):
+        ahead = LOOKAHEAD
+        if LINK_CMD and len(r.path) > LOOKAHEAD + 1 and self.g.nodes[r.path[LOOKAHEAD + 1]].kind == "dock":
+            ahead += 1                                  # (cmd) 창 바로 뒤가 칸: [앞 노드, 접근 노드, 칸] 을 DOCK_IN 하나로 → 접근 노드(CA · W · E)에서 따로 서지 않음 (로봇 파트 12-11)
+        for k in range(min(ahead, len(r.path) - 1)):
             a, b = r.path[k], r.path[k + 1]
             dock = self.g.is_dock_edge(a, b)
-            if dock and seg:
-                break                                   # 칸 한 칸은 따로
+            if dock and seg and not (LINK_CMD and self.g.nodes[b].kind == "dock"):
+                break                                   # 칸 한 칸은 따로 (cmd: 칸에 들어가는 것은 접근 노드와 같이 보냄)
             wait = self._order(r, k, a, b) if self._planned(r) else self._queued(r, b)
+            wait = wait or self._aisle_wait(r, a, b, r.path[k + 2] if k + 2 < len(r.path) else None)
             wait = wait or self.tm.request(r.id, a, b, paths, r.path[k + 2] if k + 2 < len(r.path) else None)
             if wait:
                 break                                   # 예약 안 됨 → 다음 tick 에 다시
             seg.append(b)
             if dock:
                 break
+            if b in STOP_AT and k + 2 < len(r.path):
+                break                                   # 좁은 모퉁이: 이번 명령은 여기서 선다
+        # 비전 구역: 이번에 보내는 마지막 노드에서 로봇이 선다. 거기 다른 로봇이 서 있거나(일 · 기다림) 설 예정이면 그 앞까지만 (12-10)
+        while seg and self.g.is_free(seg[-1]) and self.tm.node_holder.get(seg[-1]) not in (None, r.id):
+            wait = Waiting(r.id, seg[-1], self.tm.node_holder[seg[-1]])
+            seg.pop()
+        if seg and self.g.is_free(seg[-1]):
+            self.tm.node_holder[seg[-1]] = r.id         # 거기서 일단 선다 = 잡음 (지나가는 로봇은 되고, 서려는 로봇은 안 됨)
         if not seg:
+            if self.g.is_free(r.node) and self.tm.node_holder.get(r.node) is None:
+                self.tm.node_holder[r.node] = r.id      # 비전 구역에서 서서 기다리는 자리 = 잡음 (다른 로봇이 여기로 와서 서지 않게)
             if r.wait is None:
                 self._trace("WAIT", robot=r.id, want=wait.want, blocker=wait.blocker, order=getattr(wait, "order", False))
             r.wait, r.wait_since = wait, self.clock() if r.wait is None else r.wait_since
             return
         r.wait = r.wait_since = None
-        if self.g.is_dock_edge(r.node, seg[0]):
+        if len(seg) > 1 and self.g.is_dock_edge(seg[-2], seg[-1]):     # (cmd) 접근 노드 + 칸: [SA_M, S10] → DOCK_IN 하나
+            r.segment, r.docking = seg[:-1], ("IN", seg[-1])
+            if r.state != "TO_CHARGER":
+                self._set(r, "DOCKING")
+            self._send_dock(r)
+        elif self.g.is_dock_edge(r.node, seg[0]):
             into = self.g.nodes[seg[0]].kind == "dock"
             r.docking = ("IN", seg[0]) if into else ("OUT", r.node)
             if into and r.state != "TO_CHARGER":        # 충전 칸 도킹은 "충전소 가는 중" 그대로 (도착하면 충전 시작)
@@ -690,7 +925,8 @@ class Manager:
         """가는 로봇 · 서 있는 로봇이 바뀌면 (새 작업 · 도착 · 출발) CBS 로 다시 계획 → 로봇마다 노드 순서 + 통과 순서."""
         if self.mapf is None:
             return
-        rs = [r for r in self.robots.values() if self._ready(r)]
+        rs = [r for r in self.robots.values() if self._ready(r)
+              and not (r.state in ("FOLLOWING", "FOLLOW_WAIT", "REGISTERING") and self.g.is_free(r.node))]   # 재배지 안 추종 = 계획 밖 (비켜 서기로)
         going = sorted((r for r in rs if r.state in GOING and r.goal), key=self._prio)
         still = [r for r in rs if r not in going]
         sig = (tuple((r.id, r.goal) for r in going), tuple(sorted((r.id, r.node) for r in still)))
@@ -707,8 +943,11 @@ class Manager:
                 solo.append(r.id)
                 continue
             taken.add(r.goal)
-            pre = list(r.segment) or ([r.path[1]] if r.docking and len(r.path) > 1 else [])
-            agents.append(Agent(r.id, r.node, r.goal, pre))
+            if r.docking and r.docking[0] == "IN":      # 이미 보낸 것: (접근 노드 +) 칸
+                pre = list(r.segment) + [r.docking[1]]
+            else:
+                pre = list(r.segment) or ([r.path[1]] if r.docking and len(r.path) > 1 else [])
+            agents.append(Agent(r.id, r.node, r.goal, pre, ban=frozenset(self._bans(r))))
         agents += [Agent(r.id, r.node, r.node, fixed=True) for r in still]
         if all(a.fixed for a in agents):                # 가는 로봇이 모두 예약 방식 (목적지에 다른 로봇)
             self.plan, self.plan_idx = None, {}
@@ -716,7 +955,7 @@ class Manager:
         paths, info = self.mapf.solve(agents)
         if paths is None:
             self.plan, self.plan_idx = None, {}
-            self._trace("MAPF", ok=False, solo=solo, **info)
+            self._trace("MAPF", ok=False, solo=solo, cbs=self.mapf.last_trace, **info)
             return
         self.plan = Plan(self.g, paths, {a.rid for a in agents if a.fixed})
         self.plan_idx = {rid: 0 for rid in paths}
@@ -726,7 +965,10 @@ class Manager:
                 r.path, r.wait, r.wait_since = list(self.plan.seq[a.rid]), None, None
                 self.tm.retreating.pop(a.rid, None)
                 self.tm.yield_to.pop(a.rid, None)
-        self._trace("MAPF", ok=True, solo=solo, plan={rid: s for rid, s in self.plan.seq.items() if rid not in self.plan.fixed}, **info)
+        self._trace("MAPF", ok=True, solo=solo, plan={rid: s for rid, s in self.plan.seq.items() if rid not in self.plan.fixed},
+                    cbs=self.mapf.last_trace, **info)
+        if self.mapf.last_trace and hasattr(self.driver, "show_mapf"):
+            self.driver.show_mapf(self.mapf.last_trace)       # RViz: A* 경로 · 충돌 · 최종 경로 · 통과 순서
 
     def _planned(self, r):
         return self.plan is not None and r.id in self.plan_idx and r.id not in self.plan.fixed
@@ -800,7 +1042,7 @@ class Manager:
             b = self.robots[r.wait.blocker]
             parked = b.state in ("LOAD_WAIT", "IDLE", "CHARGING", "INIT", "REGISTERING", "FOLLOWING", "FOLLOW_WAIT") or not self._ready(b)
             if parked and not r.wait.want.startswith("zone:") and self.clock() - r.wait_since > DETOUR_S:
-                alt = self.g.astar(r.node, r.goal, blocked={r.wait.want})
+                alt = self._astar(r, r.node, blocked={r.wait.want})
                 if len(alt) > 1 and alt != r.path and r.wait.want not in alt:
                     self._reroute(r, alt)
                 else:
@@ -811,22 +1053,99 @@ class Manager:
         r.path, r.wait, r.wait_since = path, None, None   # (MAPF 면 _unblock 이 이미 계획을 껐다)
 
     def _send_nav(self, r):
+        if not r.segment:                               # (다시 보내기 전에 다 지남) 빈 명령은 안 보낸다
+            return
         self._cmd += 1
-        r.cmd = self._cmd
+        r.cmd, r.cmd_at, r.acked = self._cmd, self.clock(), False
         pose = dict(zip(r.path, self.g.poses(r.path)))
-        poses = [(n, *pose[n]) for n in r.segment]
+        poses = self._shift([(n, *pose[n]) for n in r.segment], r)
+        end = r.segment[-1]
+        i = r.path.index(end) if end in r.path else 0
+        if end in STOP_AT and i > 0:                    # 좁은 모퉁이에 설 때는 들어오던 방향 그대로 (거기서 돌면 꼬리가 벽 · 모서리에 닿음)
+            n, x, y, _ = poses[-1]
+            pa = self.g.nodes[r.path[i - 1]]
+            poses[-1] = (n, x, y, math.atan2(y - pa.y, x - pa.x))
         self._trace("MN", robot=r.id, no=r.cmd, poses=[[n, round(x, 3), round(y, 3), round(yaw, 3)] for n, x, y, yaw in poses])
         nd = self.g.nodes[r.node]
         self.driver.navigate(r.id, r.cmd, poses, prev=(r.node, nd.x, nd.y))
 
     def _send_dock(self, r):
         self._cmd += 1
-        r.cmd = self._cmd
-        self._trace("MK", robot=r.id, no=r.cmd, direction=r.docking[0], slot=r.docking[1])
-        self.driver.dock(r.id, r.cmd, *r.docking)
+        r.cmd, r.cmd_at, r.acked = self._cmd, self.clock(), False
+        # 보낼 노드: IN = (아직 안 지난 접근 노드들 +) 칸, OUT = 칸 앞 길 노드
+        way = r.segment + [r.docking[1]] if r.docking[0] == "IN" else [r.path[1]]
+        if r.docking[0] == "IN" and not r.segment and self.g.nodes[r.node].kind != "dock":
+            # 이미 접근 노드에 있음 (도킹 재시도 등): 칸만 보내지 않고 접근 노드도 같이 [E2, 4-2]
+            # (12-14 시뮬: 로봇 move_core._plan 이 칸만 받으면 'stage' UnboundLocalError 로 move_node 가 죽음 → 이후 명령 무응답)
+            way = [r.node] + way
+            pose = self.g.poses(way)
+            if r.yaw is not None:                       # 지금 방향 그대로 (12-14 t3: 접근 노드에서 다음 노드 쪽으로 돌다가 바구니가 옆 칸 로봇을 침)
+                pose[0] = (pose[0][0], pose[0][1], r.yaw)
+        else:
+            pose = self.g.poses([r.node] + way)[1:]
+        self._trace("MK", robot=r.id, no=r.cmd, direction=r.docking[0], slot=r.docking[1], via=list(r.segment))
+        near = set(self.g.adj[r.docking[1]])            # 칸 바로 앞(접근 노드)은 도킹 시작 자리라 그대로
+        self.driver.dock(r.id, r.cmd, *r.docking, self._shift([(n, *p) for n, p in zip(way, pose)], r, skip=near))
+
+    # ---------- 창고 통로 (aisle.py, 12-14) ----------
+    def _astar(self, r, start, blocked=None):
+        """r.goal 까지 A*. 도킹하러 가는 칸 옆에 로봇이 있으면 그 반대쪽으로 들어오는 길 (없으면 그냥 최단)"""
+        bans = self._bans(r)
+        p = self.g.astar(start, r.goal, blocked=blocked, ban=bans) if bans else []
+        return p or self.g.astar(start, r.goal, blocked=blocked)
+
+    def _bans(self, r):
+        if not r.goal or r.goal not in self.nbrs:
+            return set()
+        taken = {n for n, h in self.tm.node_holder.items() if h != r.id}
+        return aisle.entry_bans(self.g, r.goal, taken, self.nbrs)
+
+    def _slot_robots(self, r, x0):
+        """선반 칸에 서 있는(도킹한) 다른 로봇 자세 — 통로 노드 x0 근처만"""
+        return [(o.id, (o.x, o.y, o.yaw or 0.0)) for o in self.robots.values()
+                if o is not r and o.x is not None and o.node in self.nbrs and abs(o.x - x0) < 0.35]
+
+    def _is_aisle(self, n):
+        return self.g.nodes[n].kind != "dock" and any(d in self.nbrs for d in self.g.adj[n])
+
+    def _shift(self, poses, r, skip=()):
+        """비켜 지나가기: 통로 노드 옆 칸에 로봇이 서 있으면 경유점만 반대쪽으로 (그래프 노드는 그대로)"""
+        out = []
+        for n, x, y, yaw in poses:
+            if n not in skip and self._is_aisle(n):
+                nx_, _ = aisle.pass_x((x, y), self._slot_robots(r, x), self.g.fit, yaw)
+                if nx_ is not None and abs(nx_ - x) > 1e-3:
+                    self._trace("AISLE_SHIFT", robot=r.id, node=n, dx=round(nx_ - x, 3))
+                    x = nx_
+            out.append((n, x, y, yaw))
+        return out
+
+    def _aisle_wait(self, r, a, b, nxt):
+        """창고 통로에서 b 로 들어가면 안 되면 Waiting.
+        - b 를 지나갈 몸 자리가 없음 (양쪽 칸 로봇 사이가 좁음)
+        - 도킹할 칸(nxt 또는 b) 옆 칸이 도킹 · 나오는 중이거나, 양쪽 옆 칸이 다 차 있음 (돌 자리 없음)"""
+        if self._is_aisle(b) and a not in self.nbrs:     # (칸에서 나오는 건 빼고)
+            nd = self.g.nodes[b]
+            yaw = math.atan2(nd.y - self.g.nodes[a].y, nd.x - self.g.nodes[a].x)
+            x, who = aisle.pass_x((nd.x, nd.y), self._slot_robots(r, nd.x), self.g.fit, yaw)
+            if x is None and who is not None:
+                return Waiting(r.id, b, who)
+        slot = b if b in self.nbrs else (nxt if nxt in self.nbrs and b in self.g.adj.get(nxt, {}) else None)
+        if slot is None:
+            return None
+        hs = [(n, self.tm.node_holder.get(n)) for n in self.nbrs[slot]]
+        hs = [(n, h) for n, h in hs if h is not None and h != r.id]
+        for n, h in hs:
+            if self.robots[h].docking:
+                return Waiting(r.id, b, h)
+        if len({math.copysign(1, self.g.nodes[n].y - self.g.nodes[slot].y) for n, _ in hs}) > 1:
+            return Waiting(r.id, b, hs[0][1])
+        return None
 
     def _arrived(self, r):
         r.goal = None
+        if self.g.is_free(r.node):                      # 비전 구역: 지나가는 건 예약 없이, 서서 일하는 자리는 잡아 둠 (같은 자리로 다른 로봇을 안 보냄)
+            self.tm.node_holder[r.node] = r.id
         if r.state == "TO_CHARGER":
             self._set(r, "CHARGING")
             self._log("충전 시작", r, detail={"battery": round(r.battery)})
@@ -849,10 +1168,44 @@ class Manager:
             self._event("STATUS", "상하차 대기", t, r, {"location_id": s["location_id"], "kind": s["kind"]})
 
     def _fail(self, r, what, message=""):
+        r.fails += 1
+        if RETRY_MAX and r.fails > RETRY_MAX:           # 다시 보내도 계속 실패 → 멈추고 관리자에게 (FM_RETRY_MAX 줄 때만)
+            r.stuck, r.retry_at = True, None
+            self._trace("STUCK", robot=r.id, why=what, fails=r.fails, message=message)
+            self._event("ALERT", f"로봇 {r.id}번 {what} {RETRY_MAX}번 다시 해도 실패 → 멈춤. 확인 뒤 '취소·복귀'", r.task, r,
+                        {"reason": "stuck"} | ({"message": message} if message else {}))
+            return
         r.retry_at = self.clock() + RETRY_S
+        self._trace("RETRY", robot=r.id, why=what, n=r.fails, max=RETRY_MAX, sec=RETRY_S)
         if not r.failed:
             self._event("ALERT", f"로봇 {r.id}번 {what} 실패", r.task, r, {"reason": "nav_failed"} | ({"message": message} if message else {}))
         r.failed = True
+
+    def _where(self, r):
+        """로그용: 로봇이 알린 좌표 · 방향 · 지금 노드까지 · 집 충전소까지 거리"""
+        h, n = self.g.nodes[r.charger], self.g.nodes[r.node]
+        return {"robot": r.id, "node": r.node, "at": [round(r.x, 3), round(r.y, 3)], "yaw_deg": round(math.degrees(r.yaw or 0.0)),
+                "node_cm": round(math.hypot(r.x - n.x, r.y - n.y) * 100), "home": r.charger,
+                "home_cm": round(math.hypot(r.x - h.x, r.y - h.y) * 100), "home_r_cm": round(HOME_R * 100)}
+
+    def _real_slot(self, r, want):
+        """선반 칸에 들어간 로봇이 실제로 어느 칸에 있나 (로봇 좌표 · 방향으로). 모르면 want 그대로. want=None: 칸 안이면 그 칸, 아니면 None"""
+        if r.x is None or r.yaw is None or (want is not None and (want not in self.g.nodes or "charger" in self._uses(want))):
+            return want
+        px, py = r.x - SLOT_BACK * math.cos(r.yaw), r.y - SLOT_BACK * math.sin(r.yaw)
+        d = {n.id: math.hypot(n.x - px, n.y - py) for n in self.g.nodes.values() if n.kind == "dock" and "charger" not in self._uses(n.id)}
+        best = min(d, key=d.get)
+        if want is None:                                # 어느 칸 안인지만 (없으면 None)
+            return best if d[best] <= SLOT_TOL else None
+        return best if best != want and d[best] <= SLOT_TOL and d[best] < d[want] - 0.05 else want
+
+    def _wrong_slot(self, r, want, real):
+        self._trace("WRONG_SLOT", robot=r.id, want=want, real=real, at=[round(r.x, 3), round(r.y, 3)], yaw_deg=round(math.degrees(r.yaw)))
+        self._event("ALERT", f"로봇 {r.id}번이 {want} 대신 {real} 칸에 있음 (로봇 좌표 {r.x:.2f}, {r.y:.2f}) → {real} 로 봄", r.task, r,
+                    {"reason": "wrong_slot", "want": want, "real": real})
+        self.tm.arrive(r.id, want, real)
+        self.tm.place(r.id, real)
+        r.node = real
 
     def _mine(self, rid, no):
         r = self.robots.get(rid)
