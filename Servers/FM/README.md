@@ -11,14 +11,23 @@
 | `navgraph.py` | 지도 그래프 · 최단 경로 (A*) |
 | `traffic.py` | 교통 관제 |
 | `mapf.py` | MAPF 경로 계획 (`FM_PLANNER=mapf` 일 때) |
+| `mapf_viz.py` | CBS 과정 (A* 경로 · 충돌 · 최종 경로) 을 RViz 로 (`/fm/mapf`) |
+| `aisle.py` | 창고 통로 규칙: 비켜 지나가기 · 빈 쪽 도킹 · 돌 자리 없으면 대기 |
+| `footprint.py` | 로봇 몸 모양 + 로봇 지도로 '이 자리 · 방향이면 벽에 닿나' |
 | `graph_path.py` | 그래프 선을 따라 촘촘한 경로 (`FM_NAV=follow` 일 때) |
 | `ros_driver.py` | 로봇과 ROS 2 통신 |
+| `camera.py` | 카메라 · CCTV 영상 받기 (UDP) |
+| `ai_client.py` | AI 서버에 사진 보내기 (순찰 · 추종, `AI_URL`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
+| `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일). `Tools/final_map_web.py` 가 만듦 |
+| `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=11 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
+| `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=11 Servers/FM/rviz.sh 1 2` |
+| `run/` | 기록 · 계정 DB (git 제외) |
 
 ## 실행
 
-보통은 `Deploy/start.sh` 가 Web 서버와 같이 켠다. 따로 켜려면:
+보통은 `Servers/FM/fms.sh` 가 Web 서버와 같이 켠다. 따로 켜려면:
 ```bash
 cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 ```
@@ -26,9 +35,10 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 |---|---|---|
 | `ROBOTS` | `1` | 켠 로봇 번호 |
 | `FM_PORT` | `8100` | HTTP 포트 (`127.0.0.1` 만) |
-| `FM_GRAPH` | `testbed_graph.json` | 그래프 파일 (start.sh 는 `Shared/Config/farm_map/course_graph.json`) |
+| `FM_GRAPH` | `map/course_graph.json` | 그래프 파일 (fms.sh 는 `MAP_DIR/course_graph.json`) |
 | `TRACE` | 없음 | 기록 파일 (JSONL) |
-| `FM_PLANNER` | `reserve` | 교통 방식: `reserve` 노드 예약만 · `mapf` CBS 로 미리 계획 |
+| `FM_PLANNER` | `mapf` | 교통 방식: `mapf` CBS 로 미리 계획 (기본) · `reserve` 노드 예약만 |
+| `CAM_PORT` | `5000` | 카메라 영상 받는 UDP 포트 |
 | `FM_NAV` | `poses` | 로봇에 보내는 방식: `poses` 노드 순서 (navigate_through_poses) · `follow` 촘촘한 경로 (FollowPath) |
 
 ## 구현
@@ -71,14 +81,29 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 
 메시지 정의: `Hardware/Mate/farmmate/src/farmmate_msgs` (로봇 배포 브랜치 `deploy/mate` 에도 들어가도록 여기 둠)
 
+### 카메라 영상 (`camera.py`, VF)
+로봇 카메라 · CCTV 가 JPEG 를 조각내 UDP `CAM_PORT` 로 보낸다 (지금 초당 2장). 조각마다 머리말 10바이트 (big-endian) + JPEG 조각 (최대 1400바이트):
+
+| 바이트 | 이름 | 뜻 |
+|---|---|---|
+| 1 | `source` | 0 로봇 카메라 · 1 CCTV |
+| 1 | `cam_id` | 로봇 번호 · CCTV 번호 |
+| 4 | `frame_id` | 사진 번호 (1장마다 +1) |
+| 2 | `chunk_idx` | 몇 번째 조각 (0부터) |
+| 2 | `chunk_count` | 모두 몇 조각 |
+
+- 같은 `frame_id` 조각을 모아 한 장으로. 0.3초 안에 다 안 오면 버림. 카메라마다 마지막 사진만 둔다
+- 받은 것 확인: `curl localhost:8100/cameras` (받은 장수 · 버린 장수 · 마지막 사진 나이)
+
 ### HTTP (`api.py`)
-`GET /config` · `POST /tasks` · `DELETE /tasks/{id}` · `POST /tasks/{id}/stop_done` · `POST /tasks/{id}/follow` · `GET /state` · `GET /logs`
+`GET /config` · `POST /tasks` · `DELETE /tasks/{id}` · `POST /tasks/{id}/stop_done` · `POST /tasks/{id}/follow` · `GET /state` · `GET /logs` · `GET /camera/{robot|cctv}/{id}` (MJPEG) · `GET /camera/{robot|cctv}/{id}/latest.jpg` · `GET /cameras`
 (형식은 `Shared/API/interface_spec_v5.md`)
 
 ## 문제 해결
 
 | 증상 | 해결 |
 |---|---|
-| 로봇이 "끊김" | 로봇 `start.sh` · `ROS_DOMAIN_ID` 확인 → `Deploy/check/pc_check.sh mateN` |
+| 로봇이 "끊김" | 로봇 `start.sh` · `ROS_DOMAIN_ID` 확인  |
 | 작업이 배정되지 않음 | 로봇이 충전소에서 위치를 잡았는지, 배터리가 충분한지 |
-| 로봇끼리 서로 기다리며 멈춤 | 기록(`Deploy/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |
+| 카메라 화면이 "영상 없음" | `curl localhost:8100/cameras` 에 그 카메라가 있는지. 없으면 보내는 쪽 IP · 포트, 방화벽 `sudo ufw allow 5000/udp` |
+| 로봇끼리 서로 기다리며 멈춤 | 기록(`Servers/FM/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |

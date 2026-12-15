@@ -222,6 +222,10 @@ __marimo__/
 # FarmMate
 install/
 log/
-Deploy/run/
+Servers/FM/run/
 *.db
 *.jsonl
+# 관제 개발 · 시험 도구 (레포에 안 올림, 개발 폴더용)
+Servers/FM/check/
+Servers/FM/demo.sh
+Servers/FM/RUN.md

@@ -18,6 +18,8 @@ class Agent:
     goal: str
     prefix: list[str] = field(default_factory=list)   # 이미 보낸 노드 (바꿀 수 없음)
     fixed: bool = False                                # 서 있는 로봇 (상하차 대기 · 충전 등): 그 자리에 계속
+    ban: frozenset = frozenset()                       # 가면 안 되는 방향 간선 (u, v) (창고 도킹 방향, aisle.entry_bans)
+    w: float = 1.0                                     # 우선순위 무게: 계획 비용 = Σ 무게 × 걸음 수 → 무게 큰 로봇이 덜 기다리게 (12-14 우선순위 통일)
 
 
 class Plan:
@@ -63,6 +65,8 @@ class Plan:
     def order_block(self, rid: int, idx: int, frm: str, to: str, progress: dict[int, int]) -> int | None:
         """rid 가 seq[idx] (= to) 로 들어가도 되나? 계획상 먼저 지나갈 로봇이 아직 안 지났으면 그 로봇 id."""
         t_me = self.my_visit(rid, idx)
+        if self.g.is_free(to) and idx < len(self.seq[rid]) - 1:
+            return None                              # 재배지 안 지나가기: 순서 없음 (서는 자리는 관제 예약이 막음)
         for t, o, oi in self.visits.get(to, []):
             if o != rid and t < t_me and o in progress and progress[o] <= oi:
                 return o                             # o 가 아직 to 를 안 지남 (지금 to 에 있거나 오기 전)
@@ -75,6 +79,12 @@ class Plan:
         return None
 
 
+def standing(p, t):
+    """t 에 그 노드에 서 있나 (끝 · 제자리 대기)"""
+    n = p[min(t, len(p) - 1)]
+    return t >= len(p) - 1 or (t > 0 and p[t - 1] == n) or p[t + 1] == n
+
+
 def occupied(g, p, t):
     """t 에 차지하는 구역들: 지금 노드의 구역 + 다음 칸으로 가는 간선의 구역"""
     n = p[min(t, len(p) - 1)]
@@ -84,10 +94,15 @@ def occupied(g, p, t):
     return zs - {None}
 
 
+TRACE_MAX = 300       # 과정 기록: 펼친 갈래 최대 개수 (검증 화면 · RViz 용)
+
+
 class CBS:
-    def __init__(self, g):
+    def __init__(self, g, trace: bool = False):
         self.g = g
         self._h: dict[str, dict[str, int]] = {}
+        self.trace = trace                 # True 면 solve 때 과정 기록 → self.last_trace
+        self.last_trace: dict | None = None
 
     def _hops(self, goal):
         if goal not in self._h:
@@ -131,7 +146,7 @@ class CBS:
             for v in list(g.adj[u]) + [u]:
                 if v != u and v in g.area and g.area[v] not in ok_area:
                     continue                           # 재배지 · 창고 안: 일 있을 때만
-                if (v, t + 1) in came or ('v', v, t + 1) in cons or ('e', u, v, t) in cons:
+                if (v, t + 1) in came or ('v', v, t + 1) in cons or ('e', u, v, t) in cons or (u, v) in a.ban:
                     continue
                 zt = {g.nodes[u].zone, g.zone_of_edge(u, v) if v != u else None} - {None}
                 if any(('z', z, t) in cons for z in zt) or ('z', g.nodes[v].zone, t + 1) in cons:
@@ -151,15 +166,24 @@ class CBS:
             for i, j in itertools.combinations(ids, 2):
                 pi, pj = paths[i], paths[j]
                 a, b = self._at(pi, t), self._at(pj, t)
-                if a == b:
+                free_a = g.is_free(a)                  # 재배지(비전 구역): 지나가는 건 로봇이 비켜 감. 서 있는 로봇이 있을 때만 충돌
+                if a == b and (not free_a or standing(pi, t) and standing(pj, t)):
                     return i, j, ('v', a, t), ('v', a, t)
                 a1, b1 = self._at(pi, t + 1), self._at(pj, t + 1)
-                if t + 1 < T and a == b1 and b == a1 and a != b:
+                if t + 1 < T and a == b1 and b == a1 and a != b and not (free_a and g.is_free(b)):
                     return i, j, ('e', a, a1, t), ('e', b, b1, t)
+                if b in g.near.get(a, ()) or b in g.across.get(a, ()):   # 가까운 노드 (몸이 겹침) · 맞은편 칸 (규칙 A, 12-12)
+                    return i, j, ('v', a, t), ('v', b, t)
                 zi, zj = occupied(g, pi, t), occupied(g, pj, t)
                 for z in zi & zj:
                     if g.zone_capacity.get(z, 1) <= 1:
                         return i, j, ('z', z, t), ('z', z, t)
+            for z, cap in g.zone_capacity.items():         # 2대 이상 구역 (창고 통로): 정원 넘으면 앞의 두 대끼리 충돌
+                if cap <= 1 or z in g.free_zones:
+                    continue
+                inz = [r for r in ids if z in occupied(g, paths[r], t)]
+                if len(inz) > cap:
+                    return inz[0], inz[1], ('z', z, t), ('z', z, t)
         return None
 
     def solve(self, agents: list[Agent]) -> tuple[dict[int, list[str]] | None, dict]:
@@ -167,22 +191,36 @@ class CBS:
         by = {a.rid: a for a in agents}
         cons = {a.rid: frozenset() for a in agents}
         paths = {}
+        # 과정 기록 (trace=True): 로봇별 A* 경로 → 갈래(제약 트리) 마다 찾은 충돌 · 새 제약 · 다시 찾은 경로 → 고른 갈래
+        tr = {"agents": [{"rid": a.rid, "start": a.start, "goal": a.goal, "prefix": list(a.prefix), "fixed": a.fixed} for a in agents],
+              "astar": {}, "tree": [], "solution": None} if self.trace else None
+        self.last_trace = tr
         for a in agents:
             p = self._search(a, set())
             if p is None:
                 return None, {"why": f"mate{a.rid} 길 없음", "nodes": 0, "ms": 0}
             paths[a.rid] = p
-        cost = lambda ps: sum(len(p) for p in ps.values())
+            if tr is not None:
+                tr["astar"][a.rid] = list(p)
+        cost = lambda ps: sum(by[rid].w * len(p) for rid, p in ps.items())
         tie = itertools.count()
-        openq = [(cost(paths), next(tie), cons, paths)]
+        openq = [(cost(paths), next(tie), cons, paths, 0)]
+        if tr is not None:
+            tr["tree"].append({"id": 0, "parent": None, "who": None, "con": None, "cost": cost(paths), "path": None})
         n = 0
         while openq:
             if n >= NODE_LIMIT or time.perf_counter() - t_start > TIME_LIMIT:
                 return None, {"why": "시간 초과", "nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1)}
-            _, _, cons, paths = heapq.heappop(openq)
+            _, _, cons, paths, nid = heapq.heappop(openq)
             n += 1
             c = self._conflict(paths)
+            if tr is not None and nid < len(tr["tree"]):
+                tr["tree"][nid]["order"] = n                      # 몇 번째로 펼쳤나
+                tr["tree"][nid]["conflict"] = None if c is None else {"a": c[0], "b": c[1], "kind": c[2][0], "at": list(c[2][1:-1]), "t": c[2][-1]}
             if c is None:
+                if tr is not None:
+                    tr["solution"] = nid
+                    tr["final"] = {rid: list(p) for rid, p in paths.items()}
                 return paths, {"nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1), "steps": cost(paths)}
             i, j, ci, cj = c
             for who, cc in ((i, ci), (j, cj)):
@@ -193,5 +231,10 @@ class CBS:
                     continue
                 np_ = dict(paths)
                 np_[who] = p
-                heapq.heappush(openq, (cost(np_), next(tie), nc, np_))
+                kid = -1
+                if tr is not None and len(tr["tree"]) < TRACE_MAX:
+                    kid = len(tr["tree"])
+                    tr["tree"].append({"id": kid, "parent": nid, "who": who, "con": {"kind": cc[0], "at": list(cc[1:-1]), "t": cc[-1]},
+                                       "cost": cost(np_), "path": list(p)})
+                heapq.heappush(openq, (cost(np_), next(tie), nc, np_, kid if kid >= 0 else 10 ** 9))
         return None, {"why": "충돌 없는 계획 없음", "nodes": n, "ms": round((time.perf_counter() - t_start) * 1000, 1)}

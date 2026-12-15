@@ -8,17 +8,17 @@
 
 ## 실행
 
-보통은 `Deploy/start.sh` 가 FM 서버와 같이 켠다. 따로 켜려면:
+보통은 `Servers/FM/fms.sh` 가 FM 서버와 같이 켠다. 따로 켜려면:
 ```bash
 cd Servers/Web && WEB_HOST=0.0.0.0 python3 server.py
 ```
 | 환경 변수 | 기본값 | 뜻 |
 |---|---|---|
-| `WEB_HOST` | `127.0.0.1` | 접속 허용 범위 (start.sh 는 `0.0.0.0`) |
+| `WEB_HOST` | `127.0.0.1` | 접속 허용 범위 (fms.sh 는 `0.0.0.0`) |
 | `WEB_PORT` | `8000` | 포트 |
 | `FM_PORT` | `8100` | FM 서버 포트 |
 | `ADMIN_KEY` | `farm-2026` | 관리자 로그인 키 |
-| `WEB_DB` | `server.py` 옆 `web.db` | 임시 계정 파일 (start.sh 는 `Deploy/run/web.db`) |
+| `WEB_DB` | `server.py` 옆 `web.db` | 임시 계정 파일 (fms.sh 는 `Servers/FM/run/web.db`) |
 | `MAP_DIR` | 없음 | 지도 폴더 (`farm_data.js` · 지도 그림) |
 
 ## 구현
@@ -30,11 +30,12 @@ cd Servers/Web && WEB_HOST=0.0.0.0 python3 server.py
 |---|---|
 | `/login` · `/login/admin` · `/logout` · `/me` · `/users` | 여기서 바로 답함 (계정 파일 `web.db`) |
 | `/api/...` | 로그인 확인 → 사람 정보(user · user_name · role)를 붙여 FM 에 넘김 |
+| `/camera/...` | 로그인 확인 → FM 영상(MJPEG) 중계 |
 | 나머지 | 화면 파일: `GUI/Admin` · `GUI/User` 의 html, `GUI/common` 의 js · css · fonts. `MAP_DIR` 가 있으면 지도 파일은 거기서 |
 
 - 로그인은 쿠키(`sid`)
 - 계정은 지금 임시로 `web.db` (SQLite 파일, 처음 켤 때 자동 생성)에 둔다. FM 서버에 DB 를 만들면 계정도 그쪽(`UserInfo`)으로 옮긴다
-- 카메라 주소는 아직 "카메라 연결 전" 그림
+- `/camera/{robot|cctv}/{id}`: FM 의 MJPEG 영상을 그대로 흘려보냄. 영상이 없으면 "영상 없음" 그림
 
 ## 문제 해결
 

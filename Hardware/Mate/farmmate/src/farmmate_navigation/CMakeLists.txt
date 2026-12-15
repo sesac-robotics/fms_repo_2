@@ -1,6 +1,7 @@
 cmake_minimum_required(VERSION 3.8)
 project(farmmate_navigation)
 find_package(ament_cmake REQUIRED)
-install(DIRECTORY launch params maps DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY launch params DESTINATION   # 지도는 farmmate/config/maps 하나만 (12-15)
+  share/${PROJECT_NAME})
 install(PROGRAMS scripts/make_mate_nav2_params DESTINATION lib/${PROJECT_NAME})
 ament_package()

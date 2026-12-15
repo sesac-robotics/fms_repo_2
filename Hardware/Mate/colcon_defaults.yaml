@@ -1,0 +1,13 @@
+build:
+  base-paths:
+    - .
+  packages-ignore:
+    - pinky_gz_sim
+    - pinky_mujoco
+
+list:
+  base-paths:
+    - .
+  packages-ignore:
+    - pinky_gz_sim
+    - pinky_mujoco
