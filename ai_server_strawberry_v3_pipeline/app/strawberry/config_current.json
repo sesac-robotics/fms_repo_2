@@ -1,0 +1,54 @@
+{
+ "_설명": "경로는 StrawberryPipeline.load(weights_dir, ...) 의 weights_dir 기준 상대 경로. enabled_cameras 에 없는 카메라는 읽지 않음",
+ "enabled_cameras": [
+  "front",
+  "side"
+ ],
+ "fruit_model": "yolo_fruit/runs/fruit_v6/weights/best.pt",
+ "fruit_conf": 0.4,
+ "fruit_imgsz": 640,
+ "session_ttl_sec": 120,
+ "judge": {
+  "conf": 0.25,
+  "imgsz": [
+   1280,
+   640
+  ],
+  "small_conf": 0.5,
+  "small_nmax": 0.9,
+  "suspect_conf": 0.4,
+  "suspect_nmax": 0.9,
+  "suspect_thr": 0.4,
+  "type_min_px": 100,
+  "type_conf": 0.8
+ },
+ "cameras": {
+  "front": {
+   "lesion_yolo": "yolo/runs/disease_v5_afz/weights/best.pt",
+   "classifier": "finetune/strawberry_imagenet_3cls_v5.pt",
+   "min_px": 150,
+   "thr": 0.5,
+   "defer_small": true,
+   "track_window": 10,
+   "track_confirm": 3,
+   "track_promote": 7,
+   "track_min_frames": 3,
+   "vel_hold_max": 10,
+   "vel_decay": 1.0
+  },
+  "side": {
+   "lesion_yolo": "yolo/runs/disease_v5_afz/weights/best.pt",
+   "classifier": "finetune/strawberry_imagenet_3cls_v5.pt",
+   "min_px": 150,
+   "thr": 0.5,
+   "defer_small": true,
+   "track_window": 4,
+   "track_confirm": 2,
+   "track_promote": 4,
+   "track_min_frames": 2,
+   "vel_hold_max": 10,
+   "vel_decay": 1.0
+  }
+ },
+ "ripeness_classifier": "codex/rename/ripeness/runs/final_effv2s_3c_s0/best.pt"
+}
