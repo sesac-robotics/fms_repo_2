@@ -1,0 +1,16 @@
+input: http://CAMERA_IP:5001/stream
+output: releases/farmmate_camera_trial_20261214/runs
+base_config: experiments/detection_reassessment_20261213/pipeline_T02.yaml
+t02_engine: experiments/T02_engine_optimization_20261213/aux_models/T02.engine
+robot_id: mate3
+processing_fps: 15
+input_fps: 30
+mock_pose: null
+mock_receiver: false
+spool_quota_bytes: 536870912
+min_free_bytes: 67108864
+finish_timeout_seconds: 30
+live_duration_seconds: 20
+record_video: true
+visualize: true
+camera_rotation: 0

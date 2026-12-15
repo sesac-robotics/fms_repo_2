@@ -1,0 +1,63 @@
+detector:
+  class_mapping:
+    0: null
+  confidence: 0.25
+  device: cuda
+  imgsz: 640
+  include_masks: false
+  model_id: T02
+  predict_args:
+    retina_masks: true
+  type: yolo
+  weights: results/local_fruit_training/T02_v1_local/weights/best.pt
+mode: D
+models:
+- batch_size: 2
+  batch_wait_seconds: 0.02
+  device: cuda
+  imgsz: 224
+  kind: ripeness
+  min_confidence: 0.6
+  model_id: T05_v1
+  policy:
+    budget: 3
+    min_interval_frames: 8
+    quality_gain: 0.08
+  type: crop_classifier
+  weights: results/T05_integrated_20261212/model/weights/best.pt
+- batch_size: 2
+  batch_wait_seconds: 0.02
+  device: cuda
+  kind: disease
+  min_confidence: 0.6
+  model_id: disease_whole_fruit
+  policy:
+    budget: 5
+    min_interval_frames: 8
+    quality_gain: 0.08
+  resnet: models/disease_resnet50.pt
+  type: whole_fruit_resnet
+object:
+  execution: sequential
+  finalize_seconds: 2.0
+  lost_frames: 30
+  max_live_objects: 256
+  max_pending_images: 8
+  nms:
+    iou: 0.7
+    mode: class_agnostic
+  observations:
+    max_bytes: 67108864
+    min_difference: 0.025
+    min_gap_frames: 5
+    top_k: 3
+  quality:
+    crop_margin: 0.1
+    max_bright_fraction: 0.65
+    max_dark_fraction: 0.65
+    max_neighbor_overlap: 0.35
+    min_sharpness: 15
+    min_size: 18
+    reject_boundary: true
+tracker:
+  type: botsort

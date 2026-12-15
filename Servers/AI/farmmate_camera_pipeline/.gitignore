@@ -1,0 +1,15 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+runs/
+*.pth
+*.onnx
+*.mp4
+*.sqlite*
+*.log
+.env
+
+# Include the six supplied pipeline model assets.
+!*.pt
+!*.engine
