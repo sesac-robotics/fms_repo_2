@@ -13,23 +13,23 @@ from ultralytics import YOLOE
 PORT = "/dev/ttyUSB0"
 BAUD = 115200
 
-PAN_MIN = 60
-PAN_MAX = 120
-TILT_MIN = 80
-TILT_MAX = 100
+PAN_MIN = 50
+PAN_MAX = 130
+TILT_MIN = 70
+TILT_MAX = 110
 
-MOVE_INTERVAL = 0.1
+MOVE_INTERVAL = 0.15
 LOST_TIME = 3.0
 CONF = 0.15
 CONFIRM_FRAMES = 3
 
-DEAD_X = 30
-DEAD_Y = 25
+DEAD_X = 20
+DEAD_Y = 20
 
-PAN_RIGHT = "d"
-PAN_LEFT = "a"
-TILT_UP = "s"
-TILT_DOWN = "w"
+PAN_RIGHT = "a"
+PAN_LEFT = "d"
+TILT_UP = "w"
+TILT_DOWN = "s"
 
 SAVE_DIR = Path.home() / "ai_cctv" / "events"
 SAVE_DIR.mkdir(parents=True, exist_ok=True)
