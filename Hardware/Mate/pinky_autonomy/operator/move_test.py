@@ -333,7 +333,7 @@ io.x, io.y = 2.30, 2.50
 run(r, io, [(0, gc(1, mc.MOVE, ['R_S']))], until=1.0)
 expect('15cm 밖이면 모름 → Nav2', not any('지금 노드' in l for l in io.logs) and any('nav:R_S' in l for l in io.logs))
 
-print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(통로 가운데 0.175m) → 통로 방향 정렬 → 도킹')
+print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(bay_stage, 12-15 0.21m) → 통로 방향 정렬 → 도킹')
 cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
 cfg3['charger_mode'] = 'map'
@@ -344,9 +344,9 @@ for slot in bays3:
     raw, marks = mc.plan(c, cfg3, bays3, None)
     segs = core.build_segments(raw, bays3)
     d = math.hypot(segs[0].p['x'] - ex, segs[0].p['y'] - ey)
-    if not ([s_.kind for s_ in segs] == ['nav', 'align', 'dock'] and abs(d - 0.175) < 0.002 and segs[1].p['either']):
-        expect(f'{slot} 칸 앞 0.175 → 정렬 → 도킹', False, (d, [s_.kind for s_ in segs]))
-expect('14칸 모두 칸 앞 0.175 → 정렬(가까운 쪽) → 도킹', True)
+    if not ([s_.kind for s_ in segs] == ['nav', 'align', 'dock'] and abs(d - float(cfg3['bay_stage'])) < 0.002 and segs[1].p['either']):
+        expect(f'{slot} 칸 앞 {cfg3["bay_stage"]} → 정렬 → 도킹', False, (d, [s_.kind for s_ in segs]))
+expect(f'14칸 모두 칸 앞 {cfg3["bay_stage"]} → 정렬(가까운 쪽) → 도킹', True)
 
 print('16) 재배지: F1M → [F1W, F2W, F2M] = 비전(F1 서쪽, 베드 끝 15cm 안쪽까지) → Nav2 모서리·세로 → Nav2 F2 입구 → 정렬 → 비전')
 N3 = json.load(open(os.path.join(HERE, 'robot_graph_mate2.json'), encoding='utf-8'))['nodes']

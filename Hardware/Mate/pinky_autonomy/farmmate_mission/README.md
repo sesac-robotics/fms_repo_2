@@ -29,8 +29,8 @@ source ~/mate4/install/setup.bash
 
 ## 구조
 
-- `farmmate_mission/lib/` = **`../dock/`, `../operator/` 원본의 복사본** (`sync.sh` 가 만듦). 고칠 때는 원본을 고치고 `bash sync.sh` → 다시 빌드. lib 를 직접 고치지 마세요
-- `farmmate_mission/run.py` = 실행 입구 (lib 를 import 경로에 넣고, 기록 폴더로 이동, `config/` 이름 찾기)
+- `farmmate_mission/core/` = **`../dock/`, `../operator/` 원본의 복사본** (`sync.sh` 가 만듦). 고칠 때는 원본을 고치고 `bash sync.sh` → 다시 빌드. core 를 직접 고치지 마세요. (12-15 이름 lib → core: 저장소 .gitignore 의 `lib/` 규칙에 걸려 git 에 안 올라갔음)
+- `farmmate_mission/run.py` = 실행 입구 (core 를 import 경로에 넣고, 기록 폴더로 이동, `config/` 이름 찾기)
 - `config/` = `move_config*.yaml` (bays 경로만 원본과 다름), `bays*.yaml`, `robot_graph_*.json`, `routes/`
 
 ## 알아둘 것
