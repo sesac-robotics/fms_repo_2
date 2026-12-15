@@ -1,0 +1,47 @@
+# mate4 비전 → Nav2 → S8 도킹 시험 (2026-12-09, 지도 1208.3edit)
+#   지금 위치(위 통로 모퉁이 쪽 끝, 입구 쪽을 보고 섬)에서 출발
+#   → 위 통로를 비전으로 입구 15cm 앞까지 (방향 약 -156°) → Nav2 로 통로를 빠져나와 S8 앞 → S8 도킹 → 대기 → 빠져나오기
+#   모퉁이는 이 경로에 없음 (route_vision.yaml 은 나중에)
+#
+# 미리 띄울 것 (모두 ROS_DOMAIN_ID=14)
+#   로봇: ~/mate4/start.sh · 카메라(camera_ros format:=RGB888) · 비전 노드(--cmd-topic /mate4/cmd_vel --scan-topic /mate4/scan)
+#   PC:   cd ~/pinky_pro/dock && python3 dock.py --target bay --remote --ns mate4 --corridor 40   (run 14 S11 과 같은 설정)
+#   위치: python3 pose_set.py --ns mate4  (라이다 점이 벽에 겹치게)
+# 실행: cd ~/pinky_pro/operator && python3 orchestrator.py route_vision_s8.yaml --ns mate4
+
+frames:
+  map: map
+  base: base_footprint
+
+bays: ../bays.yaml          # S8: entry (2.512, 2.068), 열린 방향 -153.6°
+
+segments:
+  # 위 통로 가운데 선 (방향 24° 의 반대 = -156°). 입구(안쪽 선 왼쪽 끝 x 약 2.18) 약 15cm 안쪽, 양쪽 벽이 다 보일 때 끝
+  #   → 통로 밖으로 나가는 건 Nav2 (24cm 통로용 설정, run 16 에서 위 통로 전체를 가운데로 주행)
+  #   run 17 (12-09 15:41): exit 을 통로 밖 (2.00, 2.59) 에 뒀더니 입구 근처에서 비전이 AVOID/PASS 로 오른쪽으로 26° 틀어
+  #   (2.10, 2.61, 177°) 에서 끝 → 꼬리가 안쪽 선 끝(지도)에 겹침 → Nav2 'Start occupied' 로 0.6s 만에 ABORTED
+  - type: vision
+    name: 위 통로 (입구 쪽으로)
+    exit: [2.35, 2.75]
+    exit_radius: 0.08
+    end_on_no_path: false   # 통로 중간 끝 → NO_PATH 로 끝내지 않음
+    timeout: 40
+
+  # type: bay = nav(S8 앞) + dock(S8)
+  #   S8 앞은 넓은 곳 (열린 방향으로 1.5m 이상 비어 있음, 칸 앞 지점에서 가장 가까운 장애물 약 18cm = 옆 칸 판)
+  #   heading: along (기본) → 선반 면을 따라 내려오던 방향(-63.6°) 그대로 S8 앞 20cm 에 섬 → 도킹 노드가 감시하며 90° 돌아 후진
+  #   stage 0.30 (12-09 16:05): 기본 0.20(38cm 통로용)이면 칸 앞 지점에서 옆 칸 판까지 지도상 18cm < 회전 반지름 19cm
+  #     → bdock run 45 에서 도킹 노드가 바로 90° 못 돌고 '선반 마주보기 → 뒤로 SHIFT → 반 바퀴' 계획(로봇 앞이 칸을 봄)
+  #     0.30 이면 지도상 여유 28cm → 바로 90° 돌아 후진할 것
+  - type: bay
+    bay: S8
+    stage: 0.30
+
+  - type: wait
+    name: S8 대기
+    sec: 3
+
+  # 도킹 뒤 로봇 앞이 칸 바깥(열린 쪽)을 봄. 앞이 넓어서 15cm
+  - type: drive
+    name: S8 빠져나오기
+    dist: 0.15

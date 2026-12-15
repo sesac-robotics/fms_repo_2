@@ -1,0 +1,33 @@
+# mate4 비전 주행 시험 1 — 위 통로(직선)만 (2026-12-09, 지도 1208.3edit)
+#   Nav2 로 위 통로 입구 앞 → 방향 맞추기 → 비전 주행 → 모퉁이 25cm 앞에서 멈춤 (끝. 로봇은 손으로 꺼냄)
+#   좌표 = 지도에서 잰 통로 가운데 (폭 약 23cm). 실측으로 보정할 것: 로봇을 그 자리에 두고 --check 의 TF 위치
+#   ※ base_footprint 는 로봇 앞쪽 (앞 +4cm, 뒤 -17cm) → 아래 좌표는 로봇 '앞부분' 위치
+#
+# 미리 띄울 것: 로봇 ~/mate4/start.sh, 카메라, 비전 노드(--cmd-topic /mate4/cmd_vel --scan-topic /mate4/scan)
+# 실행: cd ~/pinky_pro/operator && python3 orchestrator.py route_vision_top.yaml --ns mate4
+
+frames:
+  map: map
+  base: base_footprint
+
+segments:
+  # 통로 입구(안쪽 선 왼쪽 끝, x 약 2.18) 30cm 앞, 통로 방향(24°)을 보고 섬. 바깥 벽까지 약 9cm → Nav2 가 못 가면 x 를 줄이지 말고 알려 줄 것
+  - type: nav
+    name: 위 통로 입구 앞
+    x: 1.91
+    y: 2.55
+    yaw: 24
+
+  # Nav2 yaw 허용 오차 0.45rad(26°) → 비전 전에 방향만 다시 맞춤 (제자리 회전, 장애물 검사 없음)
+  - type: align
+    name: 위 통로 정렬
+    yaw: 24
+    tol: 3
+
+  # 모퉁이(통로 가운데 선이 꺾이는 곳 3.06, 3.06) 25cm 앞에서 끝. 모퉁이는 폭이 좁아 제자리 회전 불가(여유 약 13cm < 꼬리 17.5cm)
+  - type: vision
+    name: 위 통로
+    exit: [2.83, 2.96]
+    exit_radius: 0.10
+    end_on_no_path: false   # 통로 중간 끝 → NO_PATH 로 끝내지 않음 (NO_PATH 5초면 FAIL)
+    timeout: 40
