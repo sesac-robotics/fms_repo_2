@@ -220,3 +220,15 @@ mate3 bringup 및 실제 카메라 640×480, JPEG 85, 30FPS, 패킷 간격 0µs,
 기본 두 시험의 FM 소켓 드롭과 A→B 손실이 각각 정확히 일치하고, 나머지 구간에는 손실이 없었다. 큰 버퍼의 두 반복과 이후 실제 수정된 릴레이의 추가 두 반복(534/534 및 533/533 프레임, A→B/B→C/C→D 모두 패킷 손실 0)은 이 환경에서 수신 버퍼 부족이 원인이었음을 뒷받침한다. Linux는 요청한 4 MiB에 대해 `getsockopt` 값 8 MiB를 보고했다. OS 제한이 다른 환경에서는 실제 버퍼가 줄어들 수 있으므로 릴레이가 요청값과 실제값을 출력한다. 이 결과는 모든 무선 환경에서 무손실을 보장하지 않는다.
 
 AI는 각 시도에서 재조립된 526/532/531/527프레임 중 265/266/267/264프레임을 추론했다. 이는 30FPS 입력에서 15FPS 최신 프레임 선택으로 생략된 양이며 패킷 손실과 별도다. 비교 자료는 `validation_20261215_buffer/comparison.json`; 전체 원시 패킷 추적은 `/tmp/farmmate_buffer_comparison`에 있다. 시험 후 웹캠 송신과 시험용 ROS bringup이 남지 않았음을 확인했다.
+
+## 독립 AI 서버 운영 흐름 검증
+
+RTX 4050에서 실제 FastAPI 서버, 기존 UDP relay 및 재생 송신기를 사용해 실물 시험 영상의 동일 구간을 각 150프레임, 15FPS, JPEG 85로 전달했다. 제어는 시험용 HTTP 클라이언트이며 FM 운영 서비스가 아니다. 위치는 검증을 위한 모의 데이터다. 모델 초기화 후 준비, 세션 시작·종료, 동일 워커 유지, GPU 추론, 선택 관측 위치, SQLite 저장 및 HTTP 결과 조회를 확인했다.
+
+| 회차 | 상태 | 전송 / 처리 | 객체 / 확정 결과 | 작업 |
+|---|---|---:|---:|---|
+| 1 | COMPLETED | 150 / 150 | 8 / 8 | COMPLETED 11, UNKNOWN 1 |
+| 2 | FAILED: stream_disconnected | 150 / 136 | 8 / 8 | COMPLETED 11, UNKNOWN 1 |
+| 3 | COMPLETED | 150 / 148 | 8 / 8 | COMPLETED 11, UNKNOWN 1 |
+
+2회차에는 14개 패킷을 의도적으로 누락하고 송신을 중단했다. 각 세션마다 대표 관측 메타데이터와 SQLite 최종 결과가 같고 모든 선택 관측의 stream_id 및 x가 원래 프레임에 일치했다. HTTP 결과 UUID 집합과 SQLite 결과 집합도 일치했다. 워커 PID는 세 회차에서 동일하며 객체 UUID가 세션 간 중복되지 않았다. 재생 시험은 실제 차량 송신기나 FM 운영 서버를 시험한 것이 아니다. 시험 코드 `validation/ai_independent_validation.py`, 결과 `validation_20261215_independent/verification.json`.

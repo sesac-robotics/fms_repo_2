@@ -31,3 +31,5 @@ GPU 고정 입력의 검출·추적·crop·확정 분류 및 SQLite 조회가 �
 mate3 bringup 설정은 `ROS_DOMAIN_ID=13`; 송신기를 같은 ROS 도메인으로 실행해야 `/mate3/robot_pose`를 수신한다. 예: `python3 -m strawberry_transport.sender --robot-id 3 --host FM_IP --device /dev/v4l/by-id/usb-Generic_USB2.0_PC_CAMERA-video-index0 --fps 30 --packet-interval-us 100 --active`. 조각 간격은 선택 설정이며 다른 네트워크에서 재측정해야 한다. 정확한 송수신 ID 감사가 필요할 때 송신기 `--frame-log PATH`와 AI `STRAWBERRY_TRACE_FRAMES=1`을 시험에 사용한다.
 
 FM UDP 릴레이는 `--receive-buffer`로 소켓 수신 버퍼를 바이트 단위로 요청하며 기본 4 MiB이다. 시작 로그의 `receive_buffer_effective`로 OS가 허용한 실제 값을 확인한다. 실제 OS 값과 요청값의 관계는 플랫폼에 따라 다르다. 설정 변경을 위한 시스템 커널 값 수정은 수행하지 않는다.
+
+동적 세션 결과는 `GET /strawberry/sessions/run_{session_id}/results?limit=100&offset=0`으로 페이지 조회하며, `object_uuid`, 확정 결과 및 위치 메타데이터를 반환한다. 독립 AI 서버의 HTTP 제어·조회와 GPU UDP 재생 시험 결과는 VALIDATION.md에 기록한다. 시험용 제어 클라이언트는 FM 운영 서비스 연동을 의미하지 않는다.
