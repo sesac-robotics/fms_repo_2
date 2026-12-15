@@ -50,7 +50,9 @@ STOP_AT = {n for n in os.environ.get("FM_STOP_AT", "EB").split(",") if n}   # �
 # 12-14 실물 mate1: T1 → TM → M1 을 이어서 받고 TM 앞에서 질러 들어가다 가운데 통로(폭 17 cm) 입구에 비스듬히(-41°) 걸려 Nav2 ABORTED 반복 → TM · MB 추가
 STOP_AT |= {"TM", "MB"} if "FM_STOP_AT" not in os.environ else set()
 LINK_CMD = os.environ.get("FM_LINK", "cmd") == "cmd"   # 로봇이 주행 · 도킹을 함 → 마지막 구간에 접근 노드 + 칸을 한 명령으로 (12-09)
-PLANNER = os.environ.get("FM_PLANNER", "mapf")   # mapf = CBS 로 통과 순서까지 (기본) · reserve = 노드 예약만
+PLANNER = os.environ.get("FM_PLANNER", "mapf")
+from navgraph import NO_ROTATE                                # noqa: E402  032: 회전 못 하는 로봇 (FM_NO_ROTATE, 비우면 main 그대로)
+STOP_TURN = math.radians(45)                                 # 032: 이보다 크게 꺾는 창고 · 재배지 노드에는 세우지 않음   # mapf = CBS 로 통과 순서까지 (기본) · reserve = 노드 예약만
 GOING = ("TO_STOP", "TO_POINT", "TO_CALL", "DOCKING", "TO_CHARGER")
 # 우선순위 (12-14 사용자: 통일) — ① 이미 잡은 노드는 뺏지 않음 ② 작업 종류 ③ 먼저 온 작업 ④ (같은 노드 기다림) 먼저 기다린 로봇
 PRIO_RANK = {"follow": 0, "load": 1, "patrol": 2}     # 작업 없음(복귀 · 대기) = 3
@@ -899,6 +901,21 @@ class Manager:
                 break
             if b in STOP_AT and k + 2 < len(r.path):
                 break                                   # 좁은 모퉁이: 이번 명령은 여기서 선다
+        # 032: 회전 못 하는 곳(창고 · 재배지)의 모퉁이에는 세우지 않는다 — 선 자리에서는 못 돎.
+        # 다음 노드까지 예약되면 이어 붙여 지나가며 꺾고, 안 되면 모퉁이 앞에서 기다린다.
+        while r.id in NO_ROTATE and seg and not wait and len(r.path) > len(seg) + 1 and self._stop_corner(r.path[len(seg) - 1], seg[-1], r.path[len(seg) + 1]):
+            k = len(seg)
+            a, b = r.path[k], r.path[k + 1]
+            w2 = self._order(r, k, a, b) if self._planned(r) else self._queued(r, b)
+            w2 = w2 or self._aisle_wait(r, a, b, r.path[k + 2] if k + 2 < len(r.path) else None)
+            w2 = w2 or self.tm.request(r.id, a, b, paths, r.path[k + 2] if k + 2 < len(r.path) else None)
+            if w2 or self.g.is_dock_edge(a, b):
+                wait = wait or w2
+                break
+            seg.append(b)
+        while r.id in NO_ROTATE and seg and len(r.path) > len(seg) + 1 and self._stop_corner(r.path[len(seg) - 1], seg[-1], r.path[len(seg) + 1]):
+            self._trace("CORNER_HOLD", robot=r.id, node=seg[-1])
+            seg.pop()
         # 비전 구역: 이번에 보내는 마지막 노드에서 로봇이 선다. 거기 다른 로봇이 서 있거나(일 · 기다림) 설 예정이면 그 앞까지만 (12-10)
         while seg and self.g.is_free(seg[-1]) and self.tm.node_holder.get(seg[-1]) not in (None, r.id):
             wait = Waiting(r.id, seg[-1], self.tm.node_holder[seg[-1]])
@@ -955,7 +972,8 @@ class Manager:
                 pre = list(r.segment) + [r.docking[1]]
             else:
                 pre = list(r.segment) or ([r.path[1]] if r.docking and len(r.path) > 1 else [])
-            agents.append(Agent(r.id, r.node, r.goal, pre, ban=frozenset(self._bans(r)), w=PRIO_W[self._prio(r)[0]]))
+            agents.append(Agent(r.id, r.node, r.goal, pre, ban=frozenset(self._bans(r)), w=PRIO_W[self._prio(r)[0]],
+                                yaw=r.yaw if r.localized else None, no_rotate=r.id in NO_ROTATE))   # 032: 보는 방향 (꺾임 제한)
         agents += [Agent(r.id, r.node, r.node, fixed=True) for r in still]
         if all(a.fixed for a in agents):                # 가는 로봇이 모두 예약 방식 (목적지에 다른 로봇)
             self.plan, self.plan_idx = None, {}
@@ -1118,12 +1136,28 @@ class Manager:
         near = set(self.g.adj[r.docking[1]])            # 칸 바로 앞(접근 노드)은 도킹 시작 자리라 그대로
         self.driver.dock(r.id, r.cmd, *r.docking, self._shift([(n, *p) for n, p in zip(way, pose)], r, skip=near))
 
+    def _stop_corner(self, p, n, m) -> bool:
+        """032: n 에 서면 다음(m)으로 가려고 제자리에서 돌아야 하는가 (창고 · 재배지 안, 45° 넘는 꺾임). 칸 출입은 dock.py 가 돌아서 제외."""
+        g = self.g
+        if n not in g.area or any(g.nodes[x].kind == "dock" for x in (p, n, m)):
+            return False
+        came = math.atan2(g.nodes[n].y - g.nodes[p].y, g.nodes[n].x - g.nodes[p].x)
+        go = math.atan2(g.nodes[m].y - g.nodes[n].y, g.nodes[m].x - g.nodes[n].x)
+        return abs(math.remainder(go - came, math.tau)) > STOP_TURN
+
     # ---------- 창고 통로 (aisle.py, 12-14) ----------
     def _astar(self, r, start, blocked=None):
         """r.goal 까지 A*. 도킹하러 가는 칸 옆에 로봇이 있으면 그 반대쪽으로 들어오는 길 (없으면 그냥 최단)"""
         bans = self._bans(r)
-        p = self.g.astar(start, r.goal, blocked=blocked, ban=bans) if bans else []
-        return p or self.g.astar(start, r.goal, blocked=blocked)
+        nr = r.id in NO_ROTATE                                           # 032: 회전 못 하는 로봇만 꺾임 제한
+        yaw = r.yaw if (nr and start == r.node and r.localized) else None   # 지금 보는 방향 → 창고 · 재배지 안 U턴 금지
+        p = self.g.astar(start, r.goal, blocked=blocked, ban=bans, yaw=yaw, no_rotate=nr) if bans else []
+        p = p or self.g.astar(start, r.goal, blocked=blocked, yaw=yaw, no_rotate=nr)
+        if not p and nr:
+            p = self.g.astar(start, r.goal, blocked=blocked)
+            if p:
+                self._trace("HEADING_FALLBACK", robot=r.id, path=p)        # 꺾임 제한으로는 길 없음 → 제한 없이 (로봇이 후진으로 처리)
+        return p
 
     def _bans(self, r):
         if not DOCK_SIDE:                               # FM_DOCK_SIDE=0: 옆 칸에 로봇이 있어도 들어오는 방향을 안 정함 (최단 길)
