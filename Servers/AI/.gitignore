@@ -34,6 +34,6 @@ models/
 /person_following/sensor_fusion/*_calibration.yaml
 /person_following/logs/
 
-# FarmMate camera pipeline: include the supplied model assets only
-!/farmmate_camera_pipeline/models/
-!/farmmate_camera_pipeline/results/
+
+# AI server runtime sessions
+/runs/

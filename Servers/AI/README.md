@@ -1,75 +1,62 @@
-# FM AI Service
+# FarmMate AI 서버
 
-FM Service가 `POST /inspect`를 호출하면 FastAPI가 base64 JPEG를 디코딩하고 딸기 검출·병해·3단계 숙성도 추론 파이프라인을 같은 프로세스에서 실행합니다. 모델 가중치는 서버 시작 시 한 번 로딩합니다.
+FastAPI 서버가 별도 추론 프로세스를 시작한다. 추론 프로세스는 T02·T05·ResNet50 TensorRT 엔진을 초기화하고 영상 입력이 없으면 대기한다. 입력이 설정되면 최신 프레임을 처리하고 추적, 관측 선택, 비동기 검사와 SQLite 영속 큐를 사용한다. 사람 추종 API는 기존 백엔드로 전달한다. 원격 FM 연계와 카메라 제어는 별도 작업이다.
 
-## 실행
+## 환경
 
-Python 3.12 환경에서 사용 PC(CUDA 또는 CPU)에 맞는 PyTorch/torchvision을 설치한 뒤 나머지 의존성을 설치합니다.
+서버용 Python에는 `requirements.txt`의 FastAPI, Uvicorn, HTTPX와 기존 `/inspect` 핸들러 의존성이 필요하다. 추론용 Python에는 PyTorch, torchvision, Ultralytics, OpenCV, NumPy, PyYAML, TensorRT가 필요하다. 기존 추론 가상환경을 변경하지 않고 별도 서버 가상환경을 지정할 수 있다.
 
-```bash
-pip install -r requirements.txt
-export STRAWBERRY_WEIGHTS_DIR=/path/to/weights
-python -m uvicorn app.main:app --host 0.0.0.0 --port 8200 --workers 1
-```
-
-### 환경변수
-
-| 변수 | 기본값 | 설명 |
-| --- | --- | --- |
-| `STRAWBERRY_WEIGHTS_DIR` | `app/strawberry/weights` | `config_current.json` 속 상대 가중치 경로의 기준 폴더 |
-| `STRAWBERRY_CONFIG` | `app/strawberry/config_current.json` | 사용할 설정 JSON 파일 경로 |
-| `FOLLOW_AI_URL` | 없음 | 추종 모델 서버 주소(미설정 시 `/follow/*`는 503 반환) |
-| `AI_BACKEND_TIMEOUT_SECONDS` | `10` | 추종 모델 서버 프록시 타임아웃(초) |
-
-### 가중치 배치 구조
-
-`STRAWBERRY_WEIGHTS_DIR` 아래에 `config_current.json`과 동일한 상대 경로로 4개 `.pt` 파일을 배치합니다.
-
-```text
-$STRAWBERRY_WEIGHTS_DIR/
-├── yolo_fruit/runs/fruit_v6/weights/best.pt
-├── yolo/runs/disease_v5_afz/weights/best.pt
-├── finetune/strawberry_imagenet_3cls_v5.pt
-└── codex/rename/ripeness/runs/final_effv2s_3c_s0/best.pt
-```
-
-## API
-
-| 경로 | 역할 |
-| --- | --- |
-| `POST /inspect` | `robot_id`, `task_id`, `camera`(`front` 또는 `side`), base64 JPEG `image`를 받아 `detections`와 `counts` 반환 |
-| `GET /health` | 서버 준비 상태 확인 (`strawberry_ready`, `follow_backend`). 추론 락을 기다리지 않음 |
-| `POST /follow/register`, `POST /follow/track` | 추종 모델 서버로 요청 전달 (`FOLLOW_AI_URL` 미설정 시 503) |
-
-### `POST /inspect` 응답 예시
-
-```json
-{
-  "detections": [
-    {"target": "crop", "kind": "disease", "disease": "잿빛곰팡이병", "on_fruit": true}
-  ],
-  "counts": {
-    "fruits": 12,
-    "unripe": 4,
-    "half_ripe": 2,
-    "ripe": 6,
-    "undetermined": 0,
-    "yolo_ripe": 7,
-    "yolo_unripe": 5
-  }
-}
-```
-
-- `camera`는 장착 방향(`front` 또는 `side`)에 맞춰 보내고, `task_id`는 순찰 1회 동안 유지합니다.
-- `detections`는 새로 확정된 병해 경보 목록이며, 새 경보가 없으면 빈 배열입니다. `on_fruit`이 `true`면 딸기, `false`면 잎·기타입니다.
-- `disease` 반환 가능 값은 `'잿빛곰팡이병'`, `'흰가루병'`, `'병해'`(종류 미확정) 3종입니다.
-- 같은 사진(또는 직전 1프레임) 안에 인접한 같은 병의 딸기 밖 반점은 1건으로 묶습니다 (`config_current.json`에 `"cluster_group_off_fruit": false`를 넣으면 비활성화).
-- `counts`는 같은 `(robot_id, camera, task_id)` 세션 누적 딸기 수이며 `fruits = yolo_ripe + yolo_unripe = ripe + half_ripe + unripe + undetermined`를 만족합니다.
-- `config_current.json`에서 `ripeness_classifier`를 생략하면 딸기 YOLO 2단계 기준만 사용하며 `half_ripe`와 `undetermined`는 `null`을 반환합니다.
-- 오류 코드: `422`(요청 스키마 오류 — 필수 필드 누락·잘못된 `camera`/`robot_id` 등), `400`(잘못된 base64/JPEG 이미지 또는 미지원 카메라), `429`(이전 프레임 추론 중 바쁨), `503`(모델 미준비 또는 추종 백엔드 미설정).
-
-## 테스트
+아래는 **현재 호스트에서 이미 존재하는 환경을 사용하는 예시**다. 다른 PC의 재현 설치 절차가 아니다. 사용 전 해당 Python과 패키지의 호환성을 확인한다. 기존 환경의 패키지를 업그레이드하거나 CUDA·드라이버를 변경하지 않는다.
 
 ```bash
-python -m unittest discover -s tests -v
+cd Servers/AI
+export SERVER_PYTHON=/home/jang/.pyenv/versions/proj_iot/bin/python
+export STRAWBERRY_PYTHON=/home/jang/dev_ws/Pinky/strawberry_workspace/experiments/T02_engine_optimization_20261213/venv/bin/python
+./start.sh
 ```
+
+GPU 엔진 초기화가 성공해야 `/health`에서 `strawberry_ready=true`가 된다. 실행 중 Ctrl+C를 누르면 서버가 추론 프로세스에 종료를 요청하고 미완료 검사 처리를 기다린다. 기본 종료 대기는 45초다. 시간 초과는 오류로 처리하며 SQLite 복구가 필요하다.
+
+서버용 환경을 새로 만들 경우 별도 가상환경에 `python -m pip install -r requirements.txt`를 사용할 수 있지만, 이 저장소에서 새 환경의 완전한 설치·재현은 아직 검증하지 않았다. PyTorch·TensorRT는 GPU와 호환되는 추론 환경에 별도로 필요하며 위 설치 명령으로 GPU 엔진 호환성이 보장되지는 않는다.
+
+## 영상 입력과 설정
+
+```bash
+# 로컬 시험 영상 (호스트에 존재하는 파일 경로로 교체)
+STRAWBERRY_INPUT=/absolute/path/sample.mp4 ./start.sh
+# MJPEG 스트림
+STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
+```
+
+`STRAWBERRY_INPUT`을 지정하지 않으면 모델 초기화 후 대기한다. 현재 입력 변경은 서버 재시작이 필요하다. 파일 종료와 네트워크 끊김은 구분한다. FM의 임무 신호로 시작·종료하는 기능과 UDP 입력은 아직 연결하지 않았다. RTX 4050에서 기존 TensorRT 엔진과 시험 영상의 고정 입력 비교를 확인했다. 실시간 FM 중계는 후속 검증이다.
+
+| 환경 변수 | 기본값 / 의미 |
+|---|---|
+| `SERVER_PYTHON`, `STRAWBERRY_PYTHON` | 필수: 각각 서버와 추론 Python 경로 |
+| `STRAWBERRY_INPUT` | 비어 있으면 대기; 영상 파일 또는 OpenCV가 읽는 스트림 |
+| `STRAWBERRY_RUNS_DIR` | `Servers/AI/runs`; SQLite, 대표 관측, 결과, 프레임 로그 및 영상 |
+| `STRAWBERRY_ASSETS_DIR` | `Servers/AI/assets/strawberry`; 모델 6개 위치 |
+| `STRAWBERRY_CONFIG` | `Servers/AI/config/strawberry.yaml` |
+| `STRAWBERRY_ROBOT_ID` | `mate3` |
+| `STRAWBERRY_INPUT_FPS`, `STRAWBERRY_PROCESSING_FPS` | 30, 15 |
+| `STRAWBERRY_CAMERA_ROTATION` | 0 또는 180도, 기본 0 |
+| `STRAWBERRY_RECORD_VIDEO` | `1`: 수신 영상 녹화, `0`: 끔 |
+| `STRAWBERRY_RECORD_MIN_FREE` | 녹화 최소 여유 공간, 기본 536870912 바이트 |
+| `STRAWBERRY_SPOOL_QUOTA`, `STRAWBERRY_MIN_FREE` | 큐 한도 536870912 및 최소 여유 67108864 바이트 |
+| `STRAWBERRY_FINISH_TIMEOUT`, `STRAWBERRY_SHUTDOWN_TIMEOUT` | 검사 마무리 30초, 프로세스 종료 대기 45초 |
+| `AI_HOST`, `AI_PORT` | `127.0.0.1`, `8200`; 외부 접속이 필요한 경우 명시 설정 |
+| `FOLLOW_AI_URL`, `AI_BACKEND_TIMEOUT_SECONDS` | 사람 추종 백엔드 주소 및 타임아웃 |
+
+모델 자산은 `assets/strawberry/{T02.pt,T05.pt,disease_resnet50.pt,T02.engine,T05.engine,resnet50_fp16.engine}`이다. TensorRT 엔진은 생성한 GPU·TensorRT·CUDA 환경에 종속될 수 있다. 기존 엔진을 먼저 실행해 호환성을 확인하고, 실패 원인 확인 후 필요한 경우에만 해당 환경에서 재생성을 검토한다. 이번 작업은 엔진을 재생성하지 않았다.
+
+## 결과와 상태
+
+- `GET /health`: 추론 프로세스 준비·입력 상태, 추종 백엔드 설정 여부.
+- `GET /strawberry/preview`, `/strawberry/preview.jpg`: 현재 추적 및 **최종 결과가 아닌** 미리보기.
+- `GET /strawberry/sessions` 및 `/strawberry/sessions/run_active/results`: 저장된 세션 상태와 객체별 확정 결과. UUID는 농장의 고유 과실 수가 아니다. UNKNOWN은 그대로 유지된다.
+- `run_active/durable_spool/spool.sqlite`: 재시작 복구를 위한 내부 검사 큐와 확정 결과. 같은 실행 디렉터리를 사용하는 엔진은 하나만 허용한다. 영상과 세션 기록은 `run_active` 아래 남는다.
+- `POST /follow/register`, `POST /follow/track`: 기존 사람 추종 프록시.
+
+기존 `/inspect` 핸들러는 그대로 남겨 두었지만 교체한 기존 딸기 엔진은 더 이상 초기화되지 않는다. 따라서 기존 딸기 `/inspect` 경로는 사용할 수 없다. 시설물 연동의 구현과 정책은 후속 작업이다. 확정 결과의 외부 전송·확인 응답과 FM 임무 트리거도 아직 구현되지 않았다.
+
+검증 내역과 한계는 `docs/VALIDATION.md`에 기록한다. 요구사항과 구조는 `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md`를 기준으로 한다.

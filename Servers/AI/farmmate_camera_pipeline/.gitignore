@@ -9,7 +9,3 @@ runs/
 *.sqlite*
 *.log
 .env
-
-# Include the six supplied pipeline model assets.
-!*.pt
-!*.engine

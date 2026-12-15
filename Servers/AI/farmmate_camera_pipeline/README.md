@@ -1,3 +1,5 @@
+> 운영 코드와 모델은 `../app/strawberry`, `../assets/strawberry`, `../config/strawberry.yaml`로 이동했습니다. 아래는 원본 시험 기록이며 과거 경로와 명령은 현재 실행 방법이 아닙니다. 현재 실행은 `../README.md`를 참조하세요.
+
 # FarmMate 실물 카메라 검사 파이프라인
 
 ## 현재 상태
