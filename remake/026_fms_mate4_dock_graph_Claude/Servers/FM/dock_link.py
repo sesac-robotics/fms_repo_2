@@ -124,3 +124,20 @@ class DockJob:
         if state not in RUNNING_STATES:
             return self._end(False, f'도킹 노드 상태 이상: {state}')
         return step
+
+
+def skip_charger_exit(poses, home_xy, *, near=0.12, out=0.10):
+    """충전 V 도킹으로 지도 충전 자리보다 깊이 들어간 로봇이 전진으로 나갈 때, 지도 벽 검사에서 뺄 앞부분.
+
+    시작점이 충전 자리 near(m) 안이면, 시작점에서 out(m) 멀어질 때까지의 점은 검사하지 않는다
+    (들어올 때 지나온 V 안쪽이라 지도에는 벽으로 그려져 있다). 검사할 점들을 돌려준다.
+    """
+    if not poses or home_xy is None:
+        return poses
+    x0, y0 = poses[0][0], poses[0][1]
+    if (x0 - home_xy[0]) ** 2 + (y0 - home_xy[1]) ** 2 > near * near:
+        return poses
+    for i, p in enumerate(poses):
+        if (p[0] - x0) ** 2 + (p[1] - y0) ** 2 > out * out:
+            return poses[i:]
+    return []

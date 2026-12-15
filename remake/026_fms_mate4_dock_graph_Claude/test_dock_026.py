@@ -162,6 +162,50 @@ def stop_during_dock_test():
     print(f"도킹 중 정지: 취소 전달, 늦은 완료 무시, 정지 후 상태 {robot.state} · 노드 {robot.node}")
 
 
+def retry_alert_test():
+    """칸 도킹 실패: 2번까지는 알림 없이 다시, 3번째에 실패 알림, 그 뒤 성공하면 '다시 시도해 성공' 알림."""
+    case, mgr, drv, clock = env()
+    robot = mgr.robots[4]
+    mgr.create_task({**ACTOR, "type": "load", "robot_id": 4, "stops": [{"location_id": "3-2", "kind": "load"}]})
+    run_until(case, mgr, drv, clock, lambda: drv.docks and drv.docks[-1]["direction"] == "IN")
+
+    def alerts():
+        return [e["text"] for e in mgr._events if e["kind"] == "ALERT"]
+    for n in range(3):
+        d = drv.docks[-1]
+        mgr.dock_result(4, d["no"], False, "회전 공간 부족")
+        quiet = not alerts()
+        assert quiet == (n < 2), (n, alerts())
+        run_until(case, mgr, drv, clock, lambda: drv.docks[-1]["no"] != d["no"])
+    assert alerts() == ["로봇 4번 도킹 실패 · 다시 시도"], alerts()
+    finish_dock(mgr, clock, drv.docks[-1], bay_pose(mgr.g, "3-2"))
+    assert robot.state == "LOAD_WAIT" and alerts()[-1] == "로봇 4번 도킹 다시 시도해 성공", alerts()
+    retries = [e["text"] for e in mgr._events if e["data"].get("reason") == "dock_retry"]
+    print(f"칸 도킹 실패 알림: 조용히 {len(retries)}번 다시 → 실패 알림 → 성공 알림 {alerts()}")
+
+
+def undock_heading_test():
+    """12-15 현장 1-4: 나오기 DONE 인데 로봇이 칸 바깥(북)을 본 채 → 관제가 출발 못 하고 반복. 나오기를 다시 시켜야 한다."""
+    case, mgr, drv, clock = env()
+    robot = mgr.robots[4]
+    mgr.create_task({**ACTOR, "type": "load", "robot_id": 4,
+                     "stops": [{"location_id": "1-4", "kind": "load"}, {"location_id": "3-3", "kind": "unload"}]})
+    run_until(case, mgr, drv, clock, lambda: drv.docks and drv.docks[-1]["direction"] == "IN")
+    finish_dock(mgr, clock, drv.docks[-1], bay_pose(mgr.g, "1-4"))
+    task = next(iter(mgr.tasks.values()))
+    mgr.stop_done(task.id, {**ACTOR, "robot_no": 4})
+    run_until(case, mgr, drv, clock, lambda: drv.docks[-1]["direction"] == "OUT")
+    first = drv.docks[-1]
+    finish_dock(mgr, clock, first, (0.934, -1.523, math.radians(84.5)))          # 현장 값: 돌지 않음
+    run_until(case, mgr, drv, clock, lambda: drv.docks[-1]["no"] != first["no"])
+    again = drv.docks[-1]
+    assert again["direction"] == "OUT" and again["slot"] == "1-4", again
+    assert not any(e["kind"] == "ALERT" for e in mgr._events), [e["text"] for e in mgr._events]
+    finish_dock(mgr, clock, again, (0.934, -1.45, 0.0))                           # 통로 방향(동)으로 섬
+    run_until(case, mgr, drv, clock, lambda: robot.node in ("B_E", "I_E") or (drv.docks[-1]["slot"] == "3-3"))
+    print("칸 나오기 방향 검사: 북쪽을 본 채 DONE → 나오기 다시 → 동쪽으로 서자 B_E 로 출발")
+
+
 def dock_link_test():
     """도킹 노드 상태 문자열 순서대로 DockJob 이 보내는 값을 확인."""
     j = DockJob(topic="dock", bay="1-1", started=0.0)
@@ -203,4 +247,6 @@ if __name__ == "__main__":
     flow_test()
     charger_dock_fail_test()
     stop_during_dock_test()
+    retry_alert_test()
+    undock_heading_test()
     print("026 도킹 시험 통과")

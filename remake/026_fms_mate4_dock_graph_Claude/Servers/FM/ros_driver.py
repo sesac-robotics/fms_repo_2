@@ -11,7 +11,7 @@ import time
 
 import rclpy
 from action_msgs.msg import GoalStatus
-from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist
+from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped, Twist, Vector3
 from nav2_msgs.action import FollowPath, NavigateThroughPoses
 from nav_msgs.msg import OccupancyGrid, Odometry, Path as NavPath
 from nav_msgs.srv import GetMap
@@ -34,15 +34,22 @@ from farmmate_msgs.msg import BatteryStatus, FollowCommand, LcdDisplay, RobotEve
 
 import graph_path
 from call_planner import build_segment_poses, default_cfg_for_profile
-from rpp_replay import OccupancyMap1cm
+from rpp_replay import OccupancyMap1cm, replay_rpp
 from scan_monitor import PoseSample, ScanPathMonitor
-from dock_link import DockJob
+from dock_link import DockJob, skip_charger_exit
 
 FM_NAV = os.environ.get("FM_NAV", "poses")                    # poses | follow
 FM_SCAN_GUARD = os.environ.get("FM_SCAN_GUARD", "1") != "0"   # follow 모드 기본 활성
 # 026: 칸 도킹을 로봇에 맡기는 방법. topic = 운전팀 dock.py --remote (/<ns>/dock/…, 충전 V /<ns>/cdock/…), action = farmmate Dock 액션
 FM_DOCK_LINK = os.environ.get("FM_DOCK_LINK", "topic")
 FM_DOCK_TIMEOUT = float(os.environ.get("FM_DOCK_TIMEOUT", "120"))
+# 026: 충전 V 도킹으로 충전 자리보다 깊이 들어간 로봇은 Nav2 가 옆 V 벽을 충돌로 보고 출발을 거부(104)한다.
+#   운전팀 DOCK_OUT 처럼 곧게 앞으로 빼서 충전 자리 앞까지 나온 뒤 경로를 보낸다.
+CHARGER_EXIT_V = float(os.environ.get("FM_CHARGER_EXIT_V", "0.03"))      # m/s
+CHARGER_EXIT_PAST = 0.03                                                 # 충전 자리보다 이만큼 앞까지 (m)
+NAV_ACCEPT_S = float(os.environ.get("FM_NAV_ACCEPT_S", "8"))            # 026: 주행 목표 수락 응답 기다리는 최대 시간
+START_TURN_M = 0.15                                                      # 출발 방향 맞추기 구간 (RPP 재생으로 검사)
+CHARGER_EXIT_MAX = 0.15                                                  # 최대 이동 (m)
 
 BEST = QoSProfile(depth=10, reliability=ReliabilityPolicy.BEST_EFFORT)
 BEST_SCAN = QoSProfile(depth=1, reliability=ReliabilityPolicy.BEST_EFFORT)
@@ -123,6 +130,8 @@ class Bot:
         self.active_no: int | None = None
         self.active_handle = None
         self.dock_job = None            # 026: (명령 번호, DockJob)
+        self.nav_sent_at = {}           # 026: 명령 번호 → 보낸 시각 (수락 응답이 안 오면 다시 보냄)
+        self.charger_exit = None        # 026: 충전 칸에서 곧게 나오는 중 {no, args, start, dist, t0}
         self.dock_status = {}           # 026: topic → (문자열, 받은 시각)
         self.dock_pubs = {}             # 026: topic → (enable, bay)
         self.pending_cancel_no: int | None = None
@@ -143,7 +152,14 @@ class Bot:
             spin_check=(profile == "BASIC"),
             occ_map=occ_map,
             max_speed=float(cfg["v"]),
+            fixtures=_station_fixture(graph_data, home),
         )
+
+
+def _station_fixture(graph_data: dict | None, home: str) -> list[tuple[float, float, float]]:
+    """026: 충전 스테이션 V 팔은 지도에 없다. 충전 자리 둘레 25cm 를 고정 설비로 본다 (차체 뒤쪽 점만 무시)."""
+    xy = (graph_data or {}).get("nodes", {}).get(home)
+    return [(float(xy[0]), float(xy[1]), 0.25)] if xy else []
 
 
 class RosDriver(Node):
@@ -189,6 +205,7 @@ class RosDriver(Node):
             b.nav = ActionClient(self, NavigateThroughPoses, f"{ns}/navigate_through_poses")
             b.fp = ActionClient(self, FollowPath, f"{ns}/follow_path")
             b.dock = ActionClient(self, Dock, f"{ns}/dock")
+            b.cv = self.create_publisher(Twist, f"{ns}/cmd_vel", 10)
             for tp in ("dock", "cdock"):
                 b.dock_pubs[tp] = (self.create_publisher(Bool, f"{ns}/{tp}/enable", 10),
                                    self.create_publisher(String, f"{ns}/{tp}/bay", 10))
@@ -441,6 +458,8 @@ class RosDriver(Node):
     def _work(self):
         if self.m is not None:
             self._dock_tick()
+            self._charger_exit_tick()
+            self._nav_accept_watch()
         while not self.q.empty():
             kind, rid, no, *a = self.q.get()
             b = self.bots[rid]
@@ -509,6 +528,13 @@ class RosDriver(Node):
 
     # ---------- MN 이동 및 취소 ----------
     def _cancel(self, b: Bot, no: int | None):
+        ex = getattr(b, "charger_exit", None)
+        if ex is not None and (no is None or ex["no"] == no):
+            b.charger_exit = None
+            for _ in range(3):
+                b.cv.publish(Twist())
+            self.m.nav_result(b.id, ex["no"], False, status="CANCELED", error_msg="충전 칸 나오기 중지")
+            return
         if getattr(b, "dock_job", None) is not None and (no is None or b.dock_job[0] == no):
             job_no, job = b.dock_job
             b.dock_job = None
@@ -536,6 +562,8 @@ class RosDriver(Node):
         b.cmd_prev_sign = 0
         b.cmd_sign_flips = 0
         if FM_NAV == "follow":
+            if not reverse and self._start_charger_exit(b, no, (poses, prev, prebuilt_poses, reverse)):
+                return
             return self._follow_path(b, no, poses, prev, prebuilt_poses=prebuilt_poses, reverse=reverse)
         goal = NavigateThroughPoses.Goal()
         for _, x, y, yaw in poses:
@@ -599,12 +627,18 @@ class RosDriver(Node):
         if self.occ_map is not None and field.get("robot") == b.id:
             cfg = self.m.robots[b.id].nav_cfg
             padding = cfg["footprint_padding"] + float(field["extra_padding_m"])
+            check = pose_triples
+            if not is_rev:
+                home = self.g.nodes.get(self.m.robots[b.id].charger)
+                check = skip_charger_exit(pose_triples, (home.x, home.y) if home else None)
             try:
-                self.occ_map.check_static_poses(pose_triples, cfg["footprint"], padding=padding,
+                self.occ_map.check_static_poses(check, cfg["footprint"], padding=padding,
                                                 sample_step=field["sample_step_m"])
             except ValueError as exc:
-                self.get_logger().warn(f"mate{b.id} 경로 전송 보류: {exc}")
-                return self._queue_nav_result(b, no, "ABORTED", error_msg=str(exc))
+                if not self._start_turn_ok(b, cfg, pose_triples, is_rev, padding, field):
+                    self.get_logger().warn(f"mate{b.id} 경로 전송 보류: {exc}")
+                    return self._queue_nav_result(b, no, "ABORTED", error_msg=str(exc))
+                self.get_logger().info(f"mate{b.id} 출발 부분 지도 검사 대신 RPP 재생으로 통과: {exc}")
         b.scan_monitor.track_path(pose_triples, reverse=is_rev)
         if not b.fp.server_is_ready():
             self.get_logger().warn(f"mate{b.id} follow_path 가 안 보임")
@@ -613,6 +647,7 @@ class RosDriver(Node):
 
     def _send_nav_goal(self, b: Bot, no: int, client, goal):
         b.nav_goals[no] = None
+        b.nav_sent_at[no] = time.monotonic()
         try:
             future = client.send_goal_async(goal)
         except Exception as exc:
@@ -626,6 +661,9 @@ class RosDriver(Node):
             return self._queue_nav_result(b, no, "ABORTED", error_msg=str(exc))
         if handle is None or not handle.accepted:
             return self._queue_nav_result(b, no, "REJECTED", error_msg="controller_server 목표 거절")
+        if no not in b.nav_goals:                 # 026: 수락이 너무 늦어 이미 실패 처리한 목표 → 바로 취소
+            handle.cancel_goal_async()
+            return
         b.nav_goals[no] = handle
         if b.active_no is None or no >= b.active_no:
             b.active_handle, b.active_no = handle, no
@@ -715,6 +753,69 @@ class RosDriver(Node):
                 ok, why = step.result
                 self.get_logger().info(f"mate{b.id} 도킹 #{no} {'완료' if ok else '실패'}: {why}")
                 self.m.dock_result(b.id, no, ok, "" if ok else why)
+
+    def _nav_accept_watch(self) -> None:
+        """026: 로봇 Nav2 가 막 켜지는 중이면 목표 수락 응답이 영영 안 올 수 있다 (12-15 재부팅 직후 첫 주행 멈춤).
+        NAV_ACCEPT_S 안에 수락이 없으면 실패로 돌려 관제가 2초 뒤 다시 보내게 한다."""
+        now = time.monotonic()
+        for b in self.bots.values():
+            for no, sent in list(b.nav_sent_at.items()):
+                if b.nav_goals.get(no, 0) is not None:          # 수락됨 또는 이미 끝남
+                    b.nav_sent_at.pop(no, None)
+                elif now - sent > NAV_ACCEPT_S:
+                    b.nav_sent_at.pop(no, None)
+                    self.get_logger().warn(f"mate{b.id} 주행 목표 #{no} 수락 응답 없음 {NAV_ACCEPT_S:.0f}초 → 다시 보냄")
+                    self._queue_nav_result(b, no, "ABORTED", error_msg=f"Nav2 수락 응답 없음 {NAV_ACCEPT_S:.0f}초")
+
+    def _start_turn_ok(self, b: Bot, cfg: dict, poses, is_rev: bool, padding: float, field: dict) -> bool:
+        """026: 칸에서 나온 직후처럼 로봇 방향과 경로 첫 방향이 다르면, 정지 검사는 로봇이 경로 방향으로 '순간 이동'한
+        자세를 보고 뒤꽁무니가 옆 선반에 닿는다고 거부한다. 출발 15cm 뒤로는 정지 검사, 앞부분은 실제 RPP 움직임 재생으로 본다."""
+        cur = b.tf_pose or b.pose
+        if is_rev or cur is None or len(poses) < 2:
+            return False
+        tail = [p for p in poses if math.hypot(p[0] - cur[0], p[1] - cur[1]) > START_TURN_M]
+        try:
+            if tail:
+                self.occ_map.check_static_poses(tail, cfg["footprint"], padding=padding, sample_step=field["sample_step_m"])
+        except ValueError:
+            return False
+        rep = replay_rpp(list(poses), cur, cfg, self.occ_map)
+        return bool(rep.ok)
+
+    def _start_charger_exit(self, b: Bot, no: int, args) -> bool:
+        pose = b.tf_pose or b.pose
+        home = self.g.nodes.get(self.m.robots[b.id].charger) if self.m is not None else None
+        if pose is None or home is None or math.hypot(pose[0] - home.x, pose[1] - home.y) > 0.15:
+            return False
+        depth = (pose[0] - home.x) * math.cos(pose[2]) + (pose[1] - home.y) * math.sin(pose[2])
+        if depth > -0.01:
+            return False                    # 024 후진 주차 자리(충전 자리 앞)는 그대로 출발
+        dist = min(CHARGER_EXIT_MAX, -depth + CHARGER_EXIT_PAST)
+        b.charger_exit = {"no": no, "args": args, "start": pose, "dist": dist, "t0": time.monotonic()}
+        self.get_logger().info(f"mate{b.id} 충전 칸에서 곧게 {dist * 100:.1f}cm 나온 뒤 경로 #{no} 보냄")
+        return True
+
+    def _charger_exit_tick(self) -> None:
+        for b in self.bots.values():
+            ex = b.charger_exit
+            if ex is None:
+                continue
+            pose = b.tf_pose or b.pose
+            sx, sy, syaw = ex["start"]
+            moved = (pose[0] - sx) * math.cos(syaw) + (pose[1] - sy) * math.sin(syaw) if pose else 0.0
+            late = time.monotonic() - ex["t0"] > ex["dist"] / CHARGER_EXIT_V + 4.0
+            if moved < ex["dist"] and not late:
+                b.cv.publish(Twist(linear=Vector3(x=CHARGER_EXIT_V)))
+                continue
+            b.charger_exit = None
+            for _ in range(3):
+                b.cv.publish(Twist())
+            if moved < ex["dist"]:
+                self.get_logger().warn(f"mate{b.id} 충전 칸에서 못 나옴 ({moved * 100:.1f}/{ex['dist'] * 100:.1f}cm)")
+                self._queue_nav_result(b, ex["no"], "ABORTED", error_msg=f"충전 칸에서 못 나옴 {moved * 100:.1f}cm")
+                continue
+            poses, prev, prebuilt, reverse = ex["args"]
+            self._follow_path(b, ex["no"], poses, prev, prebuilt_poses=prebuilt, reverse=reverse)
 
     def _cdock(self, b: Bot, no: int):
         self._dock_start(b, no, "cdock", None, min(FM_DOCK_TIMEOUT, 90.0))

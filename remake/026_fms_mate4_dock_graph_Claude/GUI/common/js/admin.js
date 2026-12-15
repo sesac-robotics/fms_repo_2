@@ -60,7 +60,7 @@
     s.events.forEach(function (e) {
       if (e.kind === "ANOMALY") return;                                  // 이상 감지는 순찰 보고서에서만
       alerts.unshift(e); if (alerts.length > 80) alerts.pop();
-      if (!first && e.kind === "ALERT") UI.toast(who(e), e.data && e.data.reason !== "online" ? "bad" : "");
+      if (!first && e.kind === "ALERT") UI.toast(who(e), e.data && ["online", "recovered"].indexOf(e.data.reason) < 0 ? "bad" : "");
     });
     paint(s.events.length); first = false;
   }

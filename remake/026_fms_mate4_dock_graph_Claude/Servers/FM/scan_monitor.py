@@ -113,6 +113,7 @@ class ScanPathMonitor:
         occ_map: OccupancyMap1cm | None = None,
         max_speed: float = 0.10,
         lookahead: float = LOOKAHEAD_M,
+        fixtures: list[tuple[float, float, float]] | None = None,
     ):
         self.robot_id = robot_id
         self.spin_check = spin_check
@@ -122,6 +123,8 @@ class ScanPathMonitor:
         self.bounds = (min(xs), max(xs), min(ys), max(ys))
         self.radius = math.hypot(max(abs(min(xs)), abs(max(xs))), max(abs(min(ys)), abs(max(ys))))
         self.known = self._dilate_static(occ_map) if occ_map is not None else None
+        # 026: 지도에 없는 고정 설비(충전 스테이션 V 팔). 이 원 안의 점이 차체 뒤쪽이면 전진 출발을 막지 않는다
+        self.fixtures = list(fixtures or [])
 
         self.cursor: RouteCursor | None = None
         self.active_reverse = False
@@ -237,6 +240,14 @@ class ScanPathMonitor:
         c, s = math.cos(heading), math.sin(heading)
         dx, dy = mx - px0, my - py0
         x, y = dx * c + dy * s, -dx * s + dy * c
+        if self.fixtures:
+            fixed = np.zeros(mx.shape, dtype=bool)
+            for fx, fy, fr in self.fixtures:
+                fixed |= (mx - fx) ** 2 + (my - fy) ** 2 <= fr * fr
+            keep = ~(fixed & (x < 0.0))         # 전진만 감시하므로 뒤쪽 설비 점은 부딪힐 수 없다
+            mx, my, x, y = mx[keep], my[keep], x[keep], y[keep]
+            if mx.size == 0:
+                return False
         xmin, xmax, ymin, ymax = self.bounds
 
         near_box = (

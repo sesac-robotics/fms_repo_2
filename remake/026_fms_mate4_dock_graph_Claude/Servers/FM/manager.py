@@ -42,7 +42,7 @@ HANDOFF_LAG_S = 0.15  # 새 목표를 보내고 로봇이 받아 바꿀 때까�
 EXTEND_M = 0.35       # 구간 끝이 이만큼 남으면 다음 구간을 이어 붙인다 (도착 감속 0.18m 전)
 EXTEND_RETRY_S = 0.3
 DETOUR_S = 4.0        # 서 있는 로봇에 막혀 이만큼 기다리면 돌아갈 길을 찾는다
-BATTERY_OK = 80.0     # 이 이상이면 충전 → 작업 대기
+BATTERY_OK = float(os.environ.get("FM_BATTERY_OK", "80"))   # 이 이상이면 충전 → 작업 대기 (026: 현장 시험은 FM_BATTERY_OK=0)
 KEEP_DONE_S = 600.0   # 끝난 작업을 ST 에 남겨 두는 시간
 AI_S = 0.2            # AR · AT 주기
 INSPECT_S = 1.0       # 순찰 중 AN 주기
@@ -58,6 +58,11 @@ FM_NAV = os.environ.get("FM_NAV", "poses")
 FM_REQUIRE_HOME = os.environ.get("FM_REQUIRE_HOME", "0" if FM_NAV == "follow" else "1") == "1"
 # 026: 후진 주차 뒤 충전 V 라이다 도킹(로봇 cdock 노드). lidar = 사용, off = 024 처럼 주차로 끝
 FM_CHARGER_DOCK = os.environ.get("FM_CHARGER_DOCK", "lidar")
+DOCK_QUIET_RETRY = int(os.environ.get("FM_DOCK_QUIET_RETRY", "2"))   # 026: 알림 없이 다시 시도할 칸 도킹 실패 횟수
+# 026: 칸 도킹 직전 구간은 접근 노드가 아니라 칸 정면(통로 선 위)에서 끝낸다. Nav2 도킹의 staging pose 와 같은 역할
+AUTO_DONE_S = float(os.environ.get("FM_AUTO_DONE_S", "0"))   # 026 현장 시험: 상하차 대기 뒤 이 초가 지나면 완료 자동 (0 = 끔)
+UNDOCK_YAW_TOL_DEG = 30.0      # 026: 칸 나오기 뒤 다음 간선 방향과 이보다 틀어져 있으면 나오기를 다시 시킨다
+FM_DOCK_STAGE = os.environ.get("FM_DOCK_STAGE", "1") != "0"
 GOING = ("TO_STOP", "TO_POINT", "TO_CALL", "DOCKING", "TO_CHARGER")
 MOVING = {"load": "TO_STOP", "patrol": "TO_POINT", "follow": "TO_CALL"}
 
@@ -160,6 +165,9 @@ class Robot:
     wait_since: float | None = None
     gave_way: int = 0
     failed: bool = False
+    fail_what: str = ""                      # 026: 실패 알림을 띄운 일 (재시도 성공 알림용)
+    dock_fail_n: int = 0                      # 026: 같은 칸 도킹 연속 실패 횟수
+    after_undock: bool = False                # 026: 칸 나오기 직후 첫 주행 (접근 노드로 되돌아가지 않음)
     battery: float | None = None
     localized: bool = False
     x: float | None = None
@@ -362,18 +370,21 @@ class Manager:
                 raise FmError(409, "로봇이 상하차 대기가 아닙니다")
             if type(b.get("robot_no")) is not int or b["robot_no"] != r.id:
                 raise FmError(400, "로봇 번호가 다릅니다")
-            t.stops[t.current]["done"] = True
-            self._trace("SD", task=t.id, robot=r.id, place=t.stops[t.current]["location_id"])
-            self._log("상하차 완료", r, t, t.current + 1, t.stops[t.current]["location_id"], {"robot_no": r.id})
-            self._show(r, "")
-            if t.current + 1 < len(t.stops):
-                t.current += 1
-                loc = t.stops[t.current]["location_id"]
-                self._event("STATUS", "다음 지점으로 이동", t, r, {"location_id": loc})
-                self._go(r, loc, "TO_STOP")
-            else:
-                self._complete(r, "운반 완료", {})
+            self._finish_stop(t, r)
             return t.json()
+
+    def _finish_stop(self, t, r, auto: bool = False) -> None:
+        t.stops[t.current]["done"] = True
+        self._trace("SD", task=t.id, robot=r.id, place=t.stops[t.current]["location_id"], auto=auto)
+        self._log("상하차 완료", r, t, t.current + 1, t.stops[t.current]["location_id"], {"robot_no": r.id, "auto": auto})
+        self._show(r, "")
+        if t.current + 1 < len(t.stops):
+            t.current += 1
+            loc = t.stops[t.current]["location_id"]
+            self._event("STATUS", "다음 지점으로 이동", t, r, {"location_id": loc})
+            self._go(r, loc, "TO_STOP")
+        else:
+            self._complete(r, "운반 완료", {})
 
     def follow(self, tid: int, b: dict) -> dict:
         """FL 추종/호출 중단 · 재개 · 완료."""
@@ -529,7 +540,7 @@ class Manager:
         extension, reverse = build_segment_poses(self.g, r.id, path[1:end + 1], tail[-1], (anchor, node.x, node.y))
         if reverse or abs(math.remainder(extension[0][2] - tail[-1][2], math.tau)) > STRAIGHT_RAD:
             return None
-        joined = tail + extension[1:]
+        joined = self._stage_for_dock(tail + extension[1:], path[end], path[end + 1] if end + 1 < len(path) else None)
         field = self.g.map_meta.get("field_validation", {})
         padding = r.nav_cfg["footprint_padding"]
         sample_step = None
@@ -668,6 +679,8 @@ class Manager:
         r.segment = []
         r.leaving = []
         r.docking = None
+        r.dock_fail_n = 0
+        r.after_undock = False
         r.call_plan = None
         r.active_custom_leg = None
         r.scan_waiting = False
@@ -1158,11 +1171,12 @@ class Manager:
                 return
 
             # 4) 일반 그래프 구간 주행 결과 처리
-            if ok and r.segment and not self._near(r, r.segment[-1], ARRIVE_R):
+            if ok and r.segment and not self._near(r, r.segment[-1], ARRIVE_R) and not self._near_drive_end(r):
                 r.retry_at = self.clock() + 0.5
                 return
             if ok:
-                r.failed = False
+                self._recovered(r)
+                r.after_undock = False
                 while r.segment:
                     self._pass(r)
                 self._release(r, all_=True)
@@ -1204,7 +1218,7 @@ class Manager:
             self._fail(r, "호출 주행", detail)
             return
 
-        r.failed = False
+        self._recovered(r)
         if leg.kind == "retrace":
             # 오프그래프 진입 경로를 후진으로 되짚어 그래프로 복귀 완료
             r.call_entry_points = None
@@ -1295,15 +1309,30 @@ class Manager:
                     self._event("ALERT", f"로봇 {r.id}번 충전 V 도킹 실패: {message}. 충전 단자 확인 필요", None, r,
                                 {"reason": "charger_dock_fail", "message": message})
                 return
+            if ok and r.docking[0] == "OUT":
+                bad = self._undock_misaligned(r)
+                if bad:
+                    ok, message = False, bad
+                    self._trace("MK_CHECK", robot=r.id, no=no, message=bad)
             if not ok:
+                r.dock_fail_n += 1
+                if r.dock_fail_n <= DOCK_QUIET_RETRY and not r.failed:
+                    # 칸 앞 위치·각도가 조금 어긋나 도킹 노드가 멈춘 경우가 많다. 몇 번은 조용히 다시 시도한다
+                    r.retry_at = self.clock() + RETRY_S
+                    self._event("STATUS", f"칸 도킹 다시 시도 {r.dock_fail_n}/{DOCK_QUIET_RETRY}: {message}", r.task, r,
+                                {"reason": "dock_retry", "message": message})
+                    return
                 self._fail(r, "도킹", message)
                 return
-            way, r.failed, r.docking = r.docking, False, None
+            self._recovered(r)
+            r.dock_fail_n = 0
+            way, r.docking = r.docking, None
             if way[0] == "IN" and r.task:
                 self._log("도킹 완료", r, r.task, r.task.current + 1, r.task.stops[r.task.current]["location_id"])
             r.segment = [r.path[1]]
             self._pass(r)
             self._release(r, all_=True)
+            r.after_undock = way[0] == "OUT"
             self._advance(r)
 
     # ================= AI 콜백 =================
@@ -1432,6 +1461,9 @@ class Manager:
                         self._sync_stopped_node_and_pins(r, pose, reason="현장 초기 위치 대기")
                         r.path = [r.node]
                         r.state = "IDLE"
+                if (AUTO_DONE_S > 0 and r.state == "LOAD_WAIT" and r.task is not None
+                        and r.task.status == "IN_PROGRESS" and self.clock() - r.since >= AUTO_DONE_S):
+                    self._finish_stop(r.task, r, auto=True)       # 026 현장 시험: 상하차 완료 자동
                 if r.state == "CHARGING" and r.battery is not None and r.battery >= BATTERY_OK:
                     r.state = "IDLE"
                     self._log("충전 완료", r, detail={"battery": round(r.battery)})
@@ -2186,6 +2218,11 @@ class Manager:
     def _reroute(r, path):
         r.path, r.wait, r.wait_since = path, None, None
 
+    def _near_drive_end(self, r: Robot) -> bool:
+        """026: 칸 정면으로 옮긴 경로 끝 근처면 도착으로 본다 (접근 노드에서 최대 10cm 떨어짐)."""
+        pose, cur = self._live_pose(r), r.drive_cursor
+        return bool(pose and cur and cur.poses and math.dist(pose[:2], cur.poses[-1][:2]) <= PASS_R)
+
     def _track_drive_path(self, r: Robot, path: list[tuple[float, float, float]], reverse: bool) -> None:
         r.drive_cursor = RouteCursor(path)
         r.drive_reverse = reverse
@@ -2203,11 +2240,37 @@ class Manager:
         prev = (r.node, nd.x, nd.y)
         if FM_NAV == "follow":
             if prebuilt is None:
-                prebuilt, reverse = build_segment_poses(self.g, r.id, r.segment, self._live_pose(r), prev)
+                # 026: 칸에서 막 나온 로봇은 접근 노드로 되돌아가지 말고 지금 자세에서 다음 노드로 곧장 합류
+                start_prev = None if r.after_undock else prev
+                prebuilt, reverse = build_segment_poses(self.g, r.id, r.segment, self._live_pose(r), start_prev)
+                if not reverse:
+                    i = r.path.index(r.segment[-1]) if r.segment[-1] in r.path else -1
+                    nxt = r.path[i + 1] if 0 <= i < len(r.path) - 1 else None
+                    prebuilt = self._stage_for_dock(prebuilt, r.segment[-1], nxt)
             self._track_drive_path(r, prebuilt, reverse)
             self.driver.navigate(r.id, r.cmd, poses, prev=prev, prebuilt_poses=prebuilt, reverse=reverse)
         else:
             self.driver.navigate(r.id, r.cmd, poses, prev=prev)
+
+    def _stage_for_dock(self, poses, last: str, nxt: str | None):
+        """026: 다음이 칸 도킹이면 경로 끝을 접근 노드에서 칸 정면(칸 가운데를 통로 선에 내린 점)으로 옮긴다.
+
+        접근 노드 하나를 칸 2~3개가 같이 써서 칸 정면과 -5.5 ~ +10cm 어긋난다. 통로를 따라 곧게 늘이거나 줄이기만 한다."""
+        if not FM_DOCK_STAGE or not poses or nxt is None or self.g.nodes[nxt].kind != "dock":
+            return poses
+        a, s = self.g.nodes[last], self.g.nodes[nxt]
+        fx, fy, fyaw = poses[-1]
+        if math.hypot(fx - a.x, fy - a.y) > 0.02:
+            return poses
+        ux, uy = math.cos(fyaw), math.sin(fyaw)
+        d = (s.x - fx) * ux + (s.y - fy) * uy
+        if abs(d) < 0.005:
+            return poses
+        if d > 0:
+            n = max(1, math.ceil(d / 0.02))
+            return list(poses) + [(fx + ux * d * k / n, fy + uy * d * k / n, fyaw) for k in range(1, n + 1)]
+        keep = [p for p in poses if (p[0] - fx) * ux + (p[1] - fy) * uy < d - 0.005]
+        return keep + [(fx + ux * d, fy + uy * d, fyaw)]
 
     def _send_dock(self, r):
         self._cmd += 1
@@ -2222,6 +2285,21 @@ class Manager:
             self.driver.dock(r.id, r.cmd, *r.docking)
         else:
             self.driver.dock(r.id, r.cmd, *r.docking, out_heading_deg=heading)
+
+    def _undock_misaligned(self, r) -> str:
+        """026: 칸 나오기 DONE 뒤 로봇이 다음 간선 방향으로 서 있는지. 안 맞으면(제자리 회전이 없는 바구니형이 출발 못 함) 이유를 돌려준다.
+
+        다음 칸으로 바로 들어가는 경우(칸 → 접근 노드 → 칸)는 도킹 노드가 다시 맞추므로 보지 않는다."""
+        if len(r.path) < 3 or r.path[0] != r.docking[1] or self.g.nodes[r.path[2]].kind == "dock":
+            return ""
+        pose = self._live_pose(r)
+        if pose is None:
+            return ""
+        want = self.g.edge_heading(r.path[1], r.path[2])
+        err = abs(math.degrees(math.remainder(pose[2] - want, math.tau)))
+        if err <= UNDOCK_YAW_TOL_DEG:
+            return ""
+        return f"칸에서 나왔지만 통로 방향으로 못 섬 (방향 {math.degrees(pose[2]):.0f}°, 필요 {math.degrees(want):.0f}°)"
 
     def _undock_heading(self, r) -> float | None:
         """026: 칸에서 나와 볼 지도 방향(도). 칸 → 접근 노드 → 다음 노드 쪽. 다음 노드가 없으면 도킹 노드에 맡김."""
@@ -2273,8 +2351,15 @@ class Manager:
     def _fail(self, r, what, message=""):
         r.retry_at = self.clock() + RETRY_S
         if not r.failed:
-            self._event("ALERT", f"로봇 {r.id}번 {what} 실패", r.task, r, {"reason": "nav_failed"} | ({"message": message} if message else {}))
+            self._event("ALERT", f"로봇 {r.id}번 {what} 실패 · 다시 시도", r.task, r, {"reason": "nav_failed"} | ({"message": message} if message else {}))
+            r.fail_what = what
         r.failed = True
+
+    def _recovered(self, r):
+        """026: 실패 알림 뒤 다시 시도해 성공하면 알린다 (빨간 알림만 남아 실패로 보이지 않게)."""
+        if r.failed:
+            self._event("ALERT", f"로봇 {r.id}번 {r.fail_what or '주행'} 다시 시도해 성공", r.task, r, {"reason": "recovered"})
+        r.failed, r.fail_what = False, ""
 
     def _mine(self, rid, no):
         r = self.robots.get(rid)
