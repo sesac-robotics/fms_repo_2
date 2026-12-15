@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CODE = ROOT / 'app' / 'strawberry'
 ASSETS = Path(os.environ.get('STRAWBERRY_ASSETS_DIR', str(ROOT / 'assets' / 'strawberry'))).expanduser().resolve()
 sys.path.insert(0, str(CODE))
+sys.path.insert(0, str(ROOT.parents[1]))
 os.environ.setdefault('YOLO_CONFIG_DIR', str(Path(os.environ.get('STRAWBERRY_RUNS_DIR', '/tmp/farmmate-ai')) / '.ultralytics'))
 os.environ.setdefault('MPLCONFIGDIR', str(Path(os.environ.get('STRAWBERRY_RUNS_DIR', '/tmp/farmmate-ai')) / '.matplotlib'))
 os.environ['YOLO_AUTOINSTALL'] = 'false'
@@ -122,6 +123,42 @@ def main():
         lock = threading.Lock()
         is_file = Path(input_path).is_file()
         def read_frames():
+            if input_path.startswith('udp://'):
+                from urllib.parse import urlparse
+                from strawberry_transport.receiver import Receiver
+                parsed = urlparse(input_path)
+                receiver = None
+                try:
+                    receiver = Receiver(parsed.hostname or '0.0.0.0', parsed.port or 5101,
+                        robot_id=os.environ.get('STRAWBERRY_ROBOT_ID', 'mate3').removeprefix('mate')).start()
+                    seen = stream_id = None
+                    last_at = time.monotonic()
+                    timeout = float(os.environ.get('STRAWBERRY_INPUT_TIMEOUT', '5'))
+                    while not stop.is_set():
+                        got = receiver.get()
+                        if got is None or (got[0].get('stream_id'), got[0].get('frame_id')) == seen:
+                            if seen is not None and time.monotonic() - last_at > timeout:
+                                with lock: latest.update(error='stream_disconnected')
+                                break
+                            stop.wait(.01); continue
+                        meta, jpeg, received = got
+                        if stream_id is None: stream_id = meta.get('stream_id')
+                        if meta.get('stream_id') != stream_id:
+                            with lock: latest.update(error='stream_changed')
+                            break
+                        image = cv2.imdecode(np.frombuffer(jpeg, dtype=np.uint8), cv2.IMREAD_COLOR)
+                        if image is None: continue
+                        fid = meta.get('frame_id')
+                        if not isinstance(fid, int) or fid < 0: continue
+                        if rotation == 180: image = cv2.rotate(image, cv2.ROTATE_180)
+                        seen = (stream_id, fid); last_at = time.monotonic()
+                        with lock: latest.update(frame=(received, image, dict(meta)), id=fid+1)
+                except Exception as exc:
+                    with lock: latest.update(error='input_error: '+repr(exc))
+                finally:
+                    if receiver: receiver.close()
+                    with lock: latest['done']=True
+                return
             try:
                 cap=cv2.VideoCapture(input_path)
             except Exception as exc:
@@ -152,7 +189,7 @@ def main():
                                     return
                             writer.write(image)
                         with lock:
-                            latest.update(frame=(received, image), id=latest['id']+1)
+                            latest.update(frame=(received, image, {}), id=latest['id']+1)
                             frame_id=latest['id']
                         log.write(json.dumps({'session_id':sid,'frame_id':frame_id,'received_monotonic':received,'received_unix':time.time(),'source_capture_timestamp':None,'width':image.shape[1],'height':image.shape[0]})+'\n')
                         log.flush()
@@ -171,8 +208,8 @@ def main():
         while not stop.is_set():
             with lock: frame, fid, done, error=latest['frame'], latest['id'], latest['done'], latest['error']
             if frame is not None and fid != last:
-                stamp, image=frame; last=fid; gate.next_deadline=time.monotonic()+period
-                result=pipeline.process(FramePacket('camera', sid, fid, stamp, image, robot_id=os.environ.get('STRAWBERRY_ROBOT_ID', 'mate3')), media_timestamp=stamp)
+                stamp, image, metadata=frame; last=fid; gate.next_deadline=time.monotonic()+period
+                result=pipeline.process(FramePacket('camera', sid, fid, stamp, image, robot_id=os.environ.get('STRAWBERRY_ROBOT_ID', 'mate3'), metadata=metadata), media_timestamp=stamp)
                 if result:
                     for obj in result['objects']:
                         observations=pipeline.pool.for_object(obj['object_id'])

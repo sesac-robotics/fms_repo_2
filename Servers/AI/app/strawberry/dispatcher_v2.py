@@ -41,11 +41,11 @@ class Dispatcher:
  def submit(self,row):
   obs=sorted(row.get('selected_observations',[]),key=lambda x:(x['quality']['score'],x['frame_id']),reverse=True)
   if not obs:self.spool.finalize_uninspectable(row);return
-  m=obs[0];path=self.out/'selected'/row['object_id']/(m['observation_id']+'.png');data=path.read_bytes(); backups=[dict(observation_id=x['observation_id'],frame=x['frame_id'],capture_monotonic=x.get('capture_monotonic'),image=str(self.out/'selected'/row['object_id']/(x['observation_id']+'.png'))) for x in obs[1:2]]
+  m=obs[0];path=self.out/'selected'/row['object_id']/(m['observation_id']+'.png');data=path.read_bytes(); backups=[dict(observation_id=x['observation_id'],frame=x['frame_id'],capture_monotonic=x.get('capture_monotonic'),capture_timestamp=x.get('observed_at'),frame_metadata=x.get('frame_metadata',{}),image=str(self.out/'selected'/row['object_id']/(x['observation_id']+'.png'))) for x in obs[1:2]]
   started=time.monotonic()
   infos=[]
   for kind in ('ripeness','disease'):
-   info=dict(object_uuid=row['object_id'],track_id=row['track_id'],source_id=row['source_id'],session_id=row['session_id'],frame=m['frame_id'],observation_id=m['observation_id'],inspection_type=kind,attempt=0,capture_monotonic=m.get('capture_monotonic'),capture_timestamp=m.get('observed_at'),robot_id=row.get('robot_id'),robot_pose=row.get('robot_pose'),coordinate_frame=row.get('coordinate_frame'),pose_valid=row.get('pose_valid',False),backups=backups);infos.append(info)
+   info=dict(object_uuid=row['object_id'],track_id=row['track_id'],source_id=row['source_id'],session_id=row['session_id'],frame=m['frame_id'],observation_id=m['observation_id'],inspection_type=kind,attempt=0,capture_monotonic=m.get('capture_monotonic'),capture_timestamp=m.get('observed_at'),robot_id=row.get('robot_id'),robot_pose=row.get('robot_pose'),coordinate_frame=row.get('coordinate_frame'),pose_valid=row.get('pose_valid',False),frame_metadata=m.get('frame_metadata',{}),backups=backups);infos.append(info)
   try:self.spool.submit_pair(infos,data)
   except OSError as e:self.overload.append({'object_uuid':row['object_id'],'error':str(e)});raise
   self.timing.setdefault('registration_ms',[]).append((time.monotonic()-started)*1000)
@@ -83,8 +83,8 @@ class Dispatcher:
    try:
     im=cv2.imread(j['image']);assert im is not None,'persisted crop unreadable';uid=j['object_uuid'];req=InspectionRequest(j['key'],j['source_id'],j['session_id'],j['frame'],im,track_id=j['track_id'],kind=j['inspection_type']);job=Job(req,SimpleNamespace(image=im,object_id=uid),'worker',0);model=self.t if j['inspection_type']=='ripeness' else self.d;result=self.use_gpu(lambda:model.infer_many([job])[0]);attrs=result.attributes
     if attrs.get('uncertain') and j['attempt']==0 and j.get('backups'):
-     b=j['backups'][0];retry={k:v for k,v in j.items() if k not in ('key','image','sha256')};retry.update(attempt=1,observation_id=b['observation_id'],frame=b['frame'],capture_monotonic=b.get('capture_monotonic'),backups=[]);self.spool.submit(retry,Path(b['image']).read_bytes())
-    self.spool.complete(j['key'],'UNKNOWN' if attrs.get('uncertain') else 'COMPLETED',{'attributes':attrs,'observation_id':j['observation_id']})
+     b=j['backups'][0];retry={k:v for k,v in j.items() if k not in ('key','image','sha256')};retry.update(attempt=1,observation_id=b['observation_id'],frame=b['frame'],capture_monotonic=b.get('capture_monotonic'),capture_timestamp=b.get('capture_timestamp'),frame_metadata=b.get('frame_metadata',{}),backups=[]);self.spool.submit(retry,Path(b['image']).read_bytes())
+    self.spool.complete(j['key'],'UNKNOWN' if attrs.get('uncertain') else 'COMPLETED',{'attributes':attrs,'observation_id':j['observation_id'],'frame':j.get('frame'),'frame_metadata':j.get('frame_metadata',{})})
    except Exception as e:self.spool.complete(j['key'],'FAILED',{'error':repr(e)})
    self.spool.finalize_object(j['object_uuid'])
  def finish(self):

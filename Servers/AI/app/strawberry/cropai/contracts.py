@@ -13,6 +13,7 @@ class FramePacket:
     image: Any = field(repr=False, compare=False)
     robot_id: str = 'robot-local'
     camera_id: str = 'camera-0'
+    metadata: dict = field(default_factory=dict, repr=False, compare=False)
 
     def __post_init__(self):
         if not self.source_id or not self.session_id or self.frame_id < 0:

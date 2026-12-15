@@ -33,6 +33,7 @@ class Observation:
     retained:bool=True
     capture_monotonic:float=0.
     detection_attributes:dict=field(default_factory=dict)
+    frame_metadata:dict=field(default_factory=dict)
 
     @property
     def nbytes(self):return self.image.nbytes+(self.mask.nbytes if self.mask is not None else 0)+self.thumb.nbytes
@@ -44,7 +45,7 @@ class Observation:
             original_size=self.original_size,confidence=self.confidence,quality=self.quality,
             mask_available=self.mask is not None,capture_monotonic=self.capture_monotonic,
             timestamp_note='observed_at is caller/source time; capture_monotonic is software capture clock',
-            detection_attributes=self.detection_attributes,
+            detection_attributes=self.detection_attributes, frame_metadata=self.frame_metadata,
             input_sha256=hashlib.sha256(self.image.tobytes()).hexdigest())
 
 
@@ -86,7 +87,8 @@ def capture(packet,track,detection,object_id,timestamp,neighbors,settings):
     return Observation(uuid.uuid4().hex,object_id,packet.session_id,track.track_id,packet.frame_id,float(timestamp),
         packet.source_id,tuple(track.bbox),(a,b),(w,h),detection.confidence,image,mask,list(neighbors),quality,
         cv2.resize(gray,(24,24)),capture_monotonic=packet.capture_timestamp,
-        detection_attributes={**detection.attributes,'model_id':detection.model_id,'original_class':detection.original_class})
+        detection_attributes={**detection.attributes,'model_id':detection.model_id,'original_class':detection.original_class},
+        frame_metadata=dict(packet.metadata))
 
 
 class ObservationPool:
