@@ -1,0 +1,13 @@
+train: ../train/images
+val: ../valid/images
+test: ../test/images
+
+nc: 1
+names: ['path']
+
+roboflow:
+  workspace: sesac-ya4ua
+  project: narrow-road-test
+  version: 3
+  license: CC BY 4.0
+  url: https://universe.roboflow.com/sesac-ya4ua/narrow-road-test/dataset/3
