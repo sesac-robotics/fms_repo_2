@@ -5,13 +5,17 @@
 보이는 것: 확정 지도 (FLEET_MAP 파일을 직접 띄움, /fleet/map) · 관제 그래프 (/fm/graph) · 관제 예약 (/fm/mapf)
           로봇 위치 (/mateN/robot_pose → 핑키 3D 모델 · 이름, /fleet/robots. farmmate_msgs 가 있을 때)
           노드 예약 (관제 /fm/reserve: 로봇이 잡은 노드 · 남은 경로 · 기다리는 노드)
-          로봇마다 몸 모양 (footprint, 바구니 포함) · Nav2 경로 · 라이다 · AMCL 입자 (실제 로봇 Nav2 가 켜져 있을 때)"""
+          로봇마다 몸 모양 (footprint, 바구니 포함) · Nav2 경로 · 라이다 · AMCL 입자 (실제 로봇 Nav2 가 켜져 있을 때)
+          로봇마다 비용 지도 global · local (꺼 둠, 체크하면 보임)
+- 로봇이 번호 없는 프레임(odom · 라이다)으로 보내는 라이다 · local costmap 은 프레임 앞에 mateN/ 을 붙여 /fleet/mateN/… 으로 다시 보냄"""
 import math, os, subprocess, sys
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, DurabilityPolicy, ReliabilityPolicy, qos_profile_sensor_data
 from tf2_msgs.msg import TFMessage
 from nav_msgs.msg import OccupancyGrid
+from map_msgs.msg import OccupancyGridUpdate
+from sensor_msgs.msg import LaserScan
 from visualization_msgs.msg import Marker, MarkerArray
 try:
     from farmmate_msgs.msg import RobotPose
@@ -26,37 +30,48 @@ TL = "Durability Policy: Transient Local, Reliability Policy: Reliable"
 VO = "Durability Policy: Volatile, Reliability Policy: Reliable"
 
 
+def tools(ids):
+    """로봇마다 2D Pose Estimate · 2D Goal Pose (툴바 왼쪽부터 mate 번호 순). 이름표 /mateN 으로 보냄 (기본 /goal_pose 는 로봇이 못 받음)"""
+    t = []
+    for i in ids:
+        t.append(f"""    - Class: rviz_default_plugins/SetInitialPose
+      Topic: {{Value: /mate{i}/initialpose}}
+    - Class: rviz_default_plugins/SetGoal
+      Topic: {{Value: /mate{i}/goal_pose}}""")
+    return "\n".join(t)
+
+
 def config(ids):
     d = [f"""    - Class: rviz_default_plugins/Map
-      Name: 확정 지도
+      Name: Map
       Alpha: 0.8
       Topic: {{Value: /fleet/map, {TL}, Depth: 1}}
     - Class: rviz_default_plugins/Map
-      Name: 로봇 Nav2 지도
+      Name: Robot Map (Nav2)
       Enabled: false
       Alpha: 0.5
       Topic: {{Value: /mate{ids[0]}/map, {TL}, Depth: 1}}
     - Class: rviz_default_plugins/MarkerArray
-      Name: 로봇 위치
+      Name: Robots
       Topic: {{Value: /fleet/robots, {VO}, Depth: 5}}
     - Class: rviz_default_plugins/MarkerArray
-      Name: 관제 그래프
+      Name: FM Graph
       Topic: {{Value: /fm/graph, {TL}, Depth: 5}}
     - Class: rviz_default_plugins/MarkerArray
-      Name: 노드 예약
+      Name: FM Reservation
       Topic: {{Value: /fm/reserve, {VO}, Depth: 5}}
     - Class: rviz_default_plugins/MarkerArray
-      Name: MAPF 계획
+      Name: FM MAPF Plan
       Enabled: false
       Topic: {{Value: /fm/mapf, {TL}, Depth: 5}}"""]
     for i in ids:
         c = COL.get(i, "200; 200; 200")
         d.append(f"""    - Class: rviz_default_plugins/Polygon
-      Name: mate{i} 몸
+      Name: mate{i} Footprint
       Color: {c}
       Topic: {{Value: /mate{i}/global_costmap/published_footprint, {VO}, Depth: 5}}
     - Class: rviz_default_plugins/Path
-      Name: mate{i} Nav2 경로
+      Name: mate{i} Global Plan
       Enabled: false
       Color: {c}
       Alpha: 0.6
@@ -64,16 +79,28 @@ def config(ids):
       Line Style: Billboards
       Topic: {{Value: /mate{i}/plan, {VO}, Depth: 5}}
     - Class: rviz_default_plugins/LaserScan
-      Name: mate{i} 라이다
+      Name: mate{i} LaserScan
       Color Transformer: FlatColor
       Color: {c}
       Size (m): 0.02
-      Topic: {{Value: /mate{i}/scan, Durability Policy: Volatile, Reliability Policy: Best Effort, Depth: 5}}
+      Topic: {{Value: /fleet/mate{i}/scan, Durability Policy: Volatile, Reliability Policy: Best Effort, Depth: 5}}
     - Class: rviz_default_plugins/PoseArray
-      Name: mate{i} AMCL 입자
+      Name: mate{i} Amcl Particle Swarm
       Enabled: false
       Color: {c}
-      Topic: {{Value: /mate{i}/particle_cloud, Durability Policy: Volatile, Reliability Policy: Best Effort, Depth: 5}}""")
+      Topic: {{Value: /mate{i}/particle_cloud, Durability Policy: Volatile, Reliability Policy: Best Effort, Depth: 5}}
+    - Class: rviz_default_plugins/Map
+      Name: mate{i} Global Costmap
+      Enabled: false
+      Color Scheme: costmap
+      Alpha: 0.5
+      Topic: {{Value: /mate{i}/global_costmap/costmap, {TL}, Depth: 1}}
+    - Class: rviz_default_plugins/Map
+      Name: mate{i} Local Costmap
+      Enabled: false
+      Color Scheme: costmap
+      Alpha: 0.6
+      Topic: {{Value: /fleet/mate{i}/local_costmap, {TL}, Depth: 1}}""")
     return f"""Panels:
   - Class: rviz_common/Displays
     Name: Displays
@@ -89,6 +116,7 @@ Visualization Manager:
   Tools:
     - Class: rviz_default_plugins/MoveCamera
     - Class: rviz_default_plugins/Measure
+{tools(ids)}
   Views:
     Current:
       Class: rviz_default_plugins/TopDownOrtho
@@ -112,6 +140,12 @@ class Merge(Node):
         for i in ids:
             self.create_subscription(TFMessage, f"/mate{i}/tf", lambda m, i=i: self.tf.publish(self._pre(m, i)), 100)
             self.create_subscription(TFMessage, f"/mate{i}/tf_static", lambda m, i=i: self._st(m, i), LATCH)
+        COST = QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL, reliability=ReliabilityPolicy.RELIABLE)
+        self.relay = []
+        for i in ids:                                    # 번호 없는 프레임(odom · 라이다) → mateN/… 붙여 다시 보냄
+            self._relay(LaserScan, f"/mate{i}/scan", f"/fleet/mate{i}/scan", i, qos_profile_sensor_data, qos_profile_sensor_data)
+            self._relay(OccupancyGrid, f"/mate{i}/local_costmap/costmap", f"/fleet/mate{i}/local_costmap", i, COST, COST)
+            self._relay(OccupancyGridUpdate, f"/mate{i}/local_costmap/costmap_updates", f"/fleet/mate{i}/local_costmap_updates", i, 10, 10)
         self.poses = {}
         if RobotPose is not None:
             for i in ids:
@@ -144,6 +178,13 @@ class Merge(Node):
             t.text = f"mate{i}" + ("" if p.localized else " ?")
             arr.markers += [m, t]
         self.mk.publish(arr)
+
+    def _relay(self, typ, src, dst, i, qin, qout):
+        pub = self.create_publisher(typ, dst, qout)
+        def cb(m):
+            m.header.frame_id = self._f(m.header.frame_id, i)
+            pub.publish(m)
+        self.relay.append(self.create_subscription(typ, src, cb, qin))
 
     @staticmethod
     def _f(name, i):

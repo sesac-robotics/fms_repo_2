@@ -128,7 +128,7 @@ nano mate.env
 
 ```bash
 MATE_NS=mate2
-ROS_DOMAIN_ID=11
+ROS_DOMAIN_ID=10
 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 
 MAP=map_farm_1cm

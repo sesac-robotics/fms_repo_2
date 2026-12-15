@@ -21,8 +21,8 @@
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
 | `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일). `Tools/final_map_web.py` 가 만듦 |
-| `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=11 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
-| `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=11 Servers/FM/rviz.sh 1 2` |
+| `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
+| `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=10 Servers/FM/rviz.sh 1 2` |
 | `run/` | 기록 · 계정 DB (git 제외) |
 
 ## 실행

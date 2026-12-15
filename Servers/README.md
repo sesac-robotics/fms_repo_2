@@ -10,4 +10,4 @@
 | [`Web/`](Web/README.md) | Web 서버: 화면 파일 · 로그인 · `/api` 를 FM 에 중계 |
 | `AI/` | AI 모델 추론 (아직 비어 있음) |
 
-둘 다 `Servers/FM/fms.sh` 가 같이 켠다 (`ROS_DOMAIN_ID=11 Servers/FM/fms.sh 1 2`).
+둘 다 `Servers/FM/fms.sh` 가 같이 켠다 (`ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2`).

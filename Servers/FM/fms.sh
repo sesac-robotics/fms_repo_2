@@ -2,9 +2,9 @@
 # FarmMate 관제 PC 켜기: 실제 로봇 ──(ROS2)── FM 서버(8100) ── Web 서버(8000) ── 브라우저.   끄기: Ctrl+C
 # 실제 로봇과 시험 (관제 켜기), 최대 4대. 지도 = Servers/FM/map (확정 맵 map_farm_1cm, 로봇 지도와 같은 파일 → 좌표 변환 없음).
 # 도메인 = 터미널의 ROS_DOMAIN_ID 그대로 (없으면 10). 로봇들을 집 충전소에 붙여 놓고 먼저 켠 뒤, 레포 맨 위에서:
-#   ROS_DOMAIN_ID=11 Servers/FM/fms.sh 1 2         mate1 · mate2 와
-#   ROS_DOMAIN_ID=14 Servers/FM/fms.sh 4 5         mate4 · mate5 와
-#   ROS_DOMAIN_ID=14 Servers/FM/fms.sh 4 5:C2      집 충전소를 바꿀 때 (번호:충전소)
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2         mate1 · mate2 와
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 4 5         mate4 · mate5 와
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 4 5:C2      집 충전소를 바꿀 때 (번호:충전소)
 #   Servers/FM/fms.sh 4 5 fake                     로봇 없이 시험용 로봇과 (개발 폴더에서만, 도메인 77)
 # 집 충전소 기본: 아래 HOME_OF 표, 없으면 로봇 N = CN.  켤 때 집 50 cm 안에 있는 로봇에게 충전소 위치를 알려 줌 (FM_MA_START=0 으로 끔)
 # 바꾸기:  FM_PLANNER=reserve (MAPF 끄기) · MAP_DIR=Shared/Config/다른지도 · AI_URL=http://…:8200 (기본 192.168.15.114) · AI_URL= (AI 없이)
