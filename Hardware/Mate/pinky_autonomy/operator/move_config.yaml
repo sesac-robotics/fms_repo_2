@@ -24,7 +24,7 @@ bay_align: true                  # DOCK_IN: 칸 앞 도착 뒤 통로 방향(가
 #     (launch 의 cdock 노드 = dock.py --target park --topic cdock --pick-lat 9, 정지 거리 charger_stop).
 #     map = 예전 (지도 위 CA 줄을 따라 후진, 깊이 = 칸 노드 + charger_back)
 charger_mode: lidar
-map: mate2_clean.yaml
+map: map_farm_1cm.yaml   # 12-15: FM 확정 지도 (FM map/ 과 같은 파일, 좌표 같음). 예전 mate2_clean.yaml
 charger_turn: {C1: 180}
 
 slots: {}                        # 칸마다 바꿀 것: bay (bays 파일 이름이 slot_id 와 다를 때), stage, out_drive
