@@ -28,7 +28,7 @@ STRAWBERRY_INPUT=/absolute/path/sample.mp4 ./start.sh
 STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 ```
 
-`STRAWBERRY_INPUT`을 지정하지 않으면 모델 초기화 후 대기한다. 현재 입력 변경은 서버 재시작이 필요하다. 파일 종료와 네트워크 끊김은 구분한다. FM의 임무 신호로 시작·종료하는 기능과 UDP 입력은 아직 연결하지 않았다. RTX 4050에서 기존 TensorRT 엔진과 시험 영상의 고정 입력 비교를 확인했다. 실시간 FM 중계는 후속 검증이다.
+`STRAWBERRY_INPUT`을 지정하지 않으면 모델 초기화 후 대기한다. 동적 세션에서는 서버 재시작 없이 입력을 지정할 수 있다. 파일 종료와 네트워크 끊김은 구분한다. FM의 임무 신호로 시작·종료하는 기능과 UDP 입력은 아직 연결하지 않았다. RTX 4050에서 기존 TensorRT 엔진과 시험 영상의 고정 입력 비교를 확인했다. 실시간 FM 중계는 후속 검증이다.
 
 | 환경 변수 | 기본값 / 의미 |
 |---|---|
@@ -54,7 +54,7 @@ STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 - `GET /health`: 추론 프로세스 준비·입력 상태, 추종 백엔드 설정 여부.
 - `GET /strawberry/preview`, `/strawberry/preview.jpg`: 현재 추적 및 **최종 결과가 아닌** 미리보기.
 - `GET /strawberry/sessions` 및 `/strawberry/sessions/run_active/results`: 저장된 세션 상태와 객체별 확정 결과. UUID는 농장의 고유 과실 수가 아니다. UNKNOWN은 그대로 유지된다.
-- `run_active/durable_spool/spool.sqlite`: 재시작 복구를 위한 내부 검사 큐와 확정 결과. 같은 실행 디렉터리를 사용하는 엔진은 하나만 허용한다. 영상과 세션 기록은 `run_active` 아래 남는다.
+- `run_<session_id>/durable_spool/spool.sqlite`(동적 세션) 또는 `run_active/durable_spool/spool.sqlite`(기존 입력 방식): 재시작 복구를 위한 내부 검사 큐와 확정 결과. 같은 실행 디렉터리를 사용하는 엔진은 하나만 허용한다. 세션 기록은 각 세션 디렉터리에 남는다.
 - `POST /follow/register`, `POST /follow/track`: 기존 사람 추종 프록시.
 
 기존 `/inspect` 핸들러는 그대로 남겨 두었지만 교체한 기존 딸기 엔진은 더 이상 초기화되지 않는다. 따라서 기존 딸기 `/inspect` 경로는 사용할 수 없다. 시설물 연동의 구현과 정책은 후속 작업이다. 확정 결과의 외부 전송·확인 응답과 FM 임무 트리거도 아직 구현되지 않았다.
@@ -76,3 +76,5 @@ curl http://127.0.0.1:8200/strawberry/sessions
 ```
 
 종료 요청은 비동기이며 세션 상태가 `COMPLETED`가 된 후 최종 결과를 조회한다. 한 번에 한 세션만 실행한다. 기존 `STRAWBERRY_INPUT` 지정 실행은 이전 방식으로 유지된다.
+
+배포 절차는 [DEPLOYMENT.md](docs/DEPLOYMENT.md), FM 연동 계약은 [INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)를 참고한다.

@@ -225,3 +225,12 @@ log/
 Deploy/run/
 *.db
 *.jsonl
+
+# AI runtime sessions stored outside Servers/AI but inside this repository.
+**/run_*/durable_spool/
+**/run_*/selected/
+**/run_*/received_*.mp4
+**/run_*/preview.jpg
+**/run_*/preview.json
+**/run_*/session_status.json
+**/run_*/transport_metrics.json

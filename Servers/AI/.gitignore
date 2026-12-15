@@ -37,3 +37,20 @@ models/
 
 # AI server runtime sessions
 /runs/
+
+# Runtime artifacts, including custom output directories under Servers/AI.
+*.sqlite
+*.sqlite3
+*.sqlite-*
+*.sqlite3-*
+*.db-*
+*.mp4
+*.avi
+*.mkv
+*.tmp
+*.local.env
+**/run_*/
+**/durable_spool/
+**/selected/
+preview.jpg
+preview.json

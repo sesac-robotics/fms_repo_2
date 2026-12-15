@@ -1,0 +1,34 @@
+# AI 서버 배포
+
+서버와 GPU 추론 프로세스는 별도 Python 환경을 사용한다. 서버 환경은 `Servers/AI/requirements.txt`의 FastAPI, Uvicorn, HTTPX, NumPy 및 OpenCV가 필요하다. 추론 환경은 PyTorch, torchvision, Ultralytics, OpenCV, PyYAML, TensorRT 및 호환 CUDA 런타임이 필요하다. 서버 환경 설치 예: `python -m venv .venv` 후 `.venv/bin/pip install -r requirements.txt`. 추론 환경은 대상 GPU와 호환되는 기존 환경을 사용한다. 이 명령은 추론 환경의 재현 설치 절차가 아니다.
+
+검증 환경은 RTX 4050 Laptop GPU, 드라이버 595.99.02, PyTorch 2.11.0+cu128, Ultralytics 8.4.190 및 OpenCV 4.11.0이다. TensorRT 엔진은 GPU와 TensorRT/CUDA 버전에 종속될 수 있으므로 대상 환경에서 기존 엔진을 먼저 확인한다. 호환되지 않으면 원인 확인 후 해당 환경에서 재생성해야 한다.
+
+`assets/strawberry/`의 `T02.engine`은 과실 검출, `T05.engine`은 숙성도, `resnet50_fp16.engine`은 병해 분류에 사용된다. `T02.pt`, `T05.pt`, `disease_resnet50.pt`는 모델 초기화 및 자산이다. 총 6개를 보존한다.
+
+```bash
+cd Servers/AI
+export SERVER_PYTHON=/path/to/server-env/bin/python
+export STRAWBERRY_PYTHON=/path/to/inference-env/bin/python
+./start.sh
+# 별도 터미널
+curl http://127.0.0.1:8200/health
+```
+
+서버가 모델을 준비하면 `strawberry_ready: true`와 `strawberry.input: idle`이 표시된다. Ctrl+C로 정상 종료한다. 동적 세션은 하나만 활성화할 수 있다. `STRAWBERRY_INPUT`을 지정해 시작하면 기존 단일 입력 워커가 선택되며 동적 세션이 필요하면 미설정으로 시작한다.
+
+주요 변수: `AI_HOST` 기본 127.0.0.1, `AI_PORT` 8200, `STRAWBERRY_RUNS_DIR` 기본 `Servers/AI/runs`, `STRAWBERRY_ASSETS_DIR` 기본 `assets/strawberry`, `STRAWBERRY_CONFIG` 기본 `config/strawberry.yaml`, `STRAWBERRY_PROCESSING_FPS` 기본 15, `STRAWBERRY_INPUT_FPS` 기본 30, `STRAWBERRY_FINISH_TIMEOUT` 기본 30초, `STRAWBERRY_SHUTDOWN_TIMEOUT` 기본 45초, `STRAWBERRY_INPUT_TIMEOUT` 기본 5초. FPS는 시험값이며 환경에 맞춘 요구사항으로 확정된 값이 아니다.
+
+저장소 루트에서 ROS2 및 farmmate_msgs가 설치된 차량의 환경을 source한 뒤 송신기를 실행한다.
+
+```bash
+export ROS_DOMAIN_ID=<robot-domain>
+python3 -m strawberry_transport.sender --robot-id 3 --host <FM_IP> --port 5100 --device /dev/video0
+ros2 service call /strawberry_udp_sender/enable std_srvs/srv/SetBool '{data: true}'
+ros2 service call /strawberry_udp_sender/enable std_srvs/srv/SetBool '{data: false}'
+python3 -m strawberry_transport.relay --target <AI_IP> --port 5100 --target-port 5101
+```
+
+릴레이 기본 수신 버퍼 요청은 4 MiB이며 시작 로그의 effective 값을 확인한다. 위 릴레이 명령은 독립 실행 예다. FM 운영 서비스의 연동 완성이나 자동 카메라 제어를 의미하지 않는다.
+
+결과는 `STRAWBERRY_RUNS_DIR/run_<session_id>/` 아래 SQLite 큐, JSONL 및 선택 crop으로 보존된다. 기존 입력 방식은 `run_active`를 사용한다. 실행 로그는 표준 출력이며 셸 또는 서비스 관리자가 수집한다. 출력 디렉터리를 저장소 밖에 두는 것을 권장한다. 모델 초기화 실패 시 서버 로그, GPU 접근 및 엔진 호환성을 확인한다. 세션 실패 시 세션 상태의 `error`/`problems`, 작업 큐 및 저장 공간을 확인한다. 미완료 큐나 선택 이미지를 임의 삭제하면 복구가 불가능할 수 있다.
