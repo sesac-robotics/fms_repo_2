@@ -11,6 +11,13 @@ def intersection(a,b):
     return max(0.,min(a[2],b[2])-max(a[0],b[0]))*max(0.,min(a[3],b[3])-max(a[1],b[1]))
 
 
+def containment(lesion, fruit):
+    x1, y1, x2, y2 = lesion
+    a, b, c, d = fruit
+    overlap = max(0, min(x2, c) - max(x1, a)) * max(0, min(y2, d) - max(y1, b))
+    return overlap / max((x2 - x1) * (y2 - y1), 1e-9)
+
+
 @dataclass
 class Observation:
     observation_id:str

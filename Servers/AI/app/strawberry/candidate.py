@@ -1,13 +1,12 @@
-"""Experimental timestamp lifetime and durable bounded asynchronous inspection; no production edits."""
-import sys,inspect,textwrap,time,threading,queue,json,os,cv2,torch,sqlite3,numpy as np
-from pathlib import Path
-from types import SimpleNamespace
-from cropai.object_pipeline import ObjectPipeline
+"""Timestamp-based tracking lifetime and handoff to the durable inspection queue."""
+import inspect
+import textwrap
+import threading
+import time
+
 import cropai.object_pipeline as op
-from cropai.object_models import CropClassifier,Job
-from ultralytics import YOLO
-from backend_adapter import TrtDisease as WholeFruitResNet
-from cropai.contracts import InspectionRequest
+from cropai.object_pipeline import ObjectPipeline
+
 # Reuse the installed pipeline process verbatim except timestamp-based lifetime.
 src=textwrap.dedent(inspect.getsource(ObjectPipeline.process))
 pairs=[("first_capture_monotonic=packet.capture_timestamp,", "first_capture_monotonic=packet.capture_timestamp,last_capture_monotonic=packet.capture_timestamp,"),("last_observed_at=stamp,bbox=track.bbox,tracking='active'", "last_observed_at=stamp,last_capture_monotonic=packet.capture_timestamp,bbox=track.bbox,tracking='active'"),("delta=packet.frame_id-record['last_frame']", "delta=packet.capture_timestamp-record['last_capture_monotonic']"),("delta>self.config.get('lost_frames',30)", "delta>self.config.get('lost_seconds',1.0)")]

@@ -9,7 +9,7 @@ detector:
   predict_args:
     retina_masks: true
   type: yolo
-  weights: results/local_fruit_training/T02_v1_local/weights/best.pt
+  weights: ../assets/strawberry/T02.pt
 mode: D
 models:
 - batch_size: 2
@@ -24,7 +24,7 @@ models:
     min_interval_frames: 8
     quality_gain: 0.08
   type: crop_classifier
-  weights: results/T05_integrated_20261212/model/weights/best.pt
+  weights: ../assets/strawberry/T05.pt
 - batch_size: 2
   batch_wait_seconds: 0.02
   device: cuda
@@ -35,7 +35,7 @@ models:
     budget: 5
     min_interval_frames: 8
     quality_gain: 0.08
-  resnet: models/disease_resnet50.pt
+  resnet: ../assets/strawberry/disease_resnet50.pt
   type: whole_fruit_resnet
 object:
   execution: sequential

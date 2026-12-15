@@ -6,12 +6,12 @@ FastAPI 서버가 별도 추론 프로세스를 시작한다. 추론 프로세�
 
 서버용 Python에는 `requirements.txt`의 FastAPI, Uvicorn, HTTPX와 기존 `/inspect` 핸들러 의존성이 필요하다. 추론용 Python에는 PyTorch, torchvision, Ultralytics, OpenCV, NumPy, PyYAML, TensorRT가 필요하다. 기존 추론 가상환경을 변경하지 않고 별도 서버 가상환경을 지정할 수 있다.
 
-아래는 **현재 호스트에서 이미 존재하는 환경을 사용하는 예시**다. 다른 PC의 재현 설치 절차가 아니다. 사용 전 해당 Python과 패키지의 호환성을 확인한다. 기존 환경의 패키지를 업그레이드하거나 CUDA·드라이버를 변경하지 않는다.
+각 호스트에 준비한 서버용·추론용 Python의 절대 경로를 지정한다. 호환 환경과 설치 절차는 [배포 문서](docs/DEPLOYMENT.md)를 참고한다.
 
 ```bash
 cd Servers/AI
-export SERVER_PYTHON=/home/jang/.pyenv/versions/proj_iot/bin/python
-export STRAWBERRY_PYTHON=/home/jang/dev_ws/Pinky/strawberry_workspace/experiments/T02_engine_optimization_20261213/venv/bin/python
+export SERVER_PYTHON=/path/to/server-env/bin/python
+export STRAWBERRY_PYTHON=/path/to/inference-env/bin/python
 ./start.sh
 ```
 
@@ -28,12 +28,12 @@ STRAWBERRY_INPUT=/absolute/path/sample.mp4 ./start.sh
 STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 ```
 
-`STRAWBERRY_INPUT`을 지정하지 않으면 모델 초기화 후 대기한다. 동적 세션에서는 서버 재시작 없이 입력을 지정할 수 있다. 파일 종료와 네트워크 끊김은 구분한다. FM의 임무 신호로 시작·종료하는 기능과 UDP 입력은 아직 연결하지 않았다. RTX 4050에서 기존 TensorRT 엔진과 시험 영상의 고정 입력 비교를 확인했다. 실시간 FM 중계는 후속 검증이다.
+`STRAWBERRY_INPUT`을 지정하지 않으면 모델 초기화 후 대기한다. 동적 세션에서는 서버 재시작 없이 입력을 지정할 수 있다. 파일 종료와 네트워크 끊김은 구분한다. 파일·MJPEG·UDP 입력을 지원한다. FM 임무 신호에 따른 자동 제어와 운영 DB 연계의 검증 범위는 [인터페이스 명세](docs/INTERFACES.md)와 [검증 보고서](docs/VALIDATION.md)에 기록한다.
 
 | 환경 변수 | 기본값 / 의미 |
 |---|---|
 | `SERVER_PYTHON`, `STRAWBERRY_PYTHON` | 필수: 각각 서버와 추론 Python 경로 |
-| `STRAWBERRY_INPUT` | 비어 있으면 대기; 영상 파일 또는 OpenCV가 읽는 스트림 |
+| `STRAWBERRY_INPUT` | 비어 있으면 대기; 영상 파일, MJPEG URL 또는 UDP 수신 URL |
 | `STRAWBERRY_RUNS_DIR` | `Servers/AI/runs`; SQLite, 대표 관측, 결과, 프레임 로그 및 영상 |
 | `STRAWBERRY_ASSETS_DIR` | `Servers/AI/assets/strawberry`; 모델 6개 위치 |
 | `STRAWBERRY_CONFIG` | `Servers/AI/config/strawberry.yaml` |
@@ -61,9 +61,9 @@ STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 
 검증 내역과 한계는 `docs/VALIDATION.md`에 기록한다. 요구사항과 구조는 `docs/REQUIREMENTS.md`, `docs/ARCHITECTURE.md`, `docs/INTERFACES.md`를 기준으로 한다.
 
-## UDP 영상 전송 개발 중
+## UDP 영상 전송
 
-저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0`로 송신기를 실행할 수 있다. 기본 비활성 상태이며 `/<노드명>/enable` SetBool 서비스로 활성화한다. FM에서는 `python -m strawberry_transport.relay --target AI_IP`로 전용 UDP 5100을 수신해 5101로 패킷을 전달한다. 현재 독립 수신기는 `strawberry_transport.receiver.Receiver`이며 AI 추론 워커에 아직 연결되지 않았다. 기존 TCP/MJPEG 실행기는 그대로 유지한다.
+저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0`로 송신기를 실행할 수 있다. 기본 비활성 상태이며 `/<노드명>/enable` SetBool 서비스로 활성화한다. FM에서는 `python -m strawberry_transport.relay --target AI_IP`로 전용 UDP 5100을 수신해 5101로 패킷을 전달한다. AI는 `udp://0.0.0.0:5101` 같은 입력 URL로 `strawberry_transport.receiver.Receiver`를 사용한다. JPEG 프레임과 차량 위치 메타데이터를 함께 받아 선택 관측 및 SQLite 확정 결과까지 전달한다.
 
 ## 동적 검사 세션
 
@@ -78,3 +78,21 @@ curl http://127.0.0.1:8200/strawberry/sessions
 종료 요청은 비동기이며 세션 상태가 `COMPLETED`가 된 후 최종 결과를 조회한다. 한 번에 한 세션만 실행한다. 기존 `STRAWBERRY_INPUT` 지정 실행은 이전 방식으로 유지된다.
 
 배포 절차는 [DEPLOYMENT.md](docs/DEPLOYMENT.md), FM 연동 계약은 [INTEGRATION_GUIDE.md](docs/INTEGRATION_GUIDE.md)를 참고한다.
+
+## 코드와 검증 경로
+
+| 경로 | 용도 |
+|---|---|
+| `app/` | AI 서버, 세션·결과 관리, 딸기 추론 워커와 파이프라인 |
+| `assets/strawberry/`, `config/strawberry.yaml` | 운영 모델 6개와 추론 설정 |
+| [`strawberry_transport/`](../../strawberry_transport/) | 차량 UDP 송신, FM 중계, AI 수신 및 전송 테스트 |
+| `tests/`, `validation/` | 자동화 회귀 테스트와 GPU·영상 전송 검증 도구 |
+| `docs/`, `runs/` | 배포·인터페이스·검증 기록과 로컬 실행 결과 |
+
+저장소 루트에서 pytest가 설치된 서버 환경으로 회귀 테스트를 실행한다.
+
+```bash
+PYTHONPATH=Servers/AI PYTEST_DISABLE_PLUGIN_AUTOLOAD=1 "$SERVER_PYTHON" -m pytest Servers/AI/tests strawberry_transport/tests
+```
+
+TCP/MJPEG 및 UDP 비교는 [검증 보고서](docs/VALIDATION.md#전체-영상-세-경로)의 실행 경로를 참고한다.

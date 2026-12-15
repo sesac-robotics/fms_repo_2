@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 from .contracts import InspectionRequest,result_for,json_default
 from .object_models import Job
-from .observations import ObservationPool,capture,intersection
+from .observations import ObservationPool,capture,containment,intersection
 
 
 class ObjectPipeline:
@@ -145,7 +145,6 @@ class ObjectPipeline:
                 submitted+=1
 
     def inspect_frame_models(self,packet,observations):
-        from .state import containment
         from dataclasses import replace
         for mid,(adapter,cfg) in self.models.items():
             if cfg.get('scope')!='frame' or (self.counters['frames']%cfg.get('every',10)):continue

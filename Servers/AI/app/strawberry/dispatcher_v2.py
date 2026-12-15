@@ -1,5 +1,5 @@
-"""Experimental attribute-specific persistent worker; not the baseline dispatcher."""
-import time,threading,json,os,cv2,torch,traceback,queue
+"""Persistent worker for ripeness and disease inspection."""
+import time,threading,json,cv2,traceback,queue
 from pathlib import Path
 from types import SimpleNamespace
 from ultralytics import YOLO

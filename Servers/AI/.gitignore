@@ -1,11 +1,7 @@
 __pycache__/
 *.py[cod]
-*.pt
-*.pth
-*.onnx
 .env
 .venv/
-app/strawberry/weights/
 
 data/
 results/
@@ -23,7 +19,7 @@ models/
 /experiments/reid/models/*
 !/experiments/reid/models/adapters.py
 
-# Weights, engines, keys and local outputs (prepared locally, never committed)
+# Local model assets and keys. assets/strawberry/.gitignore allows the six deployed models.
 *.pt
 *.pth
 *.ckpt
@@ -52,5 +48,9 @@ models/
 **/run_*/
 **/durable_spool/
 **/selected/
+!/docs/validation_20261215/*/selected/
+/docs/validation_20261215/*/selected/**/*
+!/docs/validation_20261215/*/selected/**/
+!/docs/validation_20261215/*/selected/**/*.png
 preview.jpg
 preview.json

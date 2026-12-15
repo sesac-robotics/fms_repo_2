@@ -104,7 +104,7 @@ FM 연동, UDP, 시설물 검사, 원격 카메라 제어는 이 검증 범위�
 
 같은 고정 입력에서 최초로 차이가 나는 검출·추적·종료·선택 crop·분류 단계는 관찰되지 않았다. 이전 실시간 객체 수 차이는 프레임 선택이 달랐던 시험과 구분한다. 고정 입력의 152/31개는 과거 실시간 156/30개와 비교 목표가 아니다.
 
-시험 코드: `validation/fixed_replay.py`, `validation/analyze_fixed_replay.py`. 객체별 나란히 보기 HTML과 대표 crop은 `validation_20261215/comparison.html` 및 같은 디렉터리에 보관한다. 전체 실행 저널은 임시 경로에만 있으며 영상은 저장소에 포함하지 않는다. 입력 원본과 과거 시험 결과는 수정하지 않았다. 이 결과는 고정 입력에서 추론 및 객체 처리 모듈의 동등성을 뒷받침한다. 서버 영상 수신·미리보기와 실제 연결 장애 처리의 동등성까지 증명하지 않는다.
+고정 입력 비교는 별도 원본 개발 워크스페이스에 의존한 당시 시험이다. 실행 코드는 기준 커밋 `dbeebdc`의 `validation/fixed_replay.py`와 `validation/analyze_fixed_replay.py`를 참고한다. 객체별 나란히 보기 HTML과 대표 crop은 `validation_20261215/comparison.html` 및 같은 디렉터리에 보관한다. 전체 실행 저널은 임시 경로에만 있으며 영상은 저장소에 포함하지 않는다. 입력 원본과 과거 시험 결과는 수정하지 않았다. 이 결과는 고정 입력에서 추론 및 객체 처리 모듈의 동등성을 뒷받침한다. 서버 영상 수신·미리보기와 실제 연결 장애 처리의 동등성까지 증명하지 않는다.
 
 ### 기준선 판정
 
@@ -144,9 +144,19 @@ RTX 4050, localhost, 기존 2026-12-14 왕복 영상 640×480, 30 FPS, JPEG 품�
 
 동일 서버 및 추론 워커에서 송신기 → UDP 릴레이 → AI 수신 → GPU → SQLite를 세 차례 실행했다. 세션 1은 150프레임 재조립, 148 처리, 객체/결과 9개로 정상 종료했다. 세션 2는 150프레임 중 각각 다른 14프레임의 조각 하나씩을 의도적으로 버리고 송신을 중단했다. 불완전 프레임 14개가 만료돼 136개가 재조립·처리됐고 `stream_disconnected`로 FAILED 기록되었으며 객체 8개와 결과 8개는 보존됐다. 세션 3은 새로운 스트림으로 150개를 재조립·처리하고 객체/결과 8개를 정상 저장했다.
 
-각 세션에서 송신한 모의 위치의 x는 `세션 번호×100 + 프레임 번호/100`이었다. 선택된 대표·예비 관측 전부에서 프레임 번호, 위치 및 스트림 ID의 대응을 확인했으며 세션 간 객체 UUID, 결과 session_id, 큐 상태의 혼입은 없었다. 정상 1·3회는 COMPLETED, 장애 2회는 FAILED였고 모든 작업이 종료됐다. 시험기 및 구조화 결과는 각각 `validation/udp_sessions_gpu.py`, `validation_20261215_udp/three_sessions.json`이다.
+각 세션에서 송신한 모의 위치의 x는 `세션 번호×100 + 프레임 번호/100`이었다. 선택된 대표·예비 관측 전부에서 프레임 번호, 위치 및 스트림 ID의 대응을 확인했으며 세션 간 객체 UUID, 결과 session_id, 큐 상태의 혼입은 없었다. 정상 1·3회는 COMPLETED, 장애 2회는 FAILED였고 모든 작업이 종료됐다. 당시 구조화 결과는 `validation_20261215_udp/three_sessions.json`이다. 같은 GPU 세션 시나리오를 실행하는 [현재 검증기](../validation/ai_independent_validation.py)는 HTTP 결과 조회와 대표 관측 메타데이터도 확인한다.
 
 ### 전체 영상 세 경로
+
+[녹화 영상 비교 스크립트](../validation/video_paths_benchmark.py)는 TCP/MJPEG 송신과 UDP 직접·중계 송신을 실행한다. 저장소 루트에서 서버 Python으로 실행하며 출력에는 새 디렉터리를 지정한다.
+
+```bash
+"$SERVER_PYTHON" Servers/AI/validation/video_paths_benchmark.py \
+  --video /path/to/input.mp4 --output /path/to/new-output-dir \
+  --inference-python "$STRAWBERRY_PYTHON"
+```
+
+USB 카메라를 사용하는 TCP 시험은 OpenCV와 Flask가 설치된 환경에서 `CAM_DEVICE=/dev/video0 python3 Servers/AI/validation/tcp_usb_sender.py`로 실행한다. 장치 경로는 차량 환경에 맞춰 지정한다. 송신기 주소의 `http://CAMERA_IP:5001/stream`을 AI 입력으로 사용한다.
 
 동일 원본 영상 7,537프레임 전체를 경로별로 재생했다. 이 수치는 한 PC의 localhost 결과다.
 
@@ -234,3 +244,9 @@ RTX 4050에서 실제 FastAPI 서버, 기존 UDP relay 및 재생 송신기를 �
 | 3 | COMPLETED | 150 / 148 | 8 / 8 | COMPLETED 11, UNKNOWN 1 |
 
 2회차에는 14개 패킷을 의도적으로 누락하고 송신을 중단했다. 각 세션마다 대표 관측 메타데이터와 SQLite 최종 결과가 같고 모든 선택 관측의 stream_id 및 x가 원래 프레임에 일치했다. HTTP 결과 UUID 집합과 SQLite 결과 집합도 일치했다. 워커 PID는 세 회차에서 동일하며 객체 UUID가 세션 간 중복되지 않았다. 재생 시험은 실제 차량 송신기나 FM 운영 서버를 시험한 것이 아니다. 시험 코드 `validation/ai_independent_validation.py`, 결과 `validation_20261215_independent/verification.json`.
+
+## 운영 저장소 정리 검증
+
+- `Servers/AI/tests`와 `strawberry_transport/tests`의 회귀 테스트 30개를 통과했다. 이전 카메라 시험에서 옮긴 테스트는 운영 코드의 추적·관측 품질, SQLite 큐의 재시작·부분 기록·강제 종료 복구 및 워커 종료 제한을 확인한다.
+- RTX 4050에서 `start.sh`로 동적 세션 워커와 기존 입력 방식 워커를 각각 시작했다. 두 모드 모두 T02·T05·ResNet50 엔진 초기화 후 `GET /health`에서 `strawberry_ready=true`와 `input=idle`을 반환했다. `GET /strawberry/sessions`는 HTTP 200을 반환했고 두 서버 모두 정상 종료했다.
+- GPU 검증 스크립트의 CLI 진입점을 확인했다. 장시간 성능 비교와 차량 실물 시험은 위 검증 이력을 사용한다.
