@@ -1,0 +1,17 @@
+# Camera mount source review
+
+Task task_e1543ed46a3a, source-only. No device/camera/serial/model trials, calibration/TF edits, new agents or old-log changes. Range remains invalid.
+
+Concrete discrepancy: Hardware/Mate/pinky_description/urdf/robot.urdf.xacro:7 defaults cam_tilt_deg to8. launch/upload_robot.launch.py:16 defaults it to0 and line39 explicitly passes that value into xacro. pinky.urdf.xacro:225-235 defines base->mount translation[.020,0,.0495] with Ry(cam_tilt_deg), then mount->front_camera translation[.015,0,-.0121] identity. At0 this composes exactly to recorded base_from_front_camera_link identity and translation[.035,0,.0374]. Nominal TF therefore matches launch0, not measured physical alignment. Simulation defaults also differ and are not calibration evidence.
+
+Under body x-forward/y-left/z-up, positive right-handed Ry rotates forward toward negative z (down). User-confirmed upward tilt does not provide angle magnitude or establish optical-to-bracket alignment; never simply set8 or negative8. Camera mesh and inertial origins are not measurements. No inspected tracked calibration reference supplies actual physical pitch/uncertainty; search was bounded repository source/docs, not an exhaustive historical/device audit.
+
+Existing intrinsic YAML hash7fbf93666c6683c19f678e75baeba689cecf1623a8637b3127bf553468acec48 has K/D/640x480, no measured mount pitch or acquisition lineage. Body->optical mapping is right=-body_y, down=-body_z, forward=body_x. Raw actual capture is hvflip, ScalerCrop[16,0,2560,1920]; both flips rotate image, do not correct physical pitch. Verify whether K/D were obtained in this exact image convention before any transform; never double-flip or mirror principal point by assumption. camera_publisher.py separately defaults320x240/rotate_180false, not the same provenance as stream/raw640x480 hvflip.
+
+Entire marker ROI and approximate width.35m/height.30m/forward1.40m/relative-left.15m do not establish absolute marker x/y/z, base origin or uncertainty. Preserve diagnostic projections to falsify geometry, but control range null.
+
+Next minimal physical action: measure actual optical-axis pitch relative to a defined robot base-level reference, including instrument uncertainty and verified bracket/PCB-to-optical relation. Verify or measure roll/yaw/translation too rather than silently fixing them. If direct measurement unavailable, use bounded alignment fitting from measured marker corner poses in base coordinates and exact same-frame image corners with existing intrinsics; first resolve absolute position/origin/uncertainty. Reserve distinct marker placements/depths/heights as held-out validation, predeclare uncertainty-based residual acceptance and left/up sign checks. One approximate center/relative-left session is insufficient for full extrinsic acceptance. No operating TF change until held-out physical validation; no new complex range method/default plane/person-height assumption.
+
+Source SHA256 robot.urdf.xacro35c3efdd66e37df2688d9109d6aad9a5d1773319df141a3c32c30bedefa8e77a; pinky.urdf.xacro2911bd4a128d641a90fd32f3e6f0e823b86f216d372d74c2ee42c95b1b5b514e; upload_robot.launch.pye422053ee4a2bbeaf9f72b64f295c47b9e1e7a41d419d7bbf7e12b6dd4642cf6.
+
+Read-only elevated rg/Get-Content/Get-FileHash completed. Default-shell/node reads stalled and were terminated; no source result claimed from them. No camera/ROS/model execution. W2 independently audits measurement constraints; this report supplies nominal-vs-physical distinction only.

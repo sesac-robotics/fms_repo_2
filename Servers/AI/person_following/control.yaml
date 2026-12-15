@@ -1,0 +1,36 @@
+base_config: results/reid/event_driven/final_config.yaml
+spatial:
+  desired_distance_m: 1.0
+  distance_deadband_m: 0.15
+  alignment_deadband_deg: 8.0
+  max_data_age_s: 0.5
+  loss_history_s: 0.35
+  loss_min_samples: 3
+  loss_direction_consistency: 0.75
+  live_monitor:
+    display_confidence: 0.35
+    selection_confidence: 0.35
+    selection_confirmations: 3
+    loss_confirmation_s: 0.5
+    recovery_cooldown_s: 0.2
+  vision_safety:
+    forward_stop_distance_m: 1.0
+    forward_resume_distance_m: 1.1
+    lidar_timeout_ms: 300
+    corridor_half_width_m: 0.20
+    max_forward_gap_deg: 6.0
+    bearing_deadband_deg: 5.0
+    rotate_threshold_deg: 10.0
+    # gate = AI LiDAR also gates the follow intent (original); diagnostic = robot LiDAR is the only path gate
+    lidar_role: gate
+  lidar:
+    max_sync_s: 0.08
+    max_sensor_age_s: 0.25
+    cluster_gap_m: 0.14
+    min_points: 3
+    min_width_m: 0.06
+    max_width_m: 0.75
+    confirmation_count: 2
+    max_continuity_gap_s: 0.45
+    max_jump_m: 0.45
+    max_speed_m_s: 1.5

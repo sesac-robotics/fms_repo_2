@@ -1,0 +1,8 @@
+import json,pathlib,subprocess
+root=pathlib.Path('/home/pinky/pf-v2-controller-1207')
+cfg=dict(control_yaml='/home/pinky/person_following/control.yaml',control_sha256='fc0e955e4e3d1728f318ae29fcdee7ac49e53b48418d20fbac1d22daf3686ec8',profile='/home/pinky/person_following/sensor_fusion/mate1.yaml',profile_sha256='aea9dd0cfed76865f29833997d2a298e4af1c692cb698f1697bda541ad879692',controller=dict(clock_id='unknown-unmapped',max_age_ns=300000000,max_safety_age_ns=300000000,stand_off_m=1.,forward_gain=0.,max_forward=0.,max_turn=0.),settings=dict(track_id=0,lock_generation=0,robot_id='mate1',source_id='mate1-fusion',enable_motion=False),selection=None,observation_topic='/mate1/pfv2/task_observation',operator_stop_topic='/mate1/pfv2/task_operator_stop',diagnostic_topic='/mate1/pfv2/task_diagnostics',joint_state_topic='/mate1/joint_states')
+(root/'diagnostic.json').write_text(json.dumps(cfg,indent=2))
+cmd='source /opt/ros/jazzy/setup.bash && source /home/pinky/mate1/install/setup.bash && export ROS_DOMAIN_ID=11 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/home/pinky:/home/pinky/pf-v2-controller-1207:$PYTHONPATH && python3 -c "import local_follow, rclpy; print(\"imports_ok\")"'
+# Avoid nested shell quote dependency for check; observer itself checks imports.
+cmd='source /opt/ros/jazzy/setup.bash && source /home/pinky/mate1/install/setup.bash && export ROS_DOMAIN_ID=11 PYTHONDONTWRITEBYTECODE=1 PYTHONPATH=/home/pinky:/home/pinky/pf-v2-controller-1207:$PYTHONPATH && timeout 18 python3 /home/pinky/pf-v2-controller-1207/ros_local.py --config /home/pinky/pf-v2-controller-1207/diagnostic.json --log /home/pinky/pf-v2-controller-1207/decisions-actual.jsonl --seconds 12'
+print(subprocess.run(['bash','-c',cmd],capture_output=True,text=True,timeout=22))

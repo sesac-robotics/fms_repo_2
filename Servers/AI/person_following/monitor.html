@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="token" content="__TOKEN__">
+<title>Person Following Monitor</title>
+<script defer src="/monitor.js"></script>
+<style>
+:root{color:#16312b;background:#edf4f0;font:15px/1.5 system-ui,sans-serif;--line:#d3e2d9;--muted:#41685c;--accent:#185e4d}
+*{box-sizing:border-box}body{margin:0}main{width:min(1380px,100%);margin:auto;padding:22px}header,.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}header{justify-content:space-between;margin-bottom:14px}h1{font-size:1.62rem;margin:0}h2{font-size:1.03rem;margin:0 0 9px}p{margin:5px 0}
+.panel{background:#fff;border:1px solid var(--line);border-radius:10px;padding:13px;margin-bottom:11px}.grid{display:grid;grid-template-columns:minmax(300px,1.65fr) minmax(270px,1fr);gap:12px}
+button,select,input{font:inherit;color:inherit}button,select,input:not([type=checkbox]){background:#fff;border:1px solid #a9beb6;border-radius:6px;padding:5px 9px}
+button{cursor:pointer}button:disabled{opacity:.45;cursor:default}.primary{background:var(--accent);color:white;border-color:var(--accent)}#source{max-width:min(55rem,85vw)}label{display:inline-flex;gap:5px;align-items:center}
+#frame{display:block;width:100%;height:auto;background:#233b34;border-radius:6px;cursor:crosshair}.videoTools{margin:8px 0}#seekFrame{width:7rem}#slider{min-width:110px;flex:1}
+.metrics{display:grid;grid-template-columns:1fr 1fr;gap:8px}.metric{background:#f3f7f4;border:1px solid #e2ebe5;border-radius:6px;padding:7px}.metric dt{color:var(--muted);font-size:.8rem}.metric dd{margin:1px 0 0;font-weight:640;overflow-wrap:anywhere}
+.table-scroll{overflow:auto;max-height:245px;margin:8px 0}table{border-collapse:collapse;width:100%;font-size:.8rem}th,td{text-align:left;padding:5px 7px;border-bottom:1px solid var(--line)}th{position:sticky;top:0;background:#edf4f0}tr.selected{background:#fff3c6}td:last-child{overflow-wrap:anywhere}
+#comparisonVideo{display:block;width:100%;margin-top:10px;background:#233b34;border-radius:6px}
+#distanceForm[hidden],#lossReviewPanel[hidden],#fusionTools[hidden]{display:none}
+#timeline{display:flex;min-height:22px;gap:3px;flex-wrap:wrap}#timeline button{font-size:.77rem;padding:2px 5px}.TRACKING{background:#bfe5d3}.LOST{background:#f3d0c7}.RECOVERY_CANDIDATE{background:#ffedb9}.UNINITIALIZED{background:#e6eeea}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:355px;overflow:auto;background:#f1f5f3;padding:10px;border-radius:6px;font-size:.79rem}output,small{color:var(--muted)}
+@media(max-width:780px){main{padding:10px}.grid{grid-template-columns:1fr}}
+</style>
+</head>
+<body><main>
+<header><h1>Person Following Monitor</h1><output id="connection">세션 대기</output></header>
+<section class="panel">
+<div class="row">
+<label>입력 영상 <select id="source"></select></label>
+<label>Robot ID <input id="robot" value="monitor-1" size="11" pattern="[A-Za-z0-9_-]+"></label>
+<label><input type="checkbox" id="reuse"> 저장된 최초 대상 사용</label>
+<button id="open" class="primary">세션 열기</button><button id="close" disabled>세션 종료</button>
+</div>
+<output id="message" role="status"></output>
+</section>
+<div class="grid">
+<section class="panel"><h2>처리 영상</h2>
+<canvas id="frame" width="640" height="480" aria-label="정지한 프레임에서 최초 대상 상자를 선택"></canvas>
+<div class="row" id="fusionTools" hidden>
+<label>영상 표시 <select id="projectionMode"><option value="target">Target Fusion</option><option value="tracking">Detection + Tracking</option><option value="all">LiDAR Projection</option><option value="raw">Camera Only</option></select></label>
+<label>상자 <select id="boxMode"><option value="target">대상만</option><option value="tracked">추적 중인 사람</option><option value="all">전체 Detection</option></select></label>
+<label><input type="checkbox" id="showConfidence"> 신뢰도</label>
+<label><input type="checkbox" id="showTrack" checked> Track ID</label>
+<label><input type="checkbox" id="showRejected"> 기준 미달 상자</label>
+<label><input type="checkbox" id="showLidarRanges" checked> LiDAR 거리 라벨</label>
+<small id="displayThreshold"></small>
+</div>
+<div class="row videoTools">
+<button id="play" disabled>재생</button><button id="pause" disabled>일시정지</button><button id="prev" disabled>이전 프레임</button><button id="step" disabled>다음 프레임</button>
+<button id="freeze" disabled>화면 고정</button>
+</div>
+<div class="row videoTools"><input id="slider" type="range" min="0" value="0" aria-label="프레임 탐색" disabled>
+<label>프레임 <input id="seekFrame" type="number" step="1" min="0" value="0" disabled></label><button id="seek" disabled>이동</button></div>
+<div class="row" id="targetTools" hidden>
+<button id="chooseTarget" disabled>대상 선택</button><button id="lockTarget" disabled>대상 잠금</button>
+<button id="resetTarget" disabled>대상 초기화</button><output id="selectionPreview"></output>
+</div>
+<div class="panel" id="followControls" hidden>
+<div class="row"><button id="followStart" class="primary" disabled>추종 시작</button>
+<button id="followStop" style="background:#a12e2e;color:white" disabled>추종 중단</button>
+<strong id="followStatus" role="status">로봇 제어 연결 대기</strong></div>
+<small>안전 정지 후에는 자동 출발하지 않습니다. 시작 버튼을 다시 눌러야 합니다. 즉시 비상 정지는 물리 전원을 차단하세요.</small>
+</div>
+<p><small id="selectionHelp">일시정지한 미지정 프레임에서 작업자 상자를 클릭하세요.</small></p>
+<div class="row" id="choices"></div>
+<h2>Target State Timeline</h2><div id="timeline"></div>
+<div id="lossReviewPanel" hidden><h2>상실 이벤트 검토</h2><div class="row" id="lossReview"></div></div>
+</section>
+<aside>
+<section class="panel" id="visionSafety" hidden><h2>카메라 추종 · LiDAR 안전</h2>
+<dl class="metrics">
+<div class="metric"><dt>추종 의도</dt><dd id="safetyIntent">—</dd></div>
+<div class="metric"><dt>로봇 방향 기준 카메라 광선</dt><dd id="safetyBearing">—</dd></div>
+<div class="metric"><dt>전방 주행 영역 거리</dt><dd id="safetyClearance">—</dd></div>
+<div class="metric"><dt>전진 후보 / 장애물</dt><dd id="safetyPermission">—</dd></div>
+<div class="metric"><dt>카메라 / LiDAR</dt><dd id="safetySensors">—</dd></div>
+<div class="metric"><dt>안전 사유</dt><dd id="safetyReason">—</dd></div>
+<div class="metric"><dt>마지막 방향 / 상실 방향</dt><dd id="safetyLast">—</dd></div>
+</dl><canvas id="safetyMap" width="280" height="130" aria-label="전방 안전 영역의 LiDAR 측정점"></canvas>
+</section>
+<section class="panel"><h2>Target Information</h2><dl class="metrics">
+<div class="metric"><dt>상태</dt><dd id="state">—</dd></div><div class="metric"><dt>프레임</dt><dd id="current">—</dd></div>
+<div class="metric"><dt>현재 대상 ID</dt><dd id="targetId">—</dd></div>
+<div class="metric"><dt>Bearing / 중심 오차</dt><dd id="bearing">—</dd></div><div class="metric"><dt id="distanceLabel">거리</dt><dd id="distance">—</dd></div>
+<div class="metric"><dt>카메라 기준 이동</dt><dd id="movement">—</dd></div><div class="metric"><dt>상실 방향 / 원인</dt><dd id="loss">—</dd></div>
+<div class="metric" id="sensorMetric" hidden><dt>센서 동기화 / 거리 매칭</dt><dd id="sync">—</dd></div>
+<div class="metric"><dt>거리 오차</dt><dd id="distanceError">—</dd></div>
+<div class="metric"><dt>기존 거리 융합 상태</dt><dd id="controlInput">—</dd></div>
+<div class="metric"><dt>최초 대상 상자</dt><dd id="initialBox">—</dd></div>
+<div class="metric"><dt>마지막 관측</dt><dd id="lastSeen">—</dd></div>
+</dl><form id="distanceForm" class="row" hidden>
+<label>목표 추종 거리 (m) <input id="desiredDistance" type="number" step="any" min="0.01" required></label>
+<button type="submit">적용</button></form></section>
+<details class="panel" open><summary>센서 및 추론 진단</summary><dl class="metrics">
+<div class="metric"><dt>현재 Re-ID</dt><dd id="reidFrame">—</dd></div>
+<div class="metric"><dt>Re-ID 이벤트</dt><dd id="reidTriggers">—</dd></div>
+<div class="metric"><dt>이전 Re-ID 후 경과</dt><dd id="reidElapsed">—</dd></div>
+<div class="metric"><dt>누적 호출 / Crop</dt><dd id="reidTotals">—</dd></div>
+<div class="metric"><dt>Detection이 있는 처리 프레임 대비 Re-ID 절감</dt><dd id="reidReduction">—</dd></div>
+<div class="metric"><dt>Re-ID 유사도</dt><dd id="similarity">—</dd></div>
+<div class="metric"><dt>출력 FPS / 처리 지연</dt><dd id="speed">—</dd></div>
+<div class="metric" id="sensorRateMetric" hidden><dt>카메라 FPS / LiDAR Hz</dt><dd id="sensorRates">—</dd></div>
+<div class="metric"><dt>수신 경과 / 대기</dt><dd id="queueHealth">—</dd></div>
+<div class="metric"><dt>LiDAR 투영 단계</dt><dd id="pointCounts">—</dd></div>
+</dl>
+<div id="associationMetrics" hidden>
+<dl class="metrics">
+<div class="metric"><dt>원본 LiDAR 거리 (투영점)</dt><dd id="rawLidarDistance">—</dd></div>
+<div class="metric"><dt>대상 후보 점 수</dt><dd id="candidatePointCount">—</dd></div>
+<div class="metric"><dt>후보 군집 수</dt><dd id="clusterCounts">—</dd></div>
+<div class="metric"><dt>군집별 대표 거리</dt><dd id="clusterDistances">—</dd></div>
+<div class="metric"><dt>선택 군집 거리 (진단)</dt><dd id="selectedClusterDistance">—</dd></div>
+<div class="metric"><dt>거리 유효 여부</dt><dd id="distanceValid">—</dd></div>
+<div class="metric"><dt>거리 무효 사유</dt><dd id="distanceInvalidReason">—</dd></div>
+<div class="metric"><dt>LaserScan / 관측 경과</dt><dd id="scanUse">—</dd></div>
+<div class="metric"><dt>거리 유효율 5초 / 30초</dt><dd id="coverage">—</dd></div>
+<div class="metric"><dt>연속 STOP</dt><dd id="stopDuration">—</dd></div>
+</dl>
+<details id="clusterDetails"><summary>LiDAR 군집별 판정</summary>
+<p id="clusterReason"></p>
+<div class="table-scroll"><table aria-label="LiDAR 군집별 판정">
+<thead><tr><th>군집</th><th>점</th><th>거리 (m)</th><th>base_link (m)</th><th>영상 (px)</th><th>연속성 점수</th><th>판정</th></tr></thead>
+<tbody id="clusterRows"></tbody></table></div>
+</details></div>
+<details><summary>프레임 JSON</summary><pre id="json">{}</pre></details></details>
+<details class="panel" open><summary>최근 상태와 오류</summary><ol id="eventLog"></ol></details>
+</aside></div>
+<section class="panel" id="comparisonPanel" hidden>
+<h2>동일 프레임 비교</h2>
+<div class="row"><label>시나리오 <select id="comparisonSource"></select></label>
+<output id="comparisonFrame"></output></div>
+<video id="comparisonVideo" controls preload="metadata" playsinline></video>
+</section>
+</main></body></html>

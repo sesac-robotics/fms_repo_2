@@ -1,0 +1,34 @@
+source_run: 20261128T143437985633Z
+mode: exploratory same-video optimization
+confirmation_unit: actual Re-ID observations of the same active candidate; skipped
+  frames never increment it
+latency_scope: frozen detections and live Re-ID; excludes video decode and detector
+  inference
+policies:
+  osnet_x0_5:
+    recovery_threshold: 0.6
+    similarity_margin: 0.06
+    confirmation_frames: 3
+    retention_threshold: 0.55
+    anchor_floor: 0.55
+    update_threshold: 0.86
+    update_confidence: 0.7
+    adaptive_size: 3
+    update_interval: 12
+    inference_interval: 1
+  osnet_x1_0:
+    recovery_threshold: 0.6
+    similarity_margin: 0.06
+    confirmation_frames: 2
+    retention_threshold: 0.55
+    anchor_floor: 0.55
+    update_threshold: 0.86
+    update_confidence: 0.7
+    adaptive_size: 5
+    update_interval: 12
+    inference_interval: 1
+preferred_offline_policy: osnet_x1_0
+on_device_comparison_candidate: osnet_x0_25
+selected_cache_live_agreement:
+  osnet_x0_5: true
+  osnet_x1_0: true

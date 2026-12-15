@@ -1,0 +1,19 @@
+ultralytics: 8.4.218
+review:
+  stride: 60
+  priority_stride: 32
+  event_stride: 8
+  event_padding: 8
+gallery:
+  recovery_threshold: 0.70
+  similarity_margin: 0.06
+  confirmation_frames: 3
+  retention_threshold: 0.55
+  anchor_floor: 0.55
+  update_threshold: 0.86
+  update_confidence: 0.70
+  adaptive_size: 5
+  update_interval: 12
+  inference_interval: 1
+threshold_candidates: [0.50, 0.60, 0.70, 0.80, 0.90]
+selection_order: [wrong_target_rate, false_recovery_count, crossing_success, recovery_success, robot_correct, correct_target_rate, recovery_time_s, pipeline_p99_ms]

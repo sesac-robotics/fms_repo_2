@@ -1,0 +1,5 @@
+{
+  "gap": 24,
+  "crops_per_identity_video": 12,
+  "max_pairs_per_stratum": 200
+}

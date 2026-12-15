@@ -1,0 +1,5 @@
+{
+  "default_stride": 8,
+  "scenario_stride": {"crossing": 4, "reappearance": 4, "robot_moving": 4},
+  "windows": {}
+}

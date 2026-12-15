@@ -1,0 +1,11 @@
+# Set all topic and frame values from the live graph of the same robot.
+sources:
+  - id: robot-sensors
+    name: Pinky Pro sensors
+    mode: ros
+    image_topic: ""
+    camera_info_topic: ""
+    scan_topic: ""
+    optical_frame: ""
+    scan_frame: ""
+    base_frame: ""

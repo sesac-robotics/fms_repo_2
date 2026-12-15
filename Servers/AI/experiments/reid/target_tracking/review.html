@@ -1,0 +1,204 @@
+<!doctype html><html lang="ko"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="token" content="__TOKEN__"><title>Target-centric Tracking 검토</title>
+<style>
+:root{color:#172a29;background:#edf3ef;font:15px/1.45 system-ui,sans-serif}*{box-sizing:border-box}
+main{width:min(1200px,100%);margin:auto;padding:20px}header{display:flex;justify-content:space-between;align-items:center;gap:15px}h1{font-size:1.6rem;margin:0}h2{font-size:1.08rem;margin:0 0 7px}p{margin:.4rem 0}
+section{background:white;border:1px solid #d9e6df;border-radius:10px;padding:13px;margin:10px 0}
+.row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}label{display:inline-flex;gap:5px;align-items:center}
+button,select,input{font:inherit}button,select,input[type=number]{background:#fff;border:1px solid #a8bdb5;border-radius:6px;padding:5px 8px;color:inherit}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}.primary{background:#105d50;color:#fff;border-color:#105d50}
+#body{display:grid;grid-template-columns:minmax(300px,1.6fr) minmax(250px,1fr);gap:12px}#board{width:100%;height:auto;display:block;touch-action:none;background:#dae7df}
+#slider{min-width:160px;flex:1}output{color:#39665b}#compare{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:10px}
+#compare article{border:1px solid #e3ebe5;border-radius:6px;padding:7px}#compare canvas{width:100%;display:block}
+#events li{margin:3px 0}small{color:#4c625b}span.badge{margin-left:6px}[hidden]{display:none!important}
+@media(max-width:780px){#body{grid-template-columns:1fr}main{padding:9px}}
+</style></head><body><main>
+<header><h1>Target-centric Tracking 검토</h1><output id="progress"></output></header>
+<section>
+ <div class="row"><label>영상 <select id="video"></select></label><label>역할 <select id="role"><option value="test">Test</option><option value="calibration">Calibration</option></select></label>
+ <button id="saveRole">역할 저장</button><output id="status"></output></div>
+ <div class="row"><button id="firstDetection">첫 검출로 이동</button><button id="prev">◀</button><input type="range" id="slider" min="0" value="0" aria-label="프레임 이동">
+ <label>프레임 <input type="number" min="0" id="frame" value="0"></label><button id="next">▶</button><button id="suggest">다음 추천 검증 프레임</button><button id="play">재생</button></div>
+</section>
+<div id="body"><section><h2>원본 프레임과 고정 Detection</h2><canvas id="board" width="640" height="480" aria-label="Detection 상자를 클릭해 선택"></canvas>
+ <p><small>상자를 클릭하세요. 수동 BBox는 Shift를 누른 채 드래그합니다.</small></p><div class="row" id="detections"></div></section>
+ <div>
+ <section id="init"><h2>최초 작업자</h2><p id="initText"></p><p id="initialWarning" role="status"></p>
+ <button id="editInitial" hidden>초기 대상 변경</button>
+ <div class="row" id="initialEditor"><button id="initialize">최초 대상 저장</button>
+ <label id="archiveField" hidden><input type="checkbox" id="archive"> 기존 검증을 보관하고 변경</label></div></section>
+ <section id="verification"><h2>대상 검증</h2><div class="row"><select id="label" aria-label="대상 검증 상태"><option value="present">대상 있음 · 상자 지정</option><option value="present_missed">대상 있음 · 검출 누락</option><option value="absent">대상 없음</option><option value="uncertain">판정 불가</option></select><button class="primary" id="verify">프레임 검증 저장</button></div><p id="verifyText"></p></section>
+ <section id="eventPanel"><h2>이벤트</h2><div class="row"><select id="eventType" aria-label="이벤트 유형"><option value="crossing">Crossing</option><option value="occlusion">Occlusion</option><option value="loss">이탈 시작</option><option value="reappearance">실제 재등장</option><option value="target_absent">다른 인물만 등장</option><option value="uncertain">판정 불가 구간</option></select>
+ <label>끝 <input type="number" id="end" min="0" style="width:6rem"></label><button id="event">현재 프레임부터 저장</button></div><ul id="events"></ul></section>
+ </div>
+</div>
+<section><h2>동일 프레임 모델 비교</h2><label>완료 실행 <select id="run"><option value="">선택</option></select></label><p><small>비교할 모델들은 위 프레임 이동과 재생을 공유합니다.</small></p><div id="compare"></div></section>
+<p id="message" role="status"></p></main>
+<script>
+const $ = id => document.getElementById(id), board=$("board"), token=document.querySelector('meta[name=token]').content;
+const names={crossing:"Crossing",reappearance:"Reappearance",robot_moving:"Robot Moving",forward_backward:"Forward / Backward",left_right:"Left / Right",rotation:"Rotation",negative:"Negative"};
+let data={}, current=0, raw=[], image=null, chosen=null, manual=null, start=null, generation=0, playing=false, busy=false, editingInitial=false;
+function active(){return data.videos?.find(row=>row.video===$("video").value);}
+function initial(){return data.initialization?.find(row=>row.video===active()?.video);}
+function reviewed(){return (data.ground_truth||[]).filter(row=>row.video===active()?.video);}
+function completedFrames(){
+ const frames=new Set(reviewed().map(row=>+row.frame_index));
+ if(initial())frames.add(+initial().initialization_frame);
+ for(const row of data.events.filter(row=>row.video===active()?.video&&row.event==="uncertain"))
+  for(const frame of active().schedule)if(frame>=+row.start&&frame<=+row.end)frames.add(frame);
+ return frames;
+}
+function message(text){$("message").textContent=text;}
+function query(path,more={}){return path+"?"+new URLSearchParams({video:active().video,frame:current,...more});}
+async function get(path){const r=await fetch(path), body=await r.json();if(!r.ok)throw Error(body.error);return body;}
+function paint(ctx,box,color,text){
+ if(!box)return;const [x,y,r,b]=box;ctx.strokeStyle=color;ctx.lineWidth=2;ctx.strokeRect(x,y,r-x,b-y);
+ ctx.font="bold 14px system-ui";ctx.fillStyle="#16221f";ctx.fillRect(x,Math.max(0,y-17),Math.max(28,ctx.measureText(text).width+6),17);
+ ctx.fillStyle=color;ctx.fillText(text,x+3,Math.max(13,y-3));
+}
+function draw(){
+ if(!image)return;
+ board.width=image.naturalWidth;board.height=image.naturalHeight;
+ const ctx=board.getContext("2d");ctx.drawImage(image,0,0);
+ raw.forEach((row,i)=>paint(ctx,row.bbox,chosen===i?"#ffe35b":"#80e0aa","#"+i+" "+Number(row.confidence).toFixed(2)));
+ if(manual)paint(ctx,manual,"#ffe35b","수동");
+}
+function previews(tracks){
+ const grid=$("compare");grid.replaceChildren();
+ for(const [name,row] of Object.entries(tracks)){
+  if(!row)continue;
+  const card=document.createElement("article"), title=document.createElement("strong"), canvas=document.createElement("canvas"), info=document.createElement("p");
+  title.textContent=name;canvas.width=board.width;canvas.height=board.height;
+  const ctx=canvas.getContext("2d");ctx.drawImage(image,0,0);
+  for(const track of JSON.parse(row.tracks||"[]")) paint(ctx,track.bbox,"#80e0aa","T"+track.track_id);
+  if(row.target_bbox)paint(ctx,JSON.parse(row.target_bbox),"#ffe35b","TARGET");
+  if(row.candidate_bbox)paint(ctx,JSON.parse(row.candidate_bbox),"#ff9b67","CANDIDATE");
+  info.textContent=[row.state,row.event,row.similarity&&"cos "+Number(row.similarity).toFixed(3),Number(row.pipeline_ms).toFixed(1)+" ms"].filter(Boolean).join(" · ");
+  card.append(title,canvas,info);grid.append(card);
+ }
+}
+function updateStatus(){
+ const item=active(), ix=initial(), labels=reviewed();
+ const evaluated=completedFrames();
+ const samples=item.schedule.filter(frame=>!ix||frame!==+ix.initialization_frame);
+ const completed=samples.filter(frame=>evaluated.has(frame)).length;
+ const events=data.events.filter(row=>row.video===item.video).length;
+ $("status").textContent=item.category==="negative"?"Negative · 초기 대상 없음":
+  "추천 검증 "+completed+" / "+samples.length+" · 저장 프레임 "+labels.length+"건 · 이벤트 "+events+"건";
+ $("progress").textContent="초기화 "+data.initialization.length+" / "+data.videos.filter(v=>v.category==="dynamic").length+
+  " · 프레임 검증 "+data.ground_truth.length+"건 · 이벤트 "+data.events.length+"건";
+ $("initText").textContent=ix?"저장 및 잠금 · 프레임 "+ix.initialization_frame+" / 검출 "+ix.detection_index:"초기 대상 지정 대기";
+ const short=ix&&item.frames-1-ix.initialization_frame<Math.min(60,Math.floor(item.frames/3));
+ $("initialWarning").textContent=short?"저장한 초기 대상이 영상 끝에 가깝습니다. 첫 검출 쪽으로 이동해 작업자가 잘 보이는 앞 프레임에서 다시 지정하세요.":"";
+ $("initialEditor").hidden=!!ix&&!editingInitial;
+ $("editInitial").hidden=!ix;
+ $("editInitial").textContent=editingInitial?"초기 대상 변경 취소":"초기 대상 변경";
+ $("archiveField").hidden=!ix||!editingInitial||(!labels.length&&!events);
+ $("initialize").textContent=ix?"새 초기 대상 저장":"최초 대상 저장";
+ $("suggest").disabled=!ix||completed===samples.length;
+ const gt=labels.find(row=>+row.frame_index===current);
+ $("verifyText").textContent=gt?"이 프레임 검증이 저장돼 있습니다.":ix&&current===+ix.initialization_frame?"초기 지정 프레임입니다. 다음 추천 검증 프레임으로 이동하세요.":"";
+ $("initialize").disabled=busy||chosen===null||current===item.frames-1;
+ $("verify").disabled=busy||!ix||current<=+ix.initialization_frame;
+ $("event").disabled=busy||!ix||current<+ix.initialization_frame;
+}
+function state(){
+ const item=active(), ix=initial();
+ $("role").value=data.splits.find(row=>row.video===item.video)?.role||"test";
+ for(const id of ["init","verification","eventPanel","saveRole"])$(id).hidden=item.category==="negative";
+ $("events").replaceChildren(...data.events.filter(r=>r.video===item.video).map(row=>{
+  const li=document.createElement("li"), button=document.createElement("button"), del=document.createElement("button");
+  button.textContent=row.event+" "+row.start+"–"+row.end;button.onclick=()=>go(+row.start);
+  del.textContent="삭제";del.onclick=()=>save("/event",{frame:+row.start,event:row.event,end:+row.end,delete:true});
+  li.append(button," ",del);return li;
+ }));
+ updateStatus();
+}
+async function go(frame){
+ const v=active();if(!v)return;
+ const seq=++generation;
+ current=Math.max(0,Math.min(v.frames-1,frame||0));
+ $("slider").max=$("frame").max=$("end").max=v.frames-1;
+ $("slider").value=$("frame").value=$("end").value=current;
+ chosen=null;manual=null;image=null;raw=[];board.getContext("2d").clearRect(0,0,board.width,board.height);$("detections").replaceChildren();$("compare").replaceChildren();updateStatus();
+ try{
+  const img=new Image(), view=new Promise((resolve,reject)=>{img.onload=()=>resolve(img);img.onerror=()=>reject(Error("프레임 미리보기를 읽지 못했습니다."));});
+  img.src=query("/api/frame");
+  const [source,dets]=await Promise.all([view,get(query("/api/detections"))]);
+  if(seq!==generation)return;
+  image=source;raw=dets;
+  const gt=reviewed().find(row=>+row.frame_index===current);
+  const init=initial();
+  if(gt){
+   $("label").value=gt.status;
+   if(gt.detection_index!=="")chosen=+gt.detection_index;
+   else if(gt.bbox)manual=JSON.parse(gt.bbox);
+  }else if(init&&+init.initialization_frame===current){chosen=+init.detection_index;$("label").value="present";}
+  else $("label").value="present";
+  $("detections").replaceChildren(...raw.map((row,i)=>{
+   const b=document.createElement("button");b.textContent="#"+i+" · "+Number(row.confidence).toFixed(2);
+   b.onclick=()=>{chosen=i;manual=null;draw();updateStatus();};return b;
+  }));
+  draw();updateStatus();
+  if($("run").value){
+   const tracks=await get(query("/api/compare",{run:$("run").value}));
+   if(seq===generation)previews(tracks);
+  }
+ }catch(error){if(seq===generation)message(error.message);}
+}
+function pos(event){const r=board.getBoundingClientRect();return [(event.clientX-r.left)*board.width/r.width,(event.clientY-r.top)*board.height/r.height];}
+board.onpointerdown=event=>{if(image)start={p:pos(event),manual:event.shiftKey};};
+board.onpointerup=event=>{
+ if(!start||!image)return;
+ const point=pos(event), [x,y]=point;
+ if(start.manual){
+  const [a,b]=start.p;if(Math.abs(a-x)>3&&Math.abs(b-y)>3){manual=[Math.min(a,x),Math.min(b,y),Math.max(a,x),Math.max(b,y)].map(Math.round);chosen=null;}
+ }else{
+  const candidates=raw.map((row,i)=>[row.bbox,i]).filter(([[a,b,c,d]])=>a<=x&&c>=x&&b<=y&&d>=y);
+  const area=([a,b,c,d])=>(c-a)*(d-b);
+  candidates.sort((a,b)=>area(a[0])-area(b[0]));
+  chosen=candidates[0]?.[1]??null;manual=null;
+ }
+ start=null;draw();updateStatus();
+};
+async function save(route,fields){
+ if(busy||!active())return;
+ busy=true;updateStatus();
+ try{
+  const r=await fetch(route,{method:"POST",headers:{"Content-Type":"application/json","X-Annotation-Token":token},body:JSON.stringify({video:active().video,frame:current,...fields})});
+  const result=await r.json();if(!r.ok)throw Error(result.error);data=result;
+  if(route==="/initialize"){editingInitial=false;$("archive").checked=false;}
+  state();
+  const saved={"/initialize":"초기 대상을 저장하고 잠갔습니다. 다음 추천 검증 프레임으로 이동하세요.",
+    "/verify":"프레임 검증을 저장했습니다.","/event":"이벤트 목록을 저장했습니다.","/role":"영상 역할을 저장했습니다."};
+  message(saved[route]);
+ }catch(error){message(error.message);}finally{busy=false;updateStatus();}
+}
+$("editInitial").onclick=()=>{editingInitial=!editingInitial;$("archive").checked=false;updateStatus();};
+$("initialize").onclick=()=>save("/initialize",{detection_index:chosen,replace_initial:editingInitial,archive_previous:$("archive").checked});
+$("verify").onclick=()=>save("/verify",{status:$("label").value,detection_index:chosen,bbox:manual});
+$("event").onclick=()=>save("/event",{event:$("eventType").value,end:+$("end").value});
+$("saveRole").onclick=()=>save("/role",{role:$("role").value});
+$("video").onchange=()=>{editingInitial=false;$("archive").checked=false;state();go(+(initial()?.initialization_frame??active().first_detection));};
+$("firstDetection").onclick=()=>go(active().first_detection);
+$("prev").onclick=()=>go(current-1);$("next").onclick=()=>go(current+1);
+$("slider").oninput=()=>go(+$("slider").value);$("frame").onchange=()=>go(+$("frame").value);
+$("run").onchange=()=>go(current);
+$("suggest").onclick=()=>{
+ const done=completedFrames();
+ const options=active().schedule.filter(frame=>!done.has(frame));const next=options.find(frame=>frame>current)??options[0];
+ if(next===undefined)message("남은 추천 검증 프레임이 없습니다.");else go(next);
+};
+$("play").onclick=async()=>{
+ playing=!playing;$("play").textContent=playing?"일시 정지":"재생";
+ while(playing&&current<active().frames-1){await go(current+1);await new Promise(resolve=>setTimeout(resolve,75));}
+ playing=false;$("play").textContent="재생";
+};
+get("/api/review").then(result=>{
+ data=result;
+ $("video").replaceChildren(...data.videos.map(v=>new Option(names[v.scenario]||v.scenario,v.video)));
+ $("run").append(...data.runs.map(run=>new Option(run,run)));
+ if(active()){$("video").onchange();}else message("동의 확인된 평가 영상이 없습니다.");
+}).catch(error=>message(error.message));
+</script></body></html>

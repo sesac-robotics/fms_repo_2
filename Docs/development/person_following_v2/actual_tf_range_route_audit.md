@@ -1,0 +1,6 @@
+Task task_d00f0cc73c5b actual artifact audit and source handoff.
+Read W3 torqueoff_actual.md and actual exported JSON/logs; all six SHA256 values match W3 listed hashes. Pure range_route.py audited actual TF JSON with expected SHA f8b5f7d9bbfc03f3c668fcb26b6a844dfc5d2a7fdd5fcab6062299144b7f23e7.
+Actual rigid composition camera_from_scan translation[-.052,0,.0596] yawpi; base_from_scan[-.017,0,.097] yawpi. Direction target_from_source explicit. physical_calibration_verified=false retained, no static fallback installed.
+Actual1811 decisions;90 unique scan stamps extracted,88 coverage true; gap2.00278179249..4.50625903310deg; age92250985..105846248ns. Final real odom linear.000623446970547/angular.012974962967, wheel.0239808239224/0, present raw1 retained. No exact-rest or active-watchdog claim.
+Implemented ExistingFusionRoute: local persistent Fusion instance, geometry and physical evidence gates, current matching scan/TF, existing match/evaluate and all existing thresholds, confirmed base xy->hypot/atan2 diagnostic range/bearing. No new algorithm or direct recorded-TF injection. Source not field validated with W1 target; physical calibration and raw W1 manifest still pending.
+monitoring/RANGE_ROUTE.md contains exact callable contract/config inputs plus actual-source evidence. No device access, peer edits, models/coverage experiments or DeepStream changes.

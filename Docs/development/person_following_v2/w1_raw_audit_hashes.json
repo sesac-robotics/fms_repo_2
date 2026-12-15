@@ -1,0 +1,30 @@
+[
+    {
+        "file":  "assembly-summary.json",
+        "sha256":  "7276f2a3a5c2a59576b0968fbcf184dd5ebe477bf3d78d32f28bb80bdd1f5324"
+    },
+    {
+        "file":  "geometry-diagnostics.jsonl",
+        "sha256":  "b7f3befb9c0e05ece9b7f8e04249922ec21638f454cf0c72fa593a04e02f0569"
+    },
+    {
+        "file":  "installed-sensor-evidence.json",
+        "sha256":  "0c8418ee2b8dff14330d38fb919e516e3bf4b7f0712e462d364e7c9daf958a2e"
+    },
+    {
+        "file":  "producer-observations.jsonl",
+        "sha256":  "38ff7853a70035365263d5444478955200e38ad268746b8e47ec6bca3df97c3a"
+    },
+    {
+        "file":  "raw-capture-diagnostics.jsonl",
+        "sha256":  "bbe1323c0b09f8fc02ec9911b2d50aef288845ff5b2408464fb85f9cd26d4422"
+    },
+    {
+        "file":  "selection.json",
+        "sha256":  "8b97fbee1787e7cd62b362bf357fdb965b2b027dc5d484d2aa225290d65fbc49"
+    },
+    {
+        "file":  "takeover-1796576345302115965.json",
+        "sha256":  "43723899c81f77605aeececb0bde638ed1eb3c78741673ea7785331e4cf2ecd7"
+    }
+]

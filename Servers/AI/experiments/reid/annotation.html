@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="annotation-token" content="__ANNOTATION_TOKEN__">
+<title>Person Re-ID 영상 검토</title>
+<script defer src="/annotation.js"></script>
+<style>
+:root{color-scheme:light;--ink:#152b26;--muted:#49645a;--line:#d7e3dc;--green:#105e50;--surface:#fff;--tint:#e8f4ee}
+*{box-sizing:border-box}body{margin:0;background:#f2f6f3;color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+main{width:min(1510px,100%);margin:auto;padding:22px}header,.row,.actions{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
+header{justify-content:space-between}h1{font-size:1.65rem;margin:0}h2{font-size:1.02rem;margin:0 0 8px}p{margin:.45em 0}
+[hidden]{display:none!important}small,.muted,output{color:var(--muted)}
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:14px}
+#navigation,#waiting{margin:13px 0}.control{display:grid;gap:3px;font-size:.87rem;color:var(--muted)}
+button,input,select{font:inherit;color:var(--ink)}button,select,input:not([type=checkbox]){border:1px solid #a7beb3;border-radius:6px;background:#fff;padding:5px 9px}
+button{cursor:pointer}button:hover:not(:disabled){background:var(--tint)}button:disabled{cursor:default;opacity:.50}
+button.primary{color:#fff;background:var(--green);border-color:var(--green)}button.primary:hover:not(:disabled){background:#0b4e40}
+:focus-visible{outline:2px solid #16705f;outline-offset:2px}input[type=checkbox]{accent-color:var(--green)}
+#video{max-width:min(100%,55rem)}#navigation .row{align-items:end}
+#progress{margin-top:8px;display:grid;grid-template-columns:1fr 1fr;gap:6px 16px}
+.progress{display:grid;grid-template-columns:minmax(70px,auto) 1fr auto;gap:8px;align-items:center;font-size:.84rem}
+progress{width:100%;height:9px;accent-color:var(--green)}
+#work{display:grid;grid-template-columns:minmax(282px,350px) minmax(0,1fr);align-items:start;gap:12px}
+aside{position:sticky;top:8px;display:grid;gap:10px}
+#frame{display:block;width:100%;max-height:29vh;object-fit:contain;background:#edf4ee;border-radius:6px}
+#review .fields{display:grid;grid-template-columns:1fr 1fr;gap:7px}#review input:not([type=checkbox]),#review select{width:100%;min-width:0}
+#save{display:block;width:100%;margin-top:7px}#message{min-height:1.5em;display:block;margin-top:5px}
+#cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(109px,1fr));gap:7px;margin-top:9px}
+.crop{min-width:0;padding:4px;border:1px solid var(--line);border-radius:7px;content-visibility:auto;contain-intrinsic-size:auto 145px}
+.crop.selected{background:var(--tint);border-color:#4a9d85}.crop.focused{outline:2px solid #16705f;outline-offset:0}
+.crop.excluded{background:#f6f3ed}.crop button{display:block;width:100%;padding:2px;overflow:hidden;font-size:.8rem}
+.crop img{display:block;height:86px;width:100%;object-fit:contain;background:#edf4ee}.crop small{display:block;overflow-wrap:anywhere}
+details{margin-top:9px;border-top:1px solid var(--line);padding-top:8px}summary{cursor:pointer;font-weight:600}
+#groupList{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:5px;margin:8px 0;max-height:190px;overflow:auto}
+#groupList label{border:1px solid var(--line);border-radius:5px;padding:4px}
+#shortcuts span{display:inline-flex;gap:3px;align-items:center}kbd{font:inherit;background:#eff5ef;padding:1px 3px;border-radius:3px}
+#groupOnly{font-size:.8rem}
+@media(max-width:850px){main{padding:10px}#work{grid-template-columns:1fr}aside{position:static;grid-template-columns:1fr 1fr}#progress{grid-template-columns:1fr}}
+@media(max-width:520px){aside{grid-template-columns:1fr}#cards{grid-template-columns:repeat(auto-fill,minmax(91px,1fr))}}
+</style>
+</head>
+<body><main>
+<header><h1>Person Re-ID 영상 검토</h1><div class="actions"><output id="overall">불러오는 중</output><button id="refresh">새로 불러오기</button></div></header>
+<section class="panel" id="waiting" hidden><p id="waitingText" role="status"></p></section>
+<section class="panel" id="navigation" hidden>
+  <div class="row">
+    <label class="control">시나리오 <select id="scenario"></select></label>
+    <label class="control" id="distanceField">Static 거리 <select id="distance"></select></label>
+    <label class="control" id="directionField">관측 방향 <select id="direction"></select></label>
+    <label class="control">영상 <select id="video"></select></label>
+    <button id="nextVideo">다음 미완료 영상</button>
+  </div>
+  <div id="progress">
+    <label class="progress">현재 영상 <progress id="videoProgress"></progress><output id="videoCount"></output></label>
+    <label class="progress"><span id="scenarioLabel">시나리오</span><progress id="scenarioProgress"></progress><output id="scenarioCount"></output></label>
+  </div>
+</section>
+<div id="work" hidden>
+  <aside>
+    <section class="panel">
+      <h2>원본 프레임</h2>
+      <img id="frame" alt="선택한 Crop의 Detection BBox가 표시된 원본 프레임">
+      <p id="frameLabel" class="muted"></p>
+      <button id="excludeCrop">현재 Crop을 선택에서 제외</button>
+    </section>
+    <form class="panel" id="review">
+      <h2>선택 Crop 라벨</h2>
+      <div class="fields">
+        <label class="control">검토자 <input name="reviewer" placeholder="R001" pattern="R[0-9]{3,8}" required></label>
+        <label class="control">상태 <select name="annotation_status"><option value="verified">인물 확인</option><option value="false_positive">오검출</option><option value="unknown">판정 불가</option></select></label>
+        <label class="control">익명 Person ID <input name="person_id" placeholder="P001" pattern="P[0-9]{3,8}"></label>
+        <label class="control">가림 <select name="visibility"><option value="full">가림 없음</option><option value="partial">일부 가림</option><option value="occluded">심한 가림</option></select></label>
+        <label class="control">화질 <select name="image_quality"><option value="unknown">판정 보류</option><option value="normal">일반</option><option value="low">저화질</option></select></label>
+        <label class="control">신체 범위 <select name="body_coverage"><option value="unknown">판정 보류</option><option value="full_body">전신</option><option value="partial_body">부분 신체</option></select></label>
+      </div>
+      <details><summary>자주 쓰는 Person ID</summary>
+        <div class="actions" id="shortcuts"></div>
+        <div class="actions"><label>키 <select id="shortcutSlot" aria-label="Person ID 숫자 키"></select></label>
+        <button type="button" id="registerId">현재 ID 등록</button><button type="button" id="removeId">등록 해제</button></div>
+        <small>입력칸 밖에서 숫자 키를 누르면 ID 입력칸을 채웁니다.</small>
+      </details>
+      <p><label><input type="checkbox" name="confirmed" required> 선택한 Crop의 인물과 상태를 모두 확인했습니다.</label></p>
+      <button type="submit" class="primary" id="save">선택 Crop 저장</button>
+      <output id="message" aria-live="polite"></output>
+    </form>
+  </aside>
+  <section class="panel" aria-label="영상별 Crop 검토">
+    <h2 id="boardTitle">시간순 Crop</h2>
+    <div class="actions">
+      <button id="selectAll">보이는 Crop 전체 선택</button><button id="clear">선택 해제</button>
+      <button id="excludeFalse">선택에서 오검출 제외</button>
+      <button id="staticAll" hidden>Static 영상 일괄 검토</button>
+      <button id="undo">실행 취소</button>
+      <label><input type="checkbox" id="hideReviewed"> 검토 완료 숨기기</label>
+    </div>
+    <p><output id="selection"></output> <small>체크박스에서 Shift를 누르면 이전 선택과의 사이를 한 번에 선택합니다.</small></p>
+    <details id="groupPanel"><summary>Track Group 선택·병합·분할</summary>
+      <div class="actions">
+        <button id="merge">선택 그룹 병합</button><button id="selectGroupCrops">선택 그룹의 Crop 선택</button>
+        <button id="split">현재 Crop 앞에서 분할</button>
+        <label><input type="checkbox" id="groupOnly"> 선택 그룹만 표시</label>
+      </div>
+      <div id="groupList"></div>
+    </details>
+    <p id="empty" hidden>표시 조건에 맞는 Crop이 없습니다.</p>
+    <div id="cards"></div>
+  </section>
+</div>
+</main></body></html>
