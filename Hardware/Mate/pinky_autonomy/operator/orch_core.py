@@ -1,0 +1,907 @@
+#!/usr/bin/env python3
+"""
+오케스트레이터 핵심 로직 — ROS 없음 (가짜 로봇으로 시험 가능)
+
+경로 = 구간(segment) 목록. 한 번에 한 구간만 실행하고, 끝나면 다음 구간으로.
+  nav    : Nav2 NavigateToPose 로 (x, y, yaw) 까지. through: true 면 NavigateThroughPoses 로 via(경유 지점, 서지 않음) → (x, y, yaw) 에 섬 (12-11)
+  align  : 제자리 회전으로 yaw 맞추기 (Nav2 yaw 허용 오차가 커서 좁은 길 입구 앞 정렬용)
+  vision : 비전 주행 노드(path_follow_onboard.py)에 하트비트를 보내 주행 → 출구 도착 시 끄기
+  drive  : 방향 유지하며 짧게 직진/후진 (비전 주행 뒤 통로 빠져나오기용)
+  line   : 정해진 줄(점 + 방향)을 따라 직진/후진하며 좌우 오차를 바로잡음 (충전 칸 후진 도킹, 12-11)
+  dock   : 도킹 노드(dock.py --remote)에 하트비트를 보내 도킹 → DONE/FAIL 기다림. bay: S11 이면 그 칸에 (12-09)
+  bay    : 지정 칸 도킹 묶음 (12-09) — bays.yaml 의 칸 좌표로 '칸 앞(칸을 등진 방향) nav' [+ align] + 'dock bay' 로 펼침
+  wait   : N초 대기
+  (나중에 dock 등은 Segment 를 하나 더 만들고 SEGMENT_TYPES 에 넣으면 됨)
+
+규칙: Nav2 목표가 살아 있는 동안 비전을 켜지 않고, 비전 정지를 확인한 뒤에 Nav2 목표를 보냄
+     (구간을 하나씩만 실행하므로 자동으로 지켜짐. twist_mux 없이도 /cmd_vel 을 둘이 동시에 쓰지 않음)
+
+io 객체(ROS 노드 또는 시험용 가짜)가 가져야 할 메서드:
+  pose() -> (x, y, yaw_rad) | None          map 기준 로봇 위치 (TF)
+  nav_ready() -> bool                        Nav2 액션 서버 준비됨
+  nav_send(x, y, yaw_rad)                    목표 전송
+  nav_result() -> None | 'SUCCEEDED' | 'ABORTED' | 'CANCELED' | 'REJECTED' | ...   (None = 진행 중)
+  nav_cancel()
+  nav_ready(through=True) / nav_send_through([(x, y, yaw_rad), ...]) / nav_remaining() -> int | None
+                                             NavigateThroughPoses (through 구간만. 남은 지점 수 = Nav2 피드백 number_of_poses_remaining)
+  clear_costmaps()
+  vision_enable(on: bool)                    /path_follow/enable 발행 (True = 하트비트 한 번)
+  vision_status() -> (text | None, age_s)    마지막 /path_follow/status 문자열과 받은 뒤 지난 시간
+  cmd(lin, ang)                              /cmd_vel 직접 발행 (align, 정지용)
+  dock_enable(on: bool)                      /dock/enable 발행 (True = 하트비트 한 번)
+  dock_bay(name: str)                        /dock/bay 발행 (지정 칸 이름, 12-09)
+  dock_status() -> (text | None, age_s)      마지막 /dock/status 문자열과 받은 뒤 지난 시간
+  log(text)
+"""
+import math
+import os
+
+import yaml
+
+RUNNING, DONE, FAIL = 'RUNNING', 'DONE', 'FAIL'
+REQ = object()   # 필수 항목 표시
+
+# 비전 노드 상태 중 '멈춰 있음' 으로 보는 것 (오래 지속되면 실패)
+VISION_STUCK_STATES = ('BLOCKED', 'OBSTACLE', 'TOO_NARROW', 'STALE')
+
+
+def wrap(a):
+    return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def parse_status(text):
+    """/path_follow/status 문자열 → (mode, state).
+    예: 'DRIVING GO err=+0.01 ...' → ('DRIVING', 'GO'),  'STALE (영상 없음)' → ('STALE', 'STALE')"""
+    if not text:
+        return None, None
+    parts = text.split()
+    if parts[0] == 'STALE':
+        return 'STALE', 'STALE'
+    return parts[0], (parts[1] if len(parts) > 1 else None)
+
+
+class Segment:
+    kind = ''
+    DEFAULTS = {}
+
+    def __init__(self, spec, idx):
+        self.idx = idx
+        self.p = spec
+        self.name = spec.get('name') or f'{self.kind}{idx + 1}'
+        self.t0 = None
+        self.phase = ''
+        self.note = ''
+
+    def label(self):
+        return f'[{self.idx + 1} {self.kind} {self.name}]'
+
+    def start(self, io, now):
+        self.t0 = now
+
+    def tick(self, io, now):
+        raise NotImplementedError
+
+    def abort(self, io):
+        pass
+
+
+class NavSeg(Segment):
+    kind = 'nav'
+    # axis (12-09): 주면 yaw 대신 '이 방향 또는 반대 방향 중 지금 위치에서 목표로 가는 쪽' (좁은 통로를 따라 들어가 그대로 서게)
+    # yaw_keep (12-11): 목표 방향 = 지금 방향 (좁은 통로에서 나온 뒤 통로를 따라 그대로). skip_within: 이미 이 거리(m) 안이면 바로 DONE
+    # through (12-11): NavigateThroughPoses. via = [{name, x, y, yaw(도)}, …] 경유 지점 (멈추지 않고 지나감) → 마지막 (x, y, yaw) 에 섬
+    #   passed = 지난 경유 지점 수 (Nav2 피드백의 남은 지점 수로 셈, 성공하면 전부)
+    DEFAULTS = dict(x=REQ, y=REQ, yaw=None, axis=None, timeout=120.0, clear_costmaps=True, server_wait=5.0,
+                    yaw_keep=False, skip_within=0.0, through=False, via=None)
+
+    def start(self, io, now):
+        super().start(io, now)
+        x, y = float(self.p['x']), float(self.p['y'])
+        self.skip = False
+        self.via = list(self.p['via'] or [])
+        self.passed = 0
+        pose = io.pose()
+        if self.p['yaw_keep'] and pose is not None:
+            self.p['yaw'] = round(math.degrees(pose[2]), 2)
+        if pose is not None and float(self.p['skip_within']) > 0 and math.hypot(x - pose[0], y - pose[1]) <= float(self.p['skip_within']):
+            self.skip = True
+            self.note = f'이미 {math.hypot(x - pose[0], y - pose[1]) * 100:.1f}cm 안 → Nav2 안 씀'
+            self.goal = (x, y, pose[2])
+            return
+        if self.p['yaw'] is None and self.p['axis'] is None:
+            self.p['yaw'] = round(math.degrees(pose[2]), 2) if pose is not None else 0.0
+        if self.p['axis'] is not None:
+            a = math.radians(float(self.p['axis']))
+            pose = io.pose()
+            if pose is not None and (x - pose[0]) * math.cos(a) + (y - pose[1]) * math.sin(a) < 0:
+                a = wrap(a + math.pi)
+            self.p['yaw'] = round(math.degrees(a), 2)
+        self.goal = (x, y, math.radians(float(self.p['yaw'])))
+        if self.p['clear_costmaps']:
+            io.clear_costmaps()            # 앞 구간(비전 등)에서 찍힌 벽·장애물 지우기
+            self.phase, self.t_phase = 'clear', now
+        else:
+            self.phase, self.t_phase = 'connect', now
+
+    def tick(self, io, now):
+        p = self.p
+        if getattr(self, 'skip', False):
+            return DONE
+        if self.phase == 'clear':
+            if now - self.t_phase >= 0.3:  # 비우기 요청이 처리될 시간
+                self.phase, self.t_phase = 'connect', now
+            return RUNNING
+        if self.phase == 'connect':
+            if p['through'] and not hasattr(io, 'nav_send_through'):
+                self.note = 'through 구간인데 io 에 nav_send_through 없음'
+                return FAIL
+            if io.nav_ready(True) if p['through'] else io.nav_ready():
+                if p['through']:
+                    poses = [(float(v['x']), float(v['y']), math.radians(float(v['yaw']))) for v in self.via]
+                    io.nav_send_through(poses + [self.goal])
+                    io.log(f'{self.label()} 목표 전송 (지나가기) ' + ' → '.join(
+                        [f'{v["name"]}({float(v["x"]):.2f}, {float(v["y"]):.2f})' for v in self.via]
+                        + [f'{self.name}({self.goal[0]:.2f}, {self.goal[1]:.2f}) yaw={p["yaw"]:.0f}° 섬']))
+                else:
+                    io.nav_send(*self.goal)
+                    io.log(f'{self.label()} 목표 전송 x={self.goal[0]:.2f} y={self.goal[1]:.2f} yaw={p["yaw"]:.0f}°')
+                self.phase, self.t_phase = 'driving', now
+            elif now - self.t_phase > p['server_wait']:
+                self.note = f'Nav2 액션 서버({"navigate_through_poses" if p["through"] else "navigate_to_pose"}) 없음'
+                return FAIL
+            return RUNNING
+        # driving
+        r = io.nav_result()
+        if p['through'] and self.via and r is None:
+            rem = io.nav_remaining()
+            if rem is not None:     # 남은 지점 수 (마지막 목표 포함) → 지난 경유 지점 수
+                self.passed = max(self.passed, min(len(self.via), len(self.via) + 1 - int(rem)))
+        if r is None:
+            if now - self.t0 > p['timeout']:
+                io.nav_cancel()
+                self.note = f'시간 초과 {p["timeout"]:.0f}s → 취소'
+                return FAIL
+            return RUNNING
+        if r == 'REJECTED' and not getattr(self, 'retried', False) and now - self.t_phase < 3.0:
+            # 앞 목표가 다른 액션(가서 서기 ↔ 지나가기)이었으면 취소가 끝나기 전에 와서 거절될 수 있음 → 0.3초 뒤 한 번 더
+            self.retried = True
+            io.log(f'{self.label()} Nav2 가 목표 거절 → 0.3초 뒤 다시 보냄')
+            self.phase, self.t_phase = 'clear', now
+            return RUNNING
+        if r != 'SUCCEEDED':
+            self.note = f'Nav2 결과 {r}'
+            return FAIL
+        self.passed = len(self.via)
+        pose = io.pose()
+        if pose:
+            dx, dy = pose[0] - self.goal[0], pose[1] - self.goal[1]
+            self.note = (f'도착 오차 {math.hypot(dx, dy) * 100:.1f}cm, '
+                         f'yaw {math.degrees(wrap(pose[2] - self.goal[2])):+.1f}°')
+        return DONE
+
+    def abort(self, io):
+        if getattr(self, 'phase', '') == 'driving':
+            io.nav_cancel()
+
+
+class AlignSeg(Segment):
+    """제자리 회전으로 map 기준 yaw 맞추기. 단위: yaw·tol 은 도, k 는 rad/s per rad."""
+    kind = 'align'
+    # either (12-11): yaw 또는 반대 방향(+180°) 중 지금 방향에 가까운 쪽으로 (좁은 통로에서 '통로 방향'으로만 바로 세울 때)
+    DEFAULTS = dict(yaw=REQ, tol=3.0, settle=0.3, k=1.5, max_w=0.5, min_w=0.15, timeout=15.0, either=False,
+                    max_turn=None, room=None)
+    # max_turn (12-11): 돌아야 할 각도가 이보다 크면 돌지 않고 FAIL (벽 옆이라 꼬리가 닿는 곳, 예: 충전 칸 앞 CA2~CA4 ±10°)
+    # room (12-14): 지도 장애물 점으로 돌 자리를 직접 확인 (있으면 max_turn 대신).
+    #   dict(pts=[[x, y], …] 지도 장애물 (m), fp=[앞, 뒤, 반폭] (m, base 기준), margin=0.015, steps=[0.05, …] 앞으로 뺄 거리, speed=0.05)
+    #   제자리에서 도는 동안 몸이 장애물에서 margin 넘게 떨어져 있으면 그냥 돎. 아니면 지금 방향으로 steps 만큼 앞으로 나가
+    #   (가는 길 · 거기서 도는 동안 모두 margin 넘게) 돎. 어디서도 안 되면 움직이지 않고 FAIL
+    #   12-14 mate2 C2: Nav2 가 CA2 에 15° 틀어져 섬 (Nav2 허용 26°) → 10° 한도로 FAIL, FM 재전송 30번 넘게
+
+    def start(self, io, now):
+        super().start(io, now)
+        self.target = math.radians(float(self.p['yaw']))
+        pose = io.pose()
+        if self.p['either']:
+            if pose is not None and abs(wrap(self.target - pose[2])) > math.pi / 2:
+                self.target = wrap(self.target + math.pi)
+        self.too_far = None
+        self.esc, self.esc_from, self.room_note = 0.0, None, ''
+        rm = self.p['room']
+        if rm and pose is not None:
+            self.plan_room(pose, rm)
+        elif self.p['max_turn'] is not None and pose is not None:
+            e = math.degrees(wrap(self.target - pose[2]))
+            if abs(e) > float(self.p['max_turn']):
+                self.too_far = e
+        self.settle_t = None
+        self.no_pose_t = None
+        self.phase = 'escape' if self.esc > 0 else 'turn'
+
+    @staticmethod
+    def clearance(pts, x, y, th, fp):
+        """몸(base 기준 앞 fp[0], 뒤 fp[1](음수), 반폭 fp[2]) 과 장애물 점들 사이 가장 짧은 거리 (m, 겹치면 음수)"""
+        c, s = math.cos(th), math.sin(th)
+        f, r, w = fp
+        best = 9.0
+        for px, py in pts:
+            dx, dy = px - x, py - y
+            bx, by = c * dx + s * dy, -s * dx + c * dy
+            ex = max(r - bx, bx - f, 0.0)
+            ey = max(abs(by) - w, 0.0)
+            d = math.hypot(ex, ey) if (ex > 0 or ey > 0) else -1.0
+            if d < best:
+                best = d
+        return best
+
+    def sweep(self, pts, x, y, th0, th1, fp):
+        n = max(2, int(abs(wrap(th1 - th0)) / math.radians(1.0)) + 2)
+        return min(self.clearance(pts, x, y, th0 + wrap(th1 - th0) * k / (n - 1), fp) for k in range(n))
+
+    def plan_room(self, pose, rm):
+        x, y, th = pose
+        fp = [float(v) for v in rm.get('fp', (0.04, -0.17, 0.056))]
+        mg = float(rm.get('margin', 0.015))
+        pts = [(float(a), float(b)) for a, b in rm['pts'] if math.hypot(a - x, b - y) < 0.6]
+        e = math.degrees(wrap(self.target - th))
+        c0 = self.sweep(pts, x, y, th, self.target, fp)
+        if c0 >= mg:
+            self.room_note = f'제자리 {e:+.0f}° (여유 {c0 * 100:.1f}cm)'
+            return
+        cs = self.clearance(pts, x, y, th, fp)              # 지금 자리 (Nav2 가 세운 곳) 여유
+        if cs < 0:
+            self.too_far = e
+            self.room_note = '지도상 몸이 이미 벽에 겹침 → 움직이지 않음 (AMCL 위치 확인)'
+            return
+        need = min(mg, cs) - 0.002                          # 가는 길: margin 또는 지금보다 나빠지지만 않으면
+        for d in rm.get('steps', (0.05, 0.10, 0.15, 0.20)):
+            d = float(d)
+            k = max(2, int(d / 0.01) + 1)
+            path = min(self.clearance(pts, x + math.cos(th) * d * i / (k - 1), y + math.sin(th) * d * i / (k - 1), th, fp)
+                       for i in range(1, k))
+            if path < need:
+                break                                       # 더 가면 더 막힘
+            c = self.sweep(pts, x + math.cos(th) * d, y + math.sin(th) * d, th, self.target, fp)
+            if c >= mg:
+                self.esc, self.esc_from = d, (x, y)
+                self.room_note = f'제자리는 여유 {c0 * 100:.1f}cm → 앞으로 {d * 100:.0f}cm 가서 {e:+.0f}° (여유 {c * 100:.1f}cm)'
+                return
+        self.too_far = e
+        self.room_note = f'돌 자리 없음: 제자리 여유 {c0 * 100:.1f}cm, 앞으로 빼도 {mg * 100:.1f}cm 못 넘음'
+
+    def tick(self, io, now):
+        p = self.p
+        if self.too_far is not None:
+            io.cmd(0.0, 0.0)
+            self.note = (f'돌 각도 {self.too_far:+.0f}° — {self.room_note}' if self.room_note else
+                         f'돌 각도 {self.too_far:+.0f}° > 허용 {float(p["max_turn"]):.0f}° (벽 옆이라 제자리 회전 안 함)')
+            return FAIL
+        if now - self.t0 > p['timeout']:
+            io.cmd(0.0, 0.0)
+            self.note = f'시간 초과 {p["timeout"]:.0f}s'
+            return FAIL
+        pose = io.pose()
+        if pose is None:
+            io.cmd(0.0, 0.0)
+            self.no_pose_t = self.no_pose_t or now
+            if now - self.no_pose_t > 1.0:
+                self.note = 'TF(map→base) 없음'
+                return FAIL
+            return RUNNING
+        self.no_pose_t = None
+        if self.phase == 'escape':
+            gone = math.hypot(pose[0] - self.esc_from[0], pose[1] - self.esc_from[1])
+            if gone < self.esc:
+                io.cmd(float((p['room'] or {}).get('speed', 0.05)), 0.0)
+                return RUNNING
+            io.cmd(0.0, 0.0)
+            self.phase = 'turn'
+        err = wrap(self.target - pose[2])
+        if abs(err) <= math.radians(p['tol']):
+            io.cmd(0.0, 0.0)
+            self.settle_t = self.settle_t or now
+            if now - self.settle_t >= p['settle']:
+                self.note = f'yaw 오차 {math.degrees(err):+.1f}°' + (f' · {self.room_note}' if self.room_note else '')
+                return DONE
+            return RUNNING
+        self.settle_t = None
+        w = max(-p['max_w'], min(p['max_w'], p['k'] * err))
+        if abs(w) < p['min_w']:
+            w = math.copysign(p['min_w'], err)
+        io.cmd(0.0, w)
+        return RUNNING
+
+    def abort(self, io):
+        io.cmd(0.0, 0.0)
+
+
+class VisionSeg(Segment):
+    """비전 주행. 끝나는 조건:
+      - exit 지점 반경 exit_radius 안 도착 → DONE
+      - NO_PATH 가 no_path_hold 초 지속 (통로 끝 카펫) → exit 이 없거나 exit 에서 no_path_near 이내면 DONE
+    실패: BLOCKED/OBSTACLE/TOO_NARROW/STALE 가 stuck_hold 초 지속, 비전 노드 응답 없음, 시간 초과"""
+    kind = 'vision'
+    DEFAULTS = dict(exit=None, exit_radius=0.10, end_on_no_path=True, no_path_hold=1.0, no_path_near=0.40,
+                    start_grace=2.0, stuck_hold=5.0, status_timeout=1.5, timeout=60.0, stop_wait=1.5)
+
+    def start(self, io, now):
+        super().start(io, now)
+        ex = self.p['exit']
+        self.exit = None if ex is None else (float(ex[0]), float(ex[1]))
+        self.state, self.state_t = None, now
+        self.not_driving_t = None
+        self.result = None
+        self.phase = 'drive'
+        io.vision_enable(True)
+        io.log(f'{self.label()} 비전 주행 시작' + (f' → exit ({self.exit[0]:.2f}, {self.exit[1]:.2f})'
+                                                   if self.exit else ' (exit 없음: NO_PATH 로 종료)'))
+
+    def _finish(self, io, now, result, note):
+        io.vision_enable(False)        # False 를 받으면 비전 노드는 바로 정지 명령을 보냄
+        io.cmd(0.0, 0.0)
+        self.result, self.note = result, note
+        self.phase, self.stop_t = 'stopping', now
+        return RUNNING
+
+    def tick(self, io, now):
+        if self.phase == 'stopping':
+            return self._tick_stopping(io, now)
+        p = self.p
+        io.vision_enable(True)         # 하트비트
+        elapsed = now - self.t0
+        text, age = io.vision_status()
+        if text is None or age > p['status_timeout']:
+            if elapsed > p['status_timeout']:
+                return self._finish(io, now, FAIL, '비전 노드 상태(/path_follow/status) 없음 — 실행 중인지 확인')
+            return RUNNING
+        mode, state = parse_status(text)
+        if state != self.state:
+            self.state, self.state_t = state, now
+        hold = now - self.state_t
+
+        pose = io.pose()
+        d = None
+        if self.exit and pose:
+            d = math.hypot(pose[0] - self.exit[0], pose[1] - self.exit[1])
+            if d <= p['exit_radius']:
+                return self._finish(io, now, DONE, f'exit 도착 ({d * 100:.0f}cm)')
+
+        if mode == 'TIMEOUT':
+            return self._finish(io, now, FAIL, '비전 노드 --max-time 으로 정지 (오케스트레이터에선 --max-time 쓰지 말 것)')
+        if mode not in ('DRIVING', 'STALE') and elapsed > p['start_grace']:
+            self.not_driving_t = self.not_driving_t or now
+            if now - self.not_driving_t > 1.0:
+                return self._finish(io, now, FAIL, f'비전 노드가 주행 상태가 아님 ({mode}) — 하트비트 수신 확인')
+        else:
+            self.not_driving_t = None
+
+        if state == 'NO_PATH' and p['end_on_no_path'] and elapsed > p['start_grace'] and hold >= p['no_path_hold']:
+            if self.exit is None:
+                return self._finish(io, now, DONE, '통로 끝 (NO_PATH)')
+            if d is not None and d <= p['no_path_near']:
+                return self._finish(io, now, DONE, f'통로 끝 (NO_PATH, exit 까지 {d * 100:.0f}cm)')
+        if state == 'NO_PATH' and hold >= p['stuck_hold']:
+            return self._finish(io, now, FAIL, f'NO_PATH {hold:.0f}s (exit 까지 '
+                                + (f'{d * 100:.0f}cm)' if d is not None else '모름)'))
+        if state in VISION_STUCK_STATES and hold >= p['stuck_hold']:
+            return self._finish(io, now, FAIL, f'{state} {hold:.0f}s 지속')
+        if elapsed > p['timeout']:
+            return self._finish(io, now, FAIL, f'시간 초과 {p["timeout"]:.0f}s')
+        return RUNNING
+
+    def _tick_stopping(self, io, now):
+        io.vision_enable(False)
+        text, age = io.vision_status()
+        if text is None:               # 비전 노드가 처음부터 없었음 → 확인할 것 없음
+            return self.result
+        mode, _ = parse_status(text)
+        fresh = age < now - self.stop_t    # 끄기 요청 뒤에 받은 상태인지
+        if fresh and mode != 'DRIVING':
+            return self.result
+        if now - self.stop_t > self.p['stop_wait']:
+            io.cmd(0.0, 0.0)
+            self.note += ' / 비전 정지 확인 못 함'
+            return self.result
+        return RUNNING
+
+    def abort(self, io):
+        io.vision_enable(False)
+        io.cmd(0.0, 0.0)
+
+
+class DriveSeg(Segment):
+    """제자리 방향 유지하며 직진/후진 dist(m, + 앞 / − 뒤). TF 위치로 간 거리를 잼.
+    용도: 비전 주행이 좁은 길 끝에서 멈춘 뒤, 통로를 완전히 빠져나와 Nav2 가 돌 수 있는 곳까지.
+    장애물 검사 없음 → 짧은 거리(최대 0.5m)만.
+
+    to (12-11): [x, y] 를 주면 앞/뒤를 지금 방향에서 정함 (그 점이 앞이면 직진, 뒤면 후진).
+      dist 없으면 그 점까지(지금 방향 줄 위로 투영한 거리), dist 있으면 |dist| 만큼(그 점을 넘지 않게)
+      max_dist: (dist 없을 때) 그 점이 이보다 멀면 FAIL. max_lat: 그 점이 방향 줄에서 옆으로 이보다 멀면 FAIL (곧게 못 들어감)
+      yaw · max_yaw: 지금 방향이 yaw(도)에서 max_yaw 보다 틀어져 있으면 FAIL (충전 칸 후진 등)
+    """
+    kind = 'drive'
+    DEFAULTS = dict(dist=None, to=None, max_dist=0.5, max_lat=None, yaw=None, max_yaw=None,
+                    speed=0.05, tol=0.01, k_head=1.5, timeout=10.0)
+
+    def start(self, io, now):
+        super().start(io, now)
+        self.p0 = None
+        self.no_pose_t = None
+        self.phase = 'drive'
+        self.dist = None if self.p['dist'] is None else float(self.p['dist'])
+
+    def _plan_to(self, pose):
+        """to 가 있을 때 처음 위치에서 갈 거리를 정함. 반환: 실패 이유 또는 None"""
+        p = self.p
+        x0, y0, yaw0 = pose
+        if p['yaw'] is not None and p['max_yaw'] is not None:
+            e = math.degrees(wrap(math.radians(float(p['yaw'])) - yaw0))
+            if abs(e) > float(p['max_yaw']):
+                return f'방향 {math.degrees(yaw0):.0f}° 가 {float(p["yaw"]):.0f}° 에서 {e:+.0f}° 틀어짐 (허용 {float(p["max_yaw"]):.0f}°)'
+        if p['to'] is None:
+            return None
+        dx, dy = float(p['to'][0]) - x0, float(p['to'][1]) - y0
+        along = dx * math.cos(yaw0) + dy * math.sin(yaw0)
+        lat = -dx * math.sin(yaw0) + dy * math.cos(yaw0)
+        self.lat = lat
+        if p['max_lat'] is not None and abs(lat) > float(p['max_lat']):
+            return f'목표점이 옆으로 {lat * 100:+.1f}cm (허용 {float(p["max_lat"]) * 100:.0f}cm)'
+        if self.dist is None and abs(along) > float(p['max_dist']):     # dist 를 주면 |dist| 만 감 (방향만 to 로)
+            return f'목표점까지 {along * 100:+.1f}cm > 최대 {float(p["max_dist"]) * 100:.0f}cm'
+        self.dist = along if self.dist is None else math.copysign(min(abs(self.dist), abs(along)), along)
+        return None
+
+    def tick(self, io, now):
+        p = self.p
+        pose = io.pose()
+        if pose is None:
+            io.cmd(0.0, 0.0)
+            self.no_pose_t = self.no_pose_t or now
+            if now - self.no_pose_t > 1.0:
+                self.note = 'TF(map→base) 없음'
+                return FAIL
+            return RUNNING
+        self.no_pose_t = None
+        if self.p0 is None:
+            self.p0 = pose
+            why = self._plan_to(pose)
+            if why:
+                io.cmd(0.0, 0.0)
+                self.note = why
+                return FAIL
+            if abs(self.dist) <= p['tol']:
+                io.cmd(0.0, 0.0)
+                self.note = f'이미 목표점 ({self.dist * 100:+.1f}cm)'
+                return DONE
+        dist = self.dist
+        x0, y0, yaw0 = self.p0
+        went = (pose[0] - x0) * math.cos(yaw0) + (pose[1] - y0) * math.sin(yaw0)   # 처음 방향으로 간 거리
+        if abs(went) >= abs(dist) - p['tol'] or (went * dist < 0 and abs(went) > 0.05):
+            io.cmd(0.0, 0.0)
+            self.note = f'{went * 100:+.1f}cm'
+            return DONE
+        if now - self.t0 > p['timeout']:
+            io.cmd(0.0, 0.0)
+            self.note = f'시간 초과 ({went * 100:+.1f}cm 감)'
+            return FAIL
+        ang = max(-0.3, min(0.3, p['k_head'] * wrap(yaw0 - pose[2])))
+        io.cmd(math.copysign(p['speed'], dist), ang)
+        return RUNNING
+
+    def abort(self, io):
+        io.cmd(0.0, 0.0)
+
+
+class LineSeg(Segment):
+    """줄 따라가기 (12-11, 충전 칸). 줄 = 점 (x, y) 를 지나고 방향 yaw(도) — 로봇은 yaw 를 보고 섬.
+    s = 점에서 줄 방향으로 잰 위치 (m, + = 로봇이 보는 쪽), e = 줄에서 옆으로 벗어난 거리 (+ = 왼쪽).
+    to_s 까지 직진(to_s > 지금 s) 또는 후진하며, 방향을 줄에서 atan(k_lat·e) 만큼(최대 max_ang°) 틀어 e 를 0 으로.
+    곧게 후진(drive)은 Nav2 가 남긴 좌우 오차(≤4cm)를 칸 안까지 그대로 가져감 → 이것으로 바꿈.
+    시작 때 |e| > max_lat 또는 방향이 max_yaw° 넘게 틀어졌으면 움직이지 않고 FAIL. 끝 note = 좌우 · 방향 오차"""
+    kind = 'line'
+    DEFAULTS = dict(x=REQ, y=REQ, yaw=REQ, to_s=REQ, k_lat=12.0, max_ang=6.0, k_head=2.0, max_w=0.3,
+                    speed=0.04, tol=0.005, max_lat=0.05, max_yaw=10.0, timeout=20.0)
+
+    def start(self, io, now):
+        super().start(io, now)
+        a = math.radians(float(self.p['yaw']))
+        self.u = (math.cos(a), math.sin(a))
+        self.a = a
+        self.dir = None
+        self.no_pose_t = None
+        self.phase = 'line'
+
+    def se(self, pose):
+        dx, dy = pose[0] - float(self.p['x']), pose[1] - float(self.p['y'])
+        return dx * self.u[0] + dy * self.u[1], -dx * self.u[1] + dy * self.u[0]
+
+    def tick(self, io, now):
+        p = self.p
+        pose = io.pose()
+        if pose is None:
+            io.cmd(0.0, 0.0)
+            self.no_pose_t = self.no_pose_t or now
+            if now - self.no_pose_t > 1.0:
+                self.note = 'TF(map→base) 없음'
+                return FAIL
+            return RUNNING
+        self.no_pose_t = None
+        s, e = self.se(pose)
+        d = wrap(pose[2] - self.a)                       # 줄 방향에서 틀어진 각 (+ = 왼쪽으로)
+        rest = float(p['to_s']) - s
+        if self.dir is None:
+            if abs(e) > float(p['max_lat']):
+                io.cmd(0.0, 0.0)
+                self.note = f'줄에서 옆으로 {e * 100:+.1f}cm (허용 {float(p["max_lat"]) * 100:.0f}cm)'
+                return FAIL
+            if abs(math.degrees(d)) > float(p['max_yaw']):
+                io.cmd(0.0, 0.0)
+                self.note = f'방향이 줄에서 {math.degrees(d):+.0f}° 틀어짐 (허용 {float(p["max_yaw"]):.0f}°)'
+                return FAIL
+            if abs(rest) <= p['tol']:
+                io.cmd(0.0, 0.0)
+                self.note = f'이미 그 자리 · 좌우 {e * 100:+.1f}cm, 방향 {math.degrees(d):+.1f}°'
+                return DONE
+            self.dir = 1.0 if rest > 0 else -1.0
+            self.e0 = e
+        if rest * self.dir <= p['tol']:
+            io.cmd(0.0, 0.0)
+            self.note = f'좌우 {self.e0 * 100:+.1f} → {e * 100:+.1f}cm, 방향 {math.degrees(d):+.1f}°'
+            return DONE
+        if now - self.t0 > p['timeout']:
+            io.cmd(0.0, 0.0)
+            self.note = f'시간 초과 (남은 {rest * 100:+.1f}cm, 좌우 {e * 100:+.1f}cm)'
+            return FAIL
+        # 옆 속도 = v·sin(d) → e 를 줄이려면 d = -sign(v)·atan(k·e)
+        lim = math.radians(float(p['max_ang']))
+        want = max(-lim, min(lim, -self.dir * math.atan(float(p['k_lat']) * e)))
+        w = max(-p['max_w'], min(p['max_w'], p['k_head'] * wrap(want - d)))
+        v = self.dir * min(float(p['speed']), max(0.015, abs(rest) * 1.5))
+        io.cmd(v, w)
+        return RUNNING
+
+    def abort(self, io):
+        io.cmd(0.0, 0.0)
+
+
+def dock_status_bay(text):
+    """'/dock/status' 의 bay=… (지정 칸 도킹 노드만 보냄, 없으면 None, 이름을 아직 못 받았으면 '-')"""
+    if not text:
+        return None
+    for p in text.partition('|')[0].split():
+        if p.startswith('bay='):
+            return p[4:]
+    return None
+
+
+def parse_dock_status(text):
+    """'/dock/status' → (state, req, msg). 예: 'APPROACH req=3 run=12 dist=40.1 lat=+0.3 yaw=-1.0 | ' """
+    if not text:
+        return None, None, ''
+    head, _, msg = text.partition('|')
+    parts = head.split()
+    req = None
+    for p in parts[1:]:
+        if p.startswith('req='):
+            try:
+                req = int(p[4:])
+            except ValueError:
+                pass
+    return (parts[0] if parts else None), req, msg.strip()
+
+
+class DockSeg(Segment):
+    """도킹. dock.py --remote 가 떠 있어야 함.
+    시작할 때 /dock/status 의 req 번호를 기억 → 하트비트(True) → req 가 올라가면 그 요청의 DONE/FAIL 을 기다림
+    bay (12-09): 지정 칸 이름. /dock/bay 로 보내고, 도킹 노드 상태에 bay=<이름> 이 보인 뒤에 요청 (다른 칸 위치로 시작하지 않게)"""
+    kind = 'dock'
+    DEFAULTS = dict(target=None, bay=None, timeout=90.0, status_timeout=1.5, start_wait=2.0, topic='dock')
+    # topic (12-14): 어느 도킹 노드에 (dock = 칸 도킹 dock.py --target bay, cdock = 충전 V dock.py --target park --topic cdock)
+    # WAIT = 요청 후 대상 찾는 중(최대 1초). TURN90·SLIDE·SHIFT = 복도 모드(--corridor) 상태 (12-09 추가: 빠져 있어 '상태 이상' FAIL 이었음)
+    # LANE_T1·LANE_GO·LANE_T2 = 칸에서 비켜서기 (12-11 dock.py 추가. 빠져 있어 mate5 2-2 에서 '상태 이상: LANE_T1' → 중지 요청 FAIL)
+    # OUT = 칸에서 나오기 (12-11, bay '<칸>@out')
+    RUNNING_STATES = ('WAIT', 'APPROACH', 'ROTATE', 'FINAL', 'BACKOFF', 'TURN90', 'SLIDE', 'SHIFT',
+                      'LANE_T1', 'LANE_GO', 'LANE_T2', 'OUT')
+
+    def start(self, io, now):
+        super().start(io, now)
+        self.req0 = None
+        self.req_seen_t = None
+        self.phase = 'wait_node'
+        self.last = ''
+        self._call(io, 'dock_enable', False)   # 이전 하트비트 상태 초기화 (도킹 노드는 False 를 받아야 다음 True 를 새 요청으로 받음)
+
+    def _call(self, io, name, *a):
+        tp = self.p['topic']
+        return getattr(io, name)(*a) if tp == 'dock' else getattr(io, name)(*a, topic=tp)
+
+    def _end(self, io, result, note):
+        for _ in range(3):
+            self._call(io, 'dock_enable', False)
+        self.note = note
+        return result
+
+    def tick(self, io, now):
+        p = self.p
+        text, age = self._call(io, 'dock_status')
+        state, req, msg = parse_dock_status(text)
+        fresh = text is not None and age <= p['status_timeout']
+        if self.phase == 'wait_node':                      # 요청 전 req 번호 읽기
+            if fresh and req is not None:
+                self.req0 = req
+                if p['bay']:
+                    self.phase, self.t_phase = 'bay', now
+                    self._call(io, 'dock_bay', str(p['bay']))
+                    io.log(f'{self.label()} 칸 {p["bay"]} 알림 (현재 req={req})')
+                else:
+                    self.phase, self.t_phase = 'request', now
+                    io.log(f'{self.label()} 도킹 요청 (현재 req={req})')
+            elif now - self.t0 > p['status_timeout']:
+                return self._end(io, FAIL, f'도킹 노드 상태(/{p["topic"]}/status) 없음 — dock.py --remote 실행 중인지 확인')
+            return RUNNING
+        if p['bay']:
+            self._call(io, 'dock_bay', str(p['bay']))      # 칸 이름은 계속 (노드가 늦게 켜져도)
+        if self.phase == 'bay':                            # 도킹 노드가 그 칸으로 바꿨는지 상태로 확인한 뒤 요청
+            b = dock_status_bay(text) if fresh else None
+            if b == str(p['bay']):
+                self.phase, self.t_phase = 'request', now
+                io.log(f'{self.label()} 도킹 요청 (칸 {b})')
+            elif now - self.t_phase > p['start_wait']:
+                why = ('도킹 노드가 칸 이름을 안 보냄 — dock.py --remote --target bay 인지 확인' if b is None
+                       else f'도킹 노드의 bays.yaml 에 {p["bay"]} 없음' if b == '!' + str(p['bay'])
+                       else f'도킹 노드 칸이 {b} (요청 {p["bay"]}) — 도킹 중이라 못 바꿈')
+                return self._end(io, FAIL, why)
+            return RUNNING
+        self._call(io, 'dock_enable', True)               # 하트비트
+        if now - self.t0 > p['timeout']:
+            return self._end(io, FAIL, f'시간 초과 {p["timeout"]:.0f}s')
+        if not fresh:
+            if now - self.t_phase > p['status_timeout']:
+                return self._end(io, FAIL, '도킹 노드 응답 끊김')
+            return RUNNING
+        if req is None or req <= self.req0:                # 아직 요청을 안 받음
+            if now - self.t_phase > p['start_wait']:
+                return self._end(io, FAIL, '도킹 노드가 요청을 받지 않음 (하트비트 수신 확인)')
+            return RUNNING
+        if p['bay'] and dock_status_bay(text) != str(p['bay']):
+            return self._end(io, FAIL, f'도킹 노드가 다른 칸({dock_status_bay(text)})으로 도킹 중 — 중지')
+        self.phase = 'docking'
+        self.t_phase = now
+        self.last = text
+        if state == 'DONE':
+            return self._end(io, DONE, msg or 'DONE')
+        if state == 'FAIL':
+            return self._end(io, FAIL, f'도킹 FAIL: {msg}')
+        if state not in self.RUNNING_STATES:
+            return self._end(io, FAIL, f'도킹 노드 상태 이상: {state}')
+        return RUNNING
+
+    def abort(self, io):
+        for _ in range(3):
+            self._call(io, 'dock_enable', False)
+        io.cmd(0.0, 0.0)
+
+
+class WaitSeg(Segment):
+    kind = 'wait'
+    DEFAULTS = dict(sec=REQ)
+
+    def tick(self, io, now):
+        return DONE if now - self.t0 >= float(self.p['sec']) else RUNNING
+
+
+SEGMENT_TYPES = {c.kind: c for c in (NavSeg, AlignSeg, VisionSeg, DriveSeg, LineSeg, DockSeg, WaitSeg)}
+
+# 지정 칸 도킹 묶음 (12-09). stage = 칸 입구 가운데 → 로봇 중심(base_footprint) 거리 [m] (0.20 = 통로(약 38cm) 가운데)
+#   heading: along (기본) = 통로를 따라 들어온 방향 그대로 칸 정면에 섬 → 도킹 노드가 감시하며 90° 돌아 후진
+#            out = 칸을 등진 방향으로 섬 (Nav2 가 통로 안에서 돌아야 함 — 12-09 실물 run 13: 38cm 통로에서 돌다
+#                  'collision ahead' → 'Start occupied' 로 ABORTED)
+BAY_DEFAULTS = dict(bay=REQ, stage=0.20, heading='along', align=False, nav_timeout=120.0, dock_timeout=120.0)
+
+
+def load_bays(path):
+    """bays.yaml → {이름: (입구 x, 입구 y, 열린 방향 rad)}"""
+    with open(path, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    return {str(k): (float(v['entry'][0]), float(v['entry'][1]), float(v['open_yaw']))
+            for k, v in (data.get('bays') or {}).items()}
+
+
+def bay_stage(bays, name, stage):
+    """칸 앞 Nav2 목표 (x, y, yaw 도): 입구 가운데에서 열린 방향으로 stage, 로봇 앞이 열린 방향"""
+    ex, ey, oy = bays[name]
+    return ex + stage * math.cos(oy), ey + stage * math.sin(oy), math.degrees(oy)
+
+
+def expand_bays(raw_list, bays):
+    """type: bay 구간 → nav(칸 앞) [+ align] + dock(bay). 다른 구간은 그대로"""
+    out = []
+    for i, raw in enumerate(raw_list):
+        raw = dict(raw)
+        if raw.get('type') != 'bay':
+            out.append(raw)
+            continue
+        raw.pop('type')
+        name = raw.pop('name', None)
+        unknown = set(raw) - set(BAY_DEFAULTS)
+        if unknown:
+            raise ValueError(f'{i + 1}번 구간(bay): 모르는 항목 {sorted(unknown)} — 가능한 항목 {sorted(BAY_DEFAULTS)}')
+        spec = {k: raw.get(k, v) for k, v in BAY_DEFAULTS.items()}
+        if spec['bay'] is REQ:
+            raise ValueError(f'{i + 1}번 구간(bay): bay 가 필요함 (예: S11)')
+        b = str(spec['bay'])
+        if bays is None:
+            raise ValueError(f'{i + 1}번 구간(bay): 경로 파일 맨 위에 bays: <bays.yaml 경로> 가 필요함')
+        if b not in bays:
+            raise ValueError(f'{i + 1}번 구간(bay): {b} 가 bays.yaml 에 없음 (있는 칸: {", ".join(bays)})')
+        x, y, yaw = bay_stage(bays, b, float(spec['stage']))
+        nm = name or b
+        if spec['heading'] not in ('along', 'out'):
+            raise ValueError(f'{i + 1}번 구간(bay): heading 은 along 또는 out')
+        if spec['heading'] == 'along':
+            out.append(dict(type='nav', name=f'{nm} 앞', x=round(x, 4), y=round(y, 4), axis=round(yaw + 90.0, 2),
+                            timeout=spec['nav_timeout']))
+            if spec['align']:
+                raise ValueError(f'{i + 1}번 구간(bay): align 은 heading: out 일 때만')
+        else:
+            out.append(dict(type='nav', name=f'{nm} 앞', x=round(x, 4), y=round(y, 4), yaw=round(yaw, 2),
+                            timeout=spec['nav_timeout']))
+            if spec['align']:
+                out.append(dict(type='align', name=f'{nm} 정렬', yaw=round(yaw, 2)))
+        out.append(dict(type='dock', name=f'{nm} 도킹', target=b, bay=b, timeout=spec['dock_timeout']))
+    return out
+
+
+def build_segments(raw_list, bays=None):
+    """경로 파일의 segments 목록 → Segment 객체 목록. 오타·빠진 값은 여기서 바로 에러.
+    bays: load_bays() 결과 (type: bay 구간을 펼칠 때, dock 구간 bay 이름 검사)"""
+    if not raw_list:
+        raise ValueError('segments 가 비어 있음')
+    raw_list = expand_bays(raw_list, bays)
+    out = []
+    for i, raw in enumerate(raw_list):
+        raw = dict(raw)
+        kind = raw.pop('type', None)
+        if kind not in SEGMENT_TYPES:
+            raise ValueError(f'{i + 1}번 구간: type={kind!r} — 가능한 값 {list(SEGMENT_TYPES)}')
+        cls = SEGMENT_TYPES[kind]
+        name = raw.pop('name', None)
+        unknown = set(raw) - set(cls.DEFAULTS)
+        if unknown:
+            raise ValueError(f'{i + 1}번 구간({kind}): 모르는 항목 {sorted(unknown)} — 가능한 항목 {sorted(cls.DEFAULTS)}')
+        spec = {}
+        for k, v in cls.DEFAULTS.items():
+            if k in raw:
+                spec[k] = raw[k]
+            elif v is REQ:
+                raise ValueError(f'{i + 1}번 구간({kind}): {k} 가 필요함')
+            else:
+                spec[k] = v
+        if kind == 'drive':
+            if spec['dist'] is None and spec['to'] is None:
+                raise ValueError(f'{i + 1}번 구간(drive): dist 또는 to 가 필요함')
+            if spec['dist'] is not None and not 0 < abs(float(spec['dist'])) <= 0.5:
+                raise ValueError(f'{i + 1}번 구간(drive): dist 는 0 이 아니고 ±0.5m 이내 (장애물 검사 없음)')
+            if spec['to'] is not None and len(spec['to']) != 2:
+                raise ValueError(f'{i + 1}번 구간(drive): to 는 [x, y]')
+            if not 0 < float(spec['max_dist']) <= 0.5:
+                raise ValueError(f'{i + 1}번 구간(drive): max_dist 는 0~0.5m')
+        if kind == 'nav' and not spec['yaw_keep'] and (spec['yaw'] is None) == (spec['axis'] is None):
+            raise ValueError(f'{i + 1}번 구간(nav): yaw 또는 axis 중 하나가 필요함')
+        if kind == 'nav' and spec['via']:
+            if not spec['through']:
+                raise ValueError(f'{i + 1}번 구간(nav): via 는 through: true 일 때만')
+            for v in spec['via']:
+                if not isinstance(v, dict) or any(k not in v for k in ('x', 'y', 'yaw')):
+                    raise ValueError(f'{i + 1}번 구간(nav): via 항목은 {{name, x, y, yaw}}')
+        if kind == 'nav' and spec['through'] and (spec['yaw'] is None or spec['axis'] is not None or spec['yaw_keep']
+                                                  or float(spec['skip_within']) > 0):
+            raise ValueError(f'{i + 1}번 구간(nav): through 는 yaw 를 준 보통 목표만 (axis · yaw_keep · skip_within 안 됨)')
+        if kind == 'vision' and spec['exit'] is not None and len(spec['exit']) != 2:
+            raise ValueError(f'{i + 1}번 구간(vision): exit 은 [x, y]')
+        if (kind == 'dock' and spec['bay'] is not None and bays is not None
+                and str(spec['bay']).partition('@')[0] not in bays):            # '<칸>@out' = 나오기 (12-11)
+            raise ValueError(f'{i + 1}번 구간(dock): bay {spec["bay"]} 가 bays.yaml 에 없음')
+        spec['name'] = name
+        out.append(cls(spec, i))
+    return out
+
+
+def load_route(path):
+    with open(path, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    frames = data.get('frames') or {}
+    frames = dict(map=frames.get('map', 'map'), base=frames.get('base', 'base_footprint'))
+    bays = None
+    if data.get('bays'):
+        # bays: 칸 좌표 파일 (경로 파일 기준 상대 경로 가능, 예: ../dock/bays.yaml)
+        bp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(data['bays'])))
+        if not os.path.exists(bp):
+            raise ValueError(f'bays 파일 없음: {bp}')
+        bays = load_bays(bp)
+    return frames, build_segments(data.get('segments'), bays)
+
+
+def describe(seg):
+    p = seg.p
+    if seg.kind == 'nav':
+        if p.get('axis') is not None:
+            return f'Nav2 → ({p["x"]:.2f}, {p["y"]:.2f}) 통로 방향 {p["axis"]:.0f}° 또는 반대 (들어오는 쪽)'
+        if p.get('yaw_keep'):
+            sk = f', {float(p["skip_within"]) * 100:.0f}cm 안이면 생략' if p.get('skip_within') else ''
+            return f'Nav2 → ({p["x"]:.2f}, {p["y"]:.2f}) 지금 방향 그대로{sk}'
+        if p.get('via'):
+            vs = ' → '.join(f'{v.get("name", "?")}({float(v["x"]):.2f}, {float(v["y"]):.2f})' for v in p['via'])
+            return f'Nav2 지나가기 {vs} → ({p["x"]:.2f}, {p["y"]:.2f}) yaw {p["yaw"]:.0f}° 에 섬'
+        return f'Nav2{" (through)" if p.get("through") else ""} → ({p["x"]:.2f}, {p["y"]:.2f}) yaw {p["yaw"]:.0f}°'
+    if seg.kind == 'align':
+        lim = f', {float(p["max_turn"]):.0f}° 넘게 틀어졌으면 FAIL' if p.get('max_turn') is not None else ''
+        return f'제자리 회전 → yaw {p["yaw"]:.0f}° (±{p["tol"]:.0f}°{lim})'
+    if seg.kind == 'vision':
+        ex = p['exit']
+        return (f'비전 주행 → exit ({ex[0]:.2f}, {ex[1]:.2f}) ±{p["exit_radius"] * 100:.0f}cm' if ex
+                else '비전 주행 → NO_PATH 까지') + f', 최대 {p["timeout"]:.0f}s'
+    if seg.kind == 'drive':
+        if p.get('to') is not None:
+            how = f'최대 {abs(float(p["dist"])) * 100:.0f}cm' if p['dist'] is not None else '그 점까지'
+            return f'방향 유지 직진/후진 → ({float(p["to"][0]):.2f}, {float(p["to"][1]):.2f}) 쪽 {how}'
+        return f'{"직진" if float(p["dist"]) > 0 else "후진"} {abs(float(p["dist"])) * 100:.0f}cm (방향 유지)'
+    if seg.kind == 'line':
+        return (f'줄 따라 → 줄 위치 {float(p["to_s"]) * 100:+.1f}cm '
+                f'(줄 ({float(p["x"]):.3f}, {float(p["y"]):.3f}) 방향 {float(p["yaw"]):.0f}°, 좌우 바로잡기 최대 {float(p["max_ang"]):.0f}°)')
+    if seg.kind == 'dock':
+        return (f'도킹{" " + str(p["target"]) if p["target"] else ""}{" (칸 " + str(p["bay"]) + ")" if p["bay"] else ""}'
+                f' (dock.py --remote), 최대 {p["timeout"]:.0f}s')
+    if seg.kind == 'wait':
+        return f'{float(p["sec"]):.1f}s 대기'
+    return seg.kind
+
+
+class Mission:
+    """구간을 차례로 실행. tick() 을 일정 주기(10Hz)로 부르면 됨."""
+
+    def __init__(self, segments, start_at=0):
+        self.segs = segments
+        self.i = start_at
+        self.cur = None
+        self.results = []      # (idx, kind, name, result, 걸린 시간, note)
+        self.state = RUNNING
+
+    def tick(self, io, now):
+        if self.state != RUNNING:
+            return self.state
+        if self.cur is None:
+            if self.i >= len(self.segs):
+                self.state = DONE
+                return DONE
+            self.cur = self.segs[self.i]
+            io.log(f'{self.cur.label()} 시작: {describe(self.cur)}')
+            self.cur.start(io, now)
+        r = self.cur.tick(io, now)
+        if r == RUNNING:
+            return RUNNING
+        dt = now - self.cur.t0
+        self.results.append((self.cur.idx, self.cur.kind, self.cur.name, r, dt, self.cur.note))
+        io.log(f'{self.cur.label()} {r} ({dt:.1f}s) {self.cur.note}')
+        self.cur = None
+        if r == FAIL:
+            self.state = FAIL      # v1: 실패하면 미션 중단 (재시도·우회는 나중에)
+            return FAIL
+        self.i += 1
+        return self.tick(io, now) if self.i < len(self.segs) else self._end()
+
+    def _end(self):
+        self.state = DONE
+        return DONE
+
+    def abort(self, io):
+        if self.cur is not None:
+            self.cur.abort(io)
+            self.results.append((self.cur.idx, self.cur.kind, self.cur.name, 'ABORT', 0.0, '사용자 중단'))
+            self.cur = None
+        self.state = 'ABORT'
+
+    def status_text(self):
+        if self.cur is None:
+            return f'{self.state} {len(self.results)}/{len(self.segs)}'
+        c = self.cur
+        return f'{self.state} {c.label()} phase={c.phase} {c.note}'.strip()

@@ -1,0 +1,71 @@
+# Gazebo SMART FARM 시험 경로 — 좌표는 도면 그대로 (왼쪽 아래 모서리 = 0,0, m)
+#   출발점(W1 아래 띠 가운데 0.43, 0.20) → G1 문 앞 → 온실 G1 문 → 통로 2(BED1~BED2 사이) 위로 비전 주행 → 위 띠에서 Nav2 로 통로 3 위쪽
+#   → 통로 3(BED2~BED3 사이) 아래로 비전 주행 → G1 문 안 → 출발점 복귀
+# 좁은 길 가운데 x: 통로1 0.32 / 통로2 0.60 / 통로3 0.88 / 통로4 1.16,  베드 y 0.71 ~ 2.31
+# 아래 띠 y 0.41~0.71 (가운데 0.56), 위 띠 y 2.31~2.61 (가운데 2.46)
+
+frames:
+  map: map
+  base: base_footprint
+
+segments:
+  # 온실 G1 문(x 0.59~0.89)은 폭 30cm → 문 정면에서 위를 보고 선 뒤 곧게 들어감 (모서리 깎기 방지)
+  - type: nav
+    name: G1 문 앞
+    x: 0.74
+    y: 0.22
+    yaw: 90
+
+  - type: nav
+    name: 통로2 아래 입구
+    x: 0.60
+    y: 0.56
+    yaw: 90
+
+  - type: align
+    name: 통로2 정렬
+    yaw: 90
+
+  - type: vision
+    name: 통로2 위로
+    exit: [0.60, 2.30]
+    exit_radius: 0.06
+    timeout: 60
+
+  # 비전은 베드 끝에서 멈춤 → 그 자리는 양옆 베드가 11cm 라 Nav2 가 제자리 회전을 못 함
+  # → 띠 가운데(위 2.46 / 아래 0.56)까지 22cm 직진한 뒤 Nav2 에 넘김 (비전은 exit 6cm 앞에서 끝남)
+  - type: drive
+    name: 통로2 빠져나오기
+    dist: 0.22
+
+  - type: nav
+    name: 통로3 위 입구
+    x: 0.88
+    y: 2.46
+    yaw: -90
+
+  - type: align
+    name: 통로3 정렬
+    yaw: -90
+
+  - type: vision
+    name: 통로3 아래로
+    exit: [0.88, 0.72]
+    exit_radius: 0.06
+    timeout: 60
+
+  - type: drive
+    name: 통로3 빠져나오기
+    dist: 0.22
+
+  - type: nav
+    name: G1 문 안
+    x: 0.74
+    y: 0.52        # 띠 가운데(0.56)보다 4cm 아래: 위 베드2·문 기둥 양쪽 여유를 고르게
+    yaw: -90
+
+  - type: nav
+    name: 출발점 복귀
+    x: 0.428
+    y: 0.20        # W1(0.279) 바로 아래, 띠 가운데 (W1 은 온실 벽에서 12cm 라 Nav2 가 돌지 못함)
+    yaw: 0

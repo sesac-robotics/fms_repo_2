@@ -1,0 +1,73 @@
+# move_node.py 설정 — mate4, 예전 지도 1208.3edit (2026-12-09). 새 지도용은 move_config.yaml
+#   FM 이 보내는 노드 순서(MoveCommand)를 로봇이 어떻게 갈지. FM 그래프(robot_graph.json)에는 주행 방식이 없어서 로봇 쪽에 둠
+
+bays: bays.yaml          # 칸 좌표 (S1~S12). DOCK_IN slot_id 가 여기 이름이면 라이다 도킹
+
+bay_stage: 0.20                  # 칸 입구 → 칸 앞 Nav2 목표 (m). S11 (38cm 통로) 0.20 으로 성공 (12-09 run 14)
+
+slots:                           # 칸마다 바꿀 것: bay (bays.yaml 이름이 slot_id 와 다를 때), stage, out_drive
+  # S7~S9 앞은 넓은 곳인데 옆 칸 판까지 지도상 18cm < 회전 반지름 19cm → 0.30 (12-09 S8 성공)
+  S7: {stage: 0.30}
+  S8: {stage: 0.30}
+  S9: {stage: 0.30}
+
+unknown_slot: approach_only      # bays.yaml 에 없는 칸 (PAD_n, Ln …): 접근 노드까지 Nav2 로 가서 DONE (FM 문서 1-6)
+
+approach_merge: 0.25             # DOCK_IN: 칸 앞 지점이 접근 노드에서 25cm 안이면 접근 노드는 건너뛰고 칸 앞으로 바로
+                                 #   (S8 앞 = S_F 에서 1.7cm 인데 FM 은 S_F 에서 칸 쪽을 보라고 줌 → 90° 다시 돌 필요 없게)
+
+graph: robot_graph_1208.json     # FM 그래프. 켠 직후 '지금 노드'를 모르면 15cm 안의 가장 가까운 노드로 (비전 길 판단용)
+charger_slots: []                # 예전 지도 PAD 는 충전 칸 후진 도킹 안 함 (접근 노드까지만, 12-11 전과 같게)
+start_node_radius: 0.15
+
+dock_out_drive: 0.15             # DOCK_OUT: 칸에서 앞으로 나오는 거리 (m). 그다음 nodes[0] 으로 Nav2
+
+nav_timeout: 120
+dock_timeout: 120
+
+# 비전으로 갈 길 (방향마다 따로). FM 이 [from, to] 를 연달아 보내면 Nav2 대신 segments 를 실행하고,
+# end_nav: true (기본) 면 끝에 to 노드로 Nav2. 노드 = FM robot_graph.json (1208.3edit, 12-09 받음, operator/robot_graph_1208.json)
+#   위 통로 = B_E(모퉁이 3.05, 3.08) – R_1(통로 가운데 2.47, 2.80) – R_S(입구 밖 1.94, 2.54). 그래프 노드가 12-09 실측 통로 가운데 선과 ±3cm
+#   오른쪽 통로 = B_E – B_1(3.34, 2.49) – M_B(출구 밖 3.66, 1.84). 모퉁이(B_E 에서 꺾기)는 Nav2 로 아직 실패(run 16) → 나중에
+#   여기 없는 길은 모두 Nav2 (위 통로도 Nav2 로 가운데 주행은 됨, run 16)
+vision_edges:
+  # R_1 → R_S (입구 쪽으로): 12-09 S8 성공 방식. 비전은 입구 15cm 안쪽에서 끝, 통로 빠져나오기는 Nav2 (end_nav)
+  #   (exit 을 통로 밖에 두면 입구에서 AVOID/PASS 로 틀어져 꼬리가 안쪽 선 끝에 걸림, run 17)
+  - from: R_1
+    to: R_S
+    segments:
+      - type: vision
+        name: 위 통로 (입구 쪽으로)
+        exit: [2.35, 2.75]
+        exit_radius: 0.08
+        end_on_no_path: false
+        timeout: 30
+
+  # R_S → R_1 (모퉁이 쪽으로): R_S 는 통로 밖이라 Nav2 yaw 오차(최대 26°)를 align 으로 맞춘 뒤 비전 (12-09 run 15 방식)
+  #   R_1 은 통로 한가운데 → 비전이 R_1 8cm 안에 오면 끝, Nav2 안 씀 (end_nav false)
+  - from: R_S
+    to: R_1
+    end_nav: false
+    segments:
+      - type: align
+        name: 위 통로 정렬
+        yaw: 24
+        tol: 3
+      - type: vision
+        name: 위 통로 (모퉁이 쪽으로)
+        exit: [2.474, 2.798]
+        exit_radius: 0.08
+        end_on_no_path: false
+        timeout: 30
+
+  # 아직 실물 시험 안 한 길 (필요하면 주석 풀기)
+  # R_1 → B_E: 비전으로 모퉁이 25cm 앞까지 → Nav2 로 B_E (모퉁이 점). run 15 은 (2.83, 2.96) 까지 DONE
+  # - from: R_1
+  #   to: B_E
+  #   segments:
+  #     - {type: vision, name: 위 통로 (모퉁이 앞까지), exit: [2.83, 2.96], exit_radius: 0.10, end_on_no_path: false, timeout: 30}
+  # B_1 → M_B: 오른쪽 통로 아래로 → 출구 (3.63, 1.95) → Nav2 로 M_B (출구 밖 12cm)
+  # - from: B_1
+  #   to: M_B
+  #   segments:
+  #     - {type: vision, name: 오른쪽 통로 (아래로), exit: [3.63, 1.95], exit_radius: 0.10, timeout: 30}
