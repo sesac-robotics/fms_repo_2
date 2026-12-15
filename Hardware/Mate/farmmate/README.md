@@ -28,6 +28,7 @@ FarmMate는 Pinky Pro 기반 로봇의 하드웨어 제어, 자율주행(Nav2), 
 │   ├── build.sh            # 통합 Workspace 빌드
 │   ├── start.sh            # 로봇 실행
 │   ├── stop.sh             # 로봇 종료
+│   ├── rviz.sh             # RViz 로 보기 (rviz/fleet_rviz.py)
 │   ├── bt/                 # Nav2 Behavior Tree
 │   └── src/
 │       ├── farmmate_bringup/
@@ -128,13 +129,13 @@ nano mate.env
 
 ```bash
 MATE_NS=mate2
-ROS_DOMAIN_ID=10
+ROS_DOMAIN_ID=11
 ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 
-MAP=farm
-NAV2_PARAMS=nav2_params
+MAP=map_farm_1cm
+NAV2_PARAMS=nav2_basket          # 바구니 없는 로봇은 nav2_no_basket
 
-START_POSE="2.15 2.50 -1.571"
+START_POSE="2.295 2.387 -1.571"
 
 # PARTS=bringup,nav2,report
 ```
@@ -161,22 +162,22 @@ START_POSE="2.15 2.50 -1.571"
 
 ```text
 farmmate/config/maps/
-├── farm.yaml
-├── farm.pgm
-├── mate1_20261208_183602.yaml
-└── mate1_20261208_183602.pgm
+├── map_farm_1cm.yaml     # 확정 지도 (12-14)
+├── map_farm_1cm.pgm
+├── farm.yaml             # 예전 지도 (12-03)
+└── farm.pgm
 ```
 
-`mate.env`에는 사용할 지도 이름을 입력한다.
+`mate.env`에는 사용할 지도 이름을 입력한다. 확정 지도는 `map_farm_1cm` (1 cm, 관제와 같은 좌표: (0,0) = 바닥 왼쪽 아래 구석, x 동쪽 · y 북쪽).
 
 ```bash
-MAP=farm
+MAP=map_farm_1cm
 ```
 
 또는
 
 ```bash
-MAP=mate1_20261208_183602
+MAP=farm
 ```
 
 지도 YAML과 이미지 파일(PGM 또는 PNG)을 함께 관리하며, YAML 내부의 `image` 경로가 실제 이미지 파일을 참조해야 한다.
@@ -184,22 +185,25 @@ MAP=mate1_20261208_183602
 ### 4.2. Nav2 파라미터
 
 ```text
-farmmate/config/nav2/
-├── nav2_params.yaml
-└── nav2_basket.yaml
+farmmate/config/param/
+├── nav2_no_basket.yaml   # 바구니 없는 로봇 (몸 11 cm 네모, Spin 있음)
+├── nav2_basket.yaml      # 바구니 달린 로봇 (몸 + 바구니 8점, Spin 없음 → bt/ 의 Spin 없는 BT 사용)
+└── nav2_params.yaml      # 예전 설정
 ```
 
-일반 로봇:
+바구니 없는 로봇:
 
 ```bash
-NAV2_PARAMS=nav2_params
+NAV2_PARAMS=nav2_no_basket
 ```
 
-바구니 장착 로봇:
+바구니 달린 로봇:
 
 ```bash
 NAV2_PARAMS=nav2_basket
 ```
+
+`nav2_basket.yaml` 안의 BT 경로는 `farmmate` 폴더 기준 상대 경로(`bt/navigate_to_pose_nospin.xml`)로 적는다. 켤 때 `make_mate_nav2_params` 가 그 로봇의 절대 경로로 바꿔 `/tmp/nav2_<이름>.yaml` 에 넣는다 (라이다 토픽 · amcl `scan_topic` 도 `/<이름>/scan` 으로). 그래서 두 파일은 모든 로봇에서 그대로 쓴다.
 
 `start.sh`에서 파일 이름을 기준으로 설정 경로를 자동으로 탐색한다. 필요한 경우 상대경로 또는 절대경로를 직접 지정할 수도 있다.
 
@@ -237,7 +241,18 @@ SLAM 실행 시 지도 파일 사전 검증이 일반 주행에만 적용되도�
 START_POSE="0.5 2.3 -1.57" ./start.sh
 ```
 
-### 5.4. 로봇 종료
+### 5.4. RViz 로 보기
+
+모니터가 달린 로봇(또는 jazzy 가 깔린 PC)에서:
+
+```bash
+./farmmate/rviz.sh          # 이 로봇만 (mate.env 의 MATE_NS · 도메인)
+./farmmate/rviz.sh 1 2      # mate1 · mate2 같이
+```
+
+관제 PC 에서는 레포 `Deploy/rviz.sh 1 2` (Docker, 같은 `rviz/fleet_rviz.py` 사용). 지도 · 관제 그래프 · 로봇별 몸 모양 · Nav2 경로 · 라이다가 보인다.
+
+### 5.5. 로봇 종료
 
 실행 중인 터미널에서 `Ctrl+C`를 입력하여 종료한다.
 
