@@ -51,3 +51,12 @@ def test_udp_relay_preserves_jpeg_and_metadata():
         got=recv.get();assert got and got[0]['stream_id']==m['stream_id'] and got[0]['pose_timestamp']==m['pose_timestamp'] and got[1]==data
     finally:
         relay.terminate();relay.wait(timeout=3);sock.close();recv.close()
+
+def test_relay_receive_buffer_configuration():
+    from strawberry_transport.relay import open_receiver
+    with pytest.raises(ValueError):open_receiver(('127.0.0.1',0),0)
+    receiver=open_receiver(('127.0.0.1',0),4*1024*1024)
+    try:
+        assert receiver.getsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF)>0
+        assert receiver.getsockname()[1]>0
+    finally:receiver.close()

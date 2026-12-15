@@ -1,0 +1,166 @@
+[
+  {
+    "index": 0,
+    "buffer": {
+      "requested": 0,
+      "effective": 212992
+    },
+    "stream": "4aa824fc-e971-46bd-bf07-3fab138eb70b",
+    "A_B": {
+      "sent": 21442,
+      "received": 21346,
+      "lost": 96,
+      "pct": 0.44772,
+      "unexpected": 0
+    },
+    "B_C": {
+      "sent": 21346,
+      "received": 21346,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "C_D": {
+      "sent": 21346,
+      "received": 21346,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "frames_sent": 531,
+    "frames_assembled": 526,
+    "missing_frames": 5,
+    "processed": 265,
+    "assembled_not_processed": 261,
+    "socket_drops_max": 96,
+    "duplicates": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  {
+    "index": 1,
+    "buffer": {
+      "requested": 4194304,
+      "effective": 8388608
+    },
+    "stream": "ceac52bd-52d2-4e7b-8bb1-a950b5666c25",
+    "A_B": {
+      "sent": 21309,
+      "received": 21309,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "B_C": {
+      "sent": 21309,
+      "received": 21309,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "C_D": {
+      "sent": 21309,
+      "received": 21309,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "frames_sent": 532,
+    "frames_assembled": 532,
+    "missing_frames": 0,
+    "processed": 266,
+    "assembled_not_processed": 266,
+    "socket_drops_max": 0,
+    "duplicates": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  {
+    "index": 2,
+    "buffer": {
+      "requested": 0,
+      "effective": 212992
+    },
+    "stream": "c3de7d13-9862-41d1-99b8-cb2612726cc4",
+    "A_B": {
+      "sent": 21882,
+      "received": 21805,
+      "lost": 77,
+      "pct": 0.35189,
+      "unexpected": 0
+    },
+    "B_C": {
+      "sent": 21805,
+      "received": 21805,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "C_D": {
+      "sent": 21805,
+      "received": 21805,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "frames_sent": 534,
+    "frames_assembled": 531,
+    "missing_frames": 3,
+    "processed": 267,
+    "assembled_not_processed": 264,
+    "socket_drops_max": 77,
+    "duplicates": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  },
+  {
+    "index": 3,
+    "buffer": {
+      "requested": 4194304,
+      "effective": 8388608
+    },
+    "stream": "01e67272-08e8-4823-9b94-fd7480bee3ec",
+    "A_B": {
+      "sent": 21502,
+      "received": 21502,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "B_C": {
+      "sent": 21502,
+      "received": 21502,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "C_D": {
+      "sent": 21502,
+      "received": 21502,
+      "lost": 0,
+      "pct": 0.0,
+      "unexpected": 0
+    },
+    "frames_sent": 527,
+    "frames_assembled": 527,
+    "missing_frames": 0,
+    "processed": 264,
+    "assembled_not_processed": 263,
+    "socket_drops_max": 0,
+    "duplicates": {
+      "A": 0,
+      "B": 0,
+      "C": 0,
+      "D": 0
+    }
+  }
+]
