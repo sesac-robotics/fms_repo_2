@@ -1,0 +1,28 @@
+[
+  {
+    "fps_setting": 30,
+    "state": {
+      "status": "COMPLETED",
+      "session_id": "1073f1b2d22d41c5969afc475be5ce10",
+      "task_id": "stationary-30",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": null,
+      "problems": [],
+      "processed_frames": 1895,
+      "received_frames": 3773,
+      "receiver_stats": {
+        "bytes": 185750703,
+        "packets": 156809,
+        "frames": 3775,
+        "expired": 33
+      }
+    },
+    "jobs": [],
+    "objects": 0,
+    "results": 0,
+    "observations": 0,
+    "pose_valid_observations": 0,
+    "stream_ids": []
+  }
+]

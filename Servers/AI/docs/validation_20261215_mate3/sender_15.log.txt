@@ -1,0 +1,39 @@
+[INFO] [1797318058.977178204] [strawberry_udp_sender]: active=True captured=143 frames=143 bytes=6694787 encode_mean_ms=3.32 encode_p95_ms=3.44 elapsed=10.0
+[INFO] [1797318068.954733372] [strawberry_udp_sender]: active=True captured=293 frames=293 bytes=13728127 encode_mean_ms=3.33 encode_p95_ms=3.44 elapsed=20.0
+[INFO] [1797318078.954730060] [strawberry_udp_sender]: active=True captured=443 frames=443 bytes=20766153 encode_mean_ms=3.36 encode_p95_ms=3.46 elapsed=30.0
+Traceback (most recent call last):
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 60, in main
+    try:rclpy.spin(node)
+        ^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 247, in spin
+    executor.spin_once()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 926, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 907, in _spin_once_impl
+    handler, entity, node = self.wait_for_ready_callbacks(
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 877, in wait_for_ready_callbacks
+    return next(self._cb_iter)
+           ^^^^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 781, in _wait_for_ready_callbacks
+    wait_set.wait(timeout_nsec)
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 62, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 61, in main
+    finally:node.destroy_node();rclpy.shutdown()
+                                ^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 134, in shutdown
+    _shutdown(context=context)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/utilities.py", line 82, in shutdown
+    context.shutdown()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py", line 129, in shutdown
+    self.__context.shutdown()
+rclpy._rclpy_pybind11.RCLError: failed to shutdown: rcl_shutdown already called on the given context, at ./src/rcl/init.c:333

@@ -1,0 +1,53 @@
+[
+  {
+    "fps_setting": 15,
+    "state": {
+      "status": "COMPLETED",
+      "session_id": "ba898ce3394b448193ec7abc480183ff",
+      "task_id": "stationary-15",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": null,
+      "problems": [],
+      "processed_frames": 444,
+      "received_frames": 446,
+      "receiver_stats": {
+        "bytes": 20979707,
+        "packets": 17769,
+        "frames": 446,
+        "expired": 2
+      }
+    },
+    "jobs": [],
+    "objects": 0,
+    "results": 0,
+    "observations": 0,
+    "pose_valid_observations": 0,
+    "stream_ids": []
+  },
+  {
+    "fps_setting": 30,
+    "state": {
+      "status": "COMPLETED",
+      "session_id": "316cb49718114bb9ba659301e590a1aa",
+      "task_id": "stationary-30",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": null,
+      "problems": [],
+      "processed_frames": 465,
+      "received_frames": 930,
+      "receiver_stats": {
+        "bytes": 43957419,
+        "packets": 37237,
+        "frames": 931
+      }
+    },
+    "jobs": [],
+    "objects": 0,
+    "results": 0,
+    "observations": 0,
+    "pose_valid_observations": 0,
+    "stream_ids": []
+  }
+]

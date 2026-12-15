@@ -1,0 +1,12 @@
+[INFO] [1797318429.655448699] [strawberry_udp_sender]: active=True captured=283 frames=283 bytes=14278698 encode_mean_ms=3.32 encode_p95_ms=3.46 elapsed=10.1
+[INFO] [1797318439.606702025] [strawberry_udp_sender]: active=True captured=582 frames=582 bytes=29508838 encode_mean_ms=3.33 encode_p95_ms=3.47 elapsed=20.0
+[INFO] [1797318449.611703673] [strawberry_udp_sender]: active=True captured=882 frames=882 bytes=44690269 encode_mean_ms=3.34 encode_p95_ms=3.47 elapsed=30.0
+[INFO] [1797318459.616165537] [strawberry_udp_sender]: active=True captured=1182 frames=1182 bytes=59867886 encode_mean_ms=3.34 encode_p95_ms=3.47 elapsed=40.0
+[INFO] [1797318469.620769101] [strawberry_udp_sender]: active=True captured=1482 frames=1482 bytes=75061264 encode_mean_ms=3.34 encode_p95_ms=3.47 elapsed=50.0
+[INFO] [1797318479.625277810] [strawberry_udp_sender]: active=True captured=1782 frames=1782 bytes=93189348 encode_mean_ms=3.35 encode_p95_ms=3.50 elapsed=60.1
+[INFO] [1797318489.634592682] [strawberry_udp_sender]: active=True captured=2082 frames=2082 bytes=113866311 encode_mean_ms=3.38 encode_p95_ms=3.65 elapsed=70.1
+[INFO] [1797318499.639346963] [strawberry_udp_sender]: active=True captured=2382 frames=2382 bytes=130754649 encode_mean_ms=3.38 encode_p95_ms=3.65 elapsed=80.1
+[INFO] [1797318509.644179891] [strawberry_udp_sender]: active=True captured=2682 frames=2682 bytes=147697925 encode_mean_ms=3.38 encode_p95_ms=3.64 elapsed=90.1
+[INFO] [1797318519.616425016] [strawberry_udp_sender]: active=True captured=2981 frames=2981 bytes=164904488 encode_mean_ms=3.39 encode_p95_ms=3.65 elapsed=100.0
+[INFO] [1797318529.620487313] [strawberry_udp_sender]: active=True captured=3281 frames=3281 bytes=181809086 encode_mean_ms=3.40 encode_p95_ms=3.66 elapsed=110.0
+[INFO] [1797318539.624783464] [strawberry_udp_sender]: active=True captured=3581 frames=3581 bytes=197537504 encode_mean_ms=3.39 encode_p95_ms=3.63 elapsed=120.1

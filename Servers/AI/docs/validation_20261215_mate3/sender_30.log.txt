@@ -1,0 +1,48 @@
+[INFO] [1797318092.922792469] [strawberry_udp_sender]: active=True captured=283 frames=283 bytes=13322196 encode_mean_ms=3.33 encode_p95_ms=3.43 elapsed=10.1
+[INFO] [1797318102.873893784] [strawberry_udp_sender]: active=True captured=582 frames=582 bytes=27430972 encode_mean_ms=3.33 encode_p95_ms=3.43 elapsed=20.0
+[INFO] [1797318112.910425014] [strawberry_udp_sender]: active=True captured=882 frames=882 bytes=41634243 encode_mean_ms=3.32 encode_p95_ms=3.42 elapsed=30.1
+Traceback (most recent call last):
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 60, in main
+    try:rclpy.spin(node)
+        ^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 247, in spin
+    executor.spin_once()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 926, in spin_once
+    self._spin_once_impl(timeout_sec)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 916, in _spin_once_impl
+    handler()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/task.py", line 270, in __call__
+    self._execute_coroutine_step(self._handler)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/task.py", line 286, in _execute_coroutine_step
+    result = coro.send(None)
+             ^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 592, in handler
+    await call_coroutine()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 454, in _execute
+    await await_or_execute(tmr.callback)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/executors.py", line 115, in await_or_execute
+    return callback(*args)
+           ^^^^^^^^^^^^^^^
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 40, in tick
+    ok,img=self.cap.read();capture=self.get_clock().now().nanoseconds / 1e9
+           ^^^^^^^^^^^^^^^
+KeyboardInterrupt
+
+During handling of the above exception, another exception occurred:
+
+Traceback (most recent call last):
+  File "<frozen runpy>", line 198, in _run_module_as_main
+  File "<frozen runpy>", line 88, in _run_code
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 62, in <module>
+    if __name__=='__main__':main()
+                            ^^^^^^
+  File "/tmp/farmmate_camera_trial_b4ad514/strawberry_transport/sender.py", line 61, in main
+    finally:node.destroy_node();rclpy.shutdown()
+                                ^^^^^^^^^^^^^^^^
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/__init__.py", line 134, in shutdown
+    _shutdown(context=context)
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/utilities.py", line 82, in shutdown
+    context.shutdown()
+  File "/opt/ros/jazzy/lib/python3.12/site-packages/rclpy/context.py", line 129, in shutdown
+    self.__context.shutdown()
+rclpy._rclpy_pybind11.RCLError: failed to shutdown: rcl_shutdown already called on the given context, at ./src/rcl/init.c:333
