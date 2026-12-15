@@ -211,12 +211,19 @@ def send_home(ns, x, y, yaw):
     m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
     for i in (0, 7, 35):
         m.pose.covariance[i] = 0.01
-    t_end = time.time() + 1.5
-    while time.time() < t_end:              # 구독이 붙을 시간 + 3번
+    # 12-15 mate2: 1.5초 안에 AMCL 과 연결이 안 돼 '보냄' 인데 AMCL 은 못 받음 (Please set the initial pose 계속)
+    #   → AMCL 구독이 붙을 때까지 최대 10초 기다린 뒤 0.5초 간격 3번
+    t0 = time.time()
+    while pub.get_subscription_count() == 0 and time.time() - t0 < 10.0:
+        rclpy.spin_once(node, timeout_sec=0.2)
+    if pub.get_subscription_count() == 0:
+        print(f'/{ns}/initialpose 를 받는 노드(AMCL)가 10초 동안 안 보임 — Nav2 가 떠 있는지, 도메인이 같은지 확인')
+    for _ in range(3):
         m.header.stamp = node.get_clock().now().to_msg()
         pub.publish(m)
         rclpy.spin_once(node, timeout_sec=0.5)
-    print('보냄. RViz 에서 라이다 점이 벽에 겹치는지 보세요 (어긋나면 pose_set.py --ns ... --nudge)')
+    print(f'보냄 (AMCL 연결 {pub.get_subscription_count()}개, {time.time() - t0:.1f}s). '
+          'RViz 에서 라이다 점이 벽에 겹치는지 보세요 (어긋나면 pose_set.py --ns ... --nudge)')
     node.destroy_node()
     rclpy.shutdown()
 

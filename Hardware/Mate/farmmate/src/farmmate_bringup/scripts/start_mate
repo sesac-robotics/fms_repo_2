@@ -9,7 +9,7 @@
 #
 # 로봇마다 다른 값 = 환경 변수 (start.sh 가 mate.env 에서 읽어 넘김):
 #   MATE_NS=mate1  ROS_DOMAIN_ID=11  ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
-#   (선택) MAP=25cm_new_pinky_1cm_5     이미지 안 지도 이름, 또는 .yaml 전체 경로
+#   MAP=/경로/map_farm_1cm.yaml        지도 (start.sh 가 config/maps 이름을 전체 경로로 바꿔 줌)
 #   (선택) NAV2_PARAMS=/경로/설정.yaml   없으면 Pinky 원본 pinky_navigation/params/nav2_params.yaml (설치된 것)
 #   (선택) PARTS=bringup,nav2,report   켤 것만 (기본 셋 다)
 #   (선택) START_POSE="x y yaw"        켤 때 로봇이 있는 자리 (지도 m, rad). 주면 RViz 로 위치 찍을 필요 없음 (예: 충전 자리)

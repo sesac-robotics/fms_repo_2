@@ -1,19 +1,44 @@
 #!/bin/bash
 # FarmMate 관제 PC 켜기: 실제 로봇 ──(ROS2)── FM 서버(8100) ── Web 서버(8000) ── 브라우저.   끄기: Ctrl+C
-#
-#   ROS_DOMAIN_ID=10 ROBOTS=1,3 Deploy/start.sh       켠 로봇 번호 (여러 대는 쉼표)
-#   WEB_HOST=127.0.0.1 ...                            이 PC 에서만 열기 (기본: 같은 와이파이의 다른 PC · 휴대폰에서도 http://<이 PC IP>:8000)
-#   FMS_NAME=farm2 ...                                이름 주소를 바꿈 (기본: 켜져 있는 동안 http://farmmate.local:8000 로도 접속, mDNS)
-#   MAP_DIR=<지도 폴더> ...                           다른 지도로 (그 폴더의 course_graph.json · farm_data.js · 지도 그림). 기본: Shared/Config/farm_map
-#   RUN_MODE=docker ...                               ROS 2 Jazzy 가 깔린 PC 에서도 Docker 로 (기본: 깔려 있으면 바로, 없으면 Docker)
-#
-# 로봇에서 start.sh 가 먼저 켜져 있어야 한다. 도메인은 로봇 mate.env 의 ROS_DOMAIN_ID 와 같은 번호.
+# 실제 로봇과 시험 (관제 켜기), 최대 4대. 지도 = Servers/FM/map (확정 맵 map_farm_1cm, 로봇 지도와 같은 파일 → 좌표 변환 없음).
+# 도메인 = 터미널의 ROS_DOMAIN_ID 그대로 (없으면 10). 로봇들을 집 충전소에 붙여 놓고 먼저 켠 뒤, 레포 맨 위에서:
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2         mate1 · mate2 와
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 4 5         mate4 · mate5 와
+#   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 4 5:C2      집 충전소를 바꿀 때 (번호:충전소)
+#   Servers/FM/fms.sh 4 5 fake                     로봇 없이 시험용 로봇과 (개발 폴더에서만, 도메인 77)
+# 집 충전소 기본: 아래 HOME_OF 표, 없으면 로봇 N = CN.  켤 때 집 50 cm 안에 있는 로봇에게 충전소 위치를 알려 줌 (FM_MA_START=0 으로 끔)
+# 바꾸기:  FM_PLANNER=reserve (MAPF 끄기) · MAP_DIR=Shared/Config/다른지도 · AI_URL=http://…:8200 (기본 192.168.15.114) · AI_URL= (AI 없이)
+declare -A HOME_OF=([5]=C1)                         # 12-11: mate5 는 C1
+CLEAN=""; trap 'eval "$CLEAN"' EXIT                # 끌 때 정리할 것 (시험용 로봇 · 이름 주소)
+cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
+IDS=(); PAIRS=(); FAKE=0
+for a in "$@"; do
+  if [ "$a" = fake ]; then FAKE=1; continue; fi
+  [[ "$a" =~ ^([1-9])(:(C[1-4]))?$ ]] || { echo "사용: $0 <로봇 번호> … [fake]   (예: $0 4 5,  $0 4 5:C1)"; exit 1; }
+  n=${BASH_REMATCH[1]}; h=${BASH_REMATCH[3]:-${HOME_OF[$n]:-C$n}}
+  [[ "$h" =~ ^C[1-4]$ ]] || { echo "mate$n 의 집 충전소를 정해 주세요: $0 … $n:C1"; exit 1; }
+  IDS+=("$n"); PAIRS+=("$n:$h")
+done
+[ ${#IDS[@]} -ge 1 ] && [ ${#IDS[@]} -le 4 ] || { echo "사용: $0 <로봇 번호> … (1 ~ 4대, 예: $0 4 5)"; exit 1; }
+[ "$(printf '%s\n' "${IDS[@]}" | sort -u | wc -l)" = ${#IDS[@]} ] || { echo "같은 로봇 번호가 두 번"; exit 1; }
+[ "$(printf '%s\n' "${PAIRS[@]#*:}" | sort -u | wc -l)" = ${#IDS[@]} ] || { echo "집 충전소가 겹침: ${PAIRS[*]}"; exit 1; }
+export MAP_DIR="${MAP_DIR:-Servers/FM/map}" ROBOTS="$(IFS=,; echo "${IDS[*]}")" HOMES="$(IFS=,; echo "${PAIRS[*]}")" \
+       ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" FM_PLANNER="${FM_PLANNER:-mapf}" FM_HOME_ANY="${FM_HOME_ANY:-1}" FM_MA_START="${FM_MA_START:-1}" \
+       AI_URL="${AI_URL-http://192.168.15.114:8200}"
+if [ $FAKE = 1 ]; then
+  [ -x Servers/FM/check/fake_mate.sh ] || { echo "fake: 시험용 로봇 도구(Servers/FM/check/)가 이 폴더에 없습니다 (개발 폴더에만 있음)"; exit 1; }
+  export ROS_DOMAIN_ID="${FAKE_DOMAIN:-77}"
+  for hh in "${PAIRS[@]}"; do START="${hh#*:}" Servers/FM/check/fake_mate.sh "${hh%%:*}" "$MAP_DIR" & done
+  CLEAN+="kill \$(jobs -p) 2>/dev/null; for n in ${IDS[*]}; do docker rm -f ${FMS_NAME:+$FMS_NAME-}fake_mate\$n >/dev/null 2>&1; done; "
+fi
+echo "로봇 mate{$ROBOTS} · 집 $HOMES · 도메인 $ROS_DOMAIN_ID · 지도 $MAP_DIR · 교통 $FM_PLANNER · AI ${AI_URL:-없음}"
+# 그 밖에:  WEB_HOST=127.0.0.1 (이 PC 에서만) · FMS_NAME=farm2 (이름 주소 http://farm2.local:8000) · RUN_MODE=docker (Jazzy 가 있어도 Docker 로)
+#          WEB_PORT · FM_PORT (기본 8000 · 8100) · 시험 스위치 FM_SKIP_CORNER=0 · FM_DOCK_SIDE=0 · FM_LOOKAHEAD=3
 # 화면  작업자 http://<이 PC IP>:8000   관리자 http://<이 PC IP>:8000/index.html?server=1#admin   (이 PC 에서는 localhost 도 됨)
 # 처음 켤 때 파이썬 환경(.venv)을 저장소 맨 위에 알아서 만든다 (약 30초).  Jazzy 가 없는 PC 는 먼저 한 번: docker build -t fms-jazzy Deploy/docker
-WS="$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)"     # 저장소 맨 위
-RUN="$WS/Deploy/run"                                          # 계정 DB · 기록 (git 에 안 올림)
+WS="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"     # 저장소 맨 위
+RUN="$WS/Servers/FM/run"                                          # 계정 DB · 기록 (git 에 안 올림)
 VENV="${VENV:-$WS/.venv}"
-[[ "${ROBOTS:-}" =~ ^[1-4](,[1-4])*$ ]] || { echo "켠 로봇 번호를 주세요: ROS_DOMAIN_ID=10 ROBOTS=1 $0   (여러 대: ROBOTS=1,3)"; exit 1; }
 # 처음 한 번: 파이썬 환경 (.venv) — FM · Web 서버가 쓰는 4개 (fastapi · uvicorn · httpx · scipy)
 if [ ! -x "$VENV/bin/python" ]; then
   VENV="$WS/.venv"; echo "[처음 한 번] 파이썬 환경 만들기: $VENV"
@@ -31,11 +56,11 @@ for p in "${WEB_PORT:-8000}" "${FM_PORT:-8100}"; do ss -ltn 2>/dev/null | grep -
 mkdir -p "$RUN"
 
 # 서버들이 읽는 값
-export ROBOTS FM_PORT="${FM_PORT:-8100}" WEB_PORT="${WEB_PORT:-8000}" WEB_HOST="${WEB_HOST:-0.0.0.0}" ADMIN_KEY="${ADMIN_KEY:-farm-2026}" \
-       WEB_DB="$RUN/web.db" TRACE="$RUN/trace_$(date +%m%d_%H%M%S).jsonl" VENV PYTHONDONTWRITEBYTECODE=1 \
+export ROBOTS HOMES FM_MA_START FM_PORT="${FM_PORT:-8100}" WEB_PORT="${WEB_PORT:-8000}" WEB_HOST="${WEB_HOST:-0.0.0.0}" ADMIN_KEY="${ADMIN_KEY:-farm-2026}" \
+       WEB_DB="$RUN/web.db" FM_TASK_FILE="${FM_TASK_FILE:-$RUN/last_task_id}" TRACE="$RUN/trace_$(date +%m%d_%H%M%S).jsonl" VENV PYTHONDONTWRITEBYTECODE=1 \
        ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}"
 MAPS=()
-MAP_DIR="${MAP_DIR:-$WS/Shared/Config/farm_map}"               # 기본 = farm_map 지도 (레포 안)
+MAP_DIR="${MAP_DIR:-$WS/Servers/FM/map}"                       # 기본 = 관제 지도 (확정 맵 map_farm_1cm · C1 ~ C4 · 선반 1-1 ~ 4-4)
 if [ -n "${MAP_DIR:-}" ]; then
   MAP_DIR="$(readlink -f "$MAP_DIR")"
   [ -f "$MAP_DIR/course_graph.json" ] && [ -f "$MAP_DIR/farm_data.js" ] || { echo "MAP_DIR 에 course_graph.json · farm_data.js 가 없습니다: $MAP_DIR"; exit 1; }
@@ -50,7 +75,7 @@ if [ "$WEB_HOST" = 0.0.0.0 ] && command -v avahi-publish >/dev/null 2>&1; then
     echo "!! $NAME 를 이미 다른 PC 가 쓰는 중 ($(avahi-resolve -4 -n "$NAME" | cut -f2)) → 관제가 두 개 켜진 건 아닌지 확인. 이 PC 는 IP 로만 접속"
   elif [ -n "$IP" ]; then
     avahi-publish -a -R "$NAME" "$IP" >/dev/null 2>&1 & PUB=$!; MDNS="$NAME"
-    trap 'kill $PUB 2>/dev/null' EXIT
+    CLEAN+="kill $PUB 2>/dev/null; "
   fi
 fi
 
@@ -77,6 +102,7 @@ fi
 echo "(ROS 2 Jazzy 가 없는 PC → Docker 이미지 ${SF_IMAGE:-fms-jazzy} 로)"
 TTY=(); [ -t 0 ] && TTY=(-it)
 docker run --rm --init "${TTY[@]}" --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE \
-  -e ROBOTS -e FM_PLANNER -e FM_NAV -e FM_PORT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e TRACE -e VENV \
+  -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_SKIP_CORNER -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_HOME_ANY -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_TASK_FILE -e TRACE -e VENV \
+  -e STRAWBERRY_AI_URL -e STRAWBERRY_RELAY_BIND -e STRAWBERRY_RELAY_PORT -e STRAWBERRY_AI_HOST -e STRAWBERRY_AI_PORT \
   -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
   -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"

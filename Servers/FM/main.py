@@ -1,4 +1,4 @@
-"""FM 서버 켜기. 보통은 Deploy/start.sh 가 켠다. 환경 변수는 README.md"""
+"""FM 서버 켜기. 보통은 Servers/FM/fms.sh 가 켠다. 환경 변수는 README.md"""
 from __future__ import annotations
 
 import os
@@ -15,8 +15,8 @@ from api import make_app
 from camera import Cameras
 from manager import Manager
 from ros_driver import RosDriver
-from trace_log import Trace
 from strawberry_service import StrawberryService
+from trace_log import Trace
 
 DT = 0.1
 
@@ -48,8 +48,14 @@ def main():
     url = os.environ.get("AI_URL")                         # AR · AT · AN, 없으면 AI 없이
     ai = AiClient(url, cams, float(os.environ.get("AI_TIMEOUT", 1.0))) if url else None
     strawberry = None
-    if os.environ.get('STRAWBERRY_AI_URL'):
-        strawberry = StrawberryService(os.environ['STRAWBERRY_AI_URL'], os.environ.get('STRAWBERRY_RELAY_BIND','0.0.0.0'), int(os.environ.get('STRAWBERRY_RELAY_PORT','5100')), os.environ.get('STRAWBERRY_AI_HOST','127.0.0.1'), int(os.environ.get('STRAWBERRY_AI_PORT','5101')))
+    if strawberry_url := os.environ.get("STRAWBERRY_AI_URL"):
+        strawberry = StrawberryService(
+            strawberry_url,
+            os.environ.get("STRAWBERRY_RELAY_BIND", "0.0.0.0"),
+            int(os.environ.get("STRAWBERRY_RELAY_PORT", "5100")),
+            os.environ.get("STRAWBERRY_AI_HOST", "127.0.0.1"),
+            int(os.environ.get("STRAWBERRY_AI_PORT", "5101")),
+        )
         strawberry.start()
     m = Manager(g, data, driver, robots, ai=ai)
     if ai:
@@ -71,7 +77,7 @@ def main():
 
     threading.Thread(target=loop, daemon=True).start()
     try:
-        uvicorn.run(make_app(m, data, cams, ai, strawberry), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
+        uvicorn.run(make_app(m, data, cams, ai, strawberry=strawberry), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
     finally:
         driver.stop()
 

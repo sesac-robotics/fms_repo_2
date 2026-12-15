@@ -62,6 +62,8 @@ def _load_base_offset():
 
 
 MA_START = os.environ.get("FM_MA_START") == "1"     # 켤 때 집 충전소 근처에 있는 로봇에게 충전소 위치를 다시 알려 줌
+MA_OK = 0.10                                        # READY 때 로봇이 집에서 이 거리(m) 안을 이미 알고 있으면 MA 안 보냄 (12-14)
+MA_GAP = 10.0                                       # READY 로 MA 를 보낸 뒤 이 시간(s) 안의 READY 는 무시 (12-14)
 MA_NEAR = 0.5                                       # (FM_MA_START) 집 충전소에서 이 거리(m) 안이면 충전소에 있는 것으로 봄
 BASE_OFFSET = _load_base_offset()   # 로봇 ROS 위치(base_link) − 몸 가운데, 바라보는 쪽 (m). 그래프 파일의 base_offset_m (final_map 0.065)
 
@@ -69,6 +71,8 @@ BASE_OFFSET = _load_base_offset()   # 로봇 ROS 위치(base_link) − 몸 가�
 def _load_tf():
     """로봇마다 지도가 다를 때: 관제 좌표(그래프) → 그 로봇 SLAM 지도 좌표 변환 (Tools/robot_fit.py 가 만든 robot_tf.json).
     파일이 없거나 그 로봇 칸이 없으면 바꾸지 않는다 (로봇과 관제가 같은 지도)."""
+    if os.environ.get("FM_ROBOT_TF") == "none":                   # 시뮬 · 시험용 로봇: 도면 좌표 그대로 (12-14)
+        return {}
     path = os.environ.get("FM_ROBOT_TF") or os.path.join(os.path.dirname(os.environ.get("FM_GRAPH", "")), "robot_tf.json")
     try:
         return {k: v for k, v in json.load(open(path)).items() if not k.startswith("_")}
@@ -146,11 +150,26 @@ class RosDriver(Node):
         latched = QoSProfile(depth=1, reliability=ReliabilityPolicy.RELIABLE, durability=DurabilityPolicy.TRANSIENT_LOCAL)
         self.viz_graph = self.create_publisher(MarkerArray, "/fm/graph", latched)
         self.viz_mapf = self.create_publisher(MarkerArray, "/fm/mapf", latched)
+        self.viz_res = self.create_publisher(MarkerArray, "/fm/reserve", 5)   # 노드 예약 · 남은 경로 · 기다림 (0.5 초마다, 12-15)
         import mapf_viz
         self.viz_graph.publish(mapf_viz.to_msg(mapf_viz.graph_markers(g), self.get_clock().now().to_msg()))
 
     def bind(self, manager):
         self.m = manager
+
+    def _show_reserve(self):
+        """RViz /fm/reserve: 로봇이 잡은 노드 (로봇 색 원판) · 남은 경로 (선) · 기다리는 노드 (빨간 고리 + 'wait')"""
+        import mapf_viz
+        m = getattr(self, "m", None)
+        if m is None:
+            return
+        try:
+            with m.lock:
+                held = dict(m.tm.node_holder)
+                robots = [(r.id, r.x, r.y, r.localized, [n for n in r.path[1:]] if r.goal else [], r.wait.want if r.wait else None) for r in m.robots.values()]
+            self.viz_res.publish(mapf_viz.to_msg(mapf_viz.reserve_markers(self.g, held, robots), self.get_clock().now().to_msg()))
+        except Exception as e:                          # 그림 때문에 관제가 멈추면 안 됨
+            self.get_logger().warn(f"예약 마커 못 보냄: {e}", throttle_duration_sec=30)
 
     # ---------- Manager 가 부르는 것 (줄에 넣기만) ----------
     def show_mapf(self, trace):
@@ -188,6 +207,7 @@ class RosDriver(Node):
     # ---------- ROS ----------
     def start(self):
         self.create_timer(0.05, self._work)
+        self.create_timer(0.5, self._show_reserve)
         self._ex = SingleThreadedExecutor()
         self._ex.add_node(self)
         self._th = threading.Thread(target=self._ex.spin, daemon=True)
@@ -221,6 +241,11 @@ class RosDriver(Node):
             if time.monotonic() - b.ma_at >= 3.0:
                 b.ma_at = time.monotonic()
                 self.q.put(("initial", b.id, None, "로봇이 위치를 못 잡음 (0, 0)", b.pose))
+        if MA_START and not m.localized and b.pose is None and time.monotonic() - b.ma_at >= 5.0:
+            # 12-14 mate2: 켠 뒤 위치를 아예 못 잡고 localized=False 로만 옴 (START_POSE 가 안 들어감) → 집 충전소 위치를 5초마다 알려 줌
+            # 한 번도 위치를 잡은 적 없는 로봇만 (관제 켤 때 로봇은 집 충전소에 있다는 약속, FM_MA_START)
+            b.ma_at = time.monotonic()
+            self.q.put(("initial", b.id, None, "로봇이 위치를 못 잡음 (localized 아님)", None))
         if MA_START and b.ma_start < 2 and m.localized and time.monotonic() - b.ma_at >= 3.0:
             # FM 켤 때 로봇이 집 충전소 근처(MA_NEAR 안)라고 알려 오면, 충전소 위치를 한 번 더 알려 준다
             # (12-11: 손으로 옮긴 로봇이 예전 AMCL 위치를 조금 틀리게 들고 있어 DOCK_OUT 실패). 처음 것이 연결 전에 사라질 수 있어 3초 뒤 한 번 더
@@ -248,11 +273,18 @@ class RosDriver(Node):
         self.m.on_robot_event(b.id, name, m.battery)
         if m.event == RobotEvent.READY:
             n = self.g.nodes[b.home]
-            if b.pose and math.hypot(b.pose[0] - n.x, b.pose[1] - n.y) > 0.3:
+            d = math.hypot(b.pose[0] - n.x, b.pose[1] - n.y) if b.pose else None
+            if d is not None and d <= MA_OK:
+                # 12-14: 이미 집 위치를 잘 알고 있음 → 다시 보내지 않음 (MA → 로봇 READY → MA … 반복으로 위치가 왔다갔다)
+                return
+            if time.monotonic() - b.ma_at < MA_GAP:
+                return                                          # 방금 보냈음 → 반복 막기
+            if b.pose and d > 0.3:
                 # 이미 지도에서 위치를 잡았고 충전소가 아닌 곳에 있음 → 충전소 좌표로 덮어쓰지 않는다 (12-09: 덮어써서 로봇이 충전소에 있다고 착각)
                 self.m.robot_sent(b.id, "MA_SKIP", {"x": round(b.pose[0], 3), "y": round(b.pose[1], 3), "home": b.home})
             else:
-                self._initial(b, "로봇 READY" + (" · 위치 없음" if not b.pose else f" · 집에서 {math.hypot(b.pose[0] - n.x, b.pose[1] - n.y):.2f} m"), b.pose)
+                b.ma_at = time.monotonic()
+                self._initial(b, "로봇 READY" + (" · 위치 없음" if not b.pose else f" · 집에서 {d:.2f} m"), b.pose)
 
     def _work(self):
         while not self.q.empty():
@@ -268,7 +300,7 @@ class RosDriver(Node):
     def _initial(self, b, why="", was=None):
         n = self.g.nodes[b.home]
         m = PoseWithCovarianceStamped()
-        m.header.frame_id, m.header.stamp = "map", self.get_clock().now().to_msg()
+        m.header.frame_id = "map"                       # stamp 0 = 로봇의 최신 TF 로 (12-14 mate2: PC 시계가 로봇보다 빨라 AMCL 이 "extrapolation into the future" 로 버림)
         hy = self.home_yaw.get(b.home, -math.pi / 2)
         bx, by = n.x + BASE_OFFSET * math.cos(hy), n.y + BASE_OFFSET * math.sin(hy)   # 칸 노드 = 몸 가운데 → ROS 위치(base_link)는 바라보는 쪽으로 6.5 cm 앞 (12-11)
         x, y, yaw = b.to_robot(bx, by, hy)                                             # 충전소 → 로봇 지도 좌표

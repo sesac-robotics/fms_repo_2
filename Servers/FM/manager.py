@@ -20,7 +20,9 @@ ARRIVE_R = 0.15       # Nav2 성공이어도 노드에서 이보다 멀면 도�
 MOVED_R = 0.30        # (FM_HOME_ANY) 쉬는 로봇이 지금 노드에서 이만큼 벗어나면 가장 가까운 노드로 다시 잡음
 HOME_R = 0.20         # 켤 때 충전소에서 이 거리(m) 안이어야 준비됨
 HOME_ANY = os.environ.get("FM_HOME_ANY") == "1"   # 시험용: 충전소가 아니어도 준비됨. 충전소에서 멀면 지금 자리에서 가장 가까운 노드에서 시작 (12-09)
-LOOKAHEAD = 2         # 한 번에 예약 · 주행할 노드 수
+LOOKAHEAD = int(os.environ.get("FM_LOOKAHEAD", "2"))   # 한 번에 예약 · 주행할 노드 수
+DOCK_SIDE = os.environ.get("FM_DOCK_SIDE", "1") != "0"   # 통로 규칙 2 (도킹 방향: 옆 칸 로봇 반대쪽에서 들어옴, aisle.entry_bans). 0 = 끔 (12-15 실험)
+SLOW_NEAR_DOCK = os.environ.get("FM_SLOW_NEAR_DOCK", "0") == "1"   # 1 = 예전처럼 칸 5 노드 앞부터 다 서서 다음 명령 (12-15 전)
 OFFLINE_S = 3.0       # MB · MP 가 이 시간 넘게 없으면 끊김
 RETRY_S = 2.0         # 실패한 구간을 다시 보내기까지
 RETRY_MAX = int(os.environ.get("FM_RETRY_MAX", "0"))   # 연속 실패 뒤 다시 보내는 횟수, 넘으면 멈추고 관리자 알림. 0 = 제한 없음 (12-11 사용자: 제한 풀기, 기본 0)
@@ -45,9 +47,14 @@ YIELD_R = 0.9        # (비전 구역) 운반 로봇이 추종 로봇에 이만�
 LANE_R = 0.20        # 길에서 이 거리 안에 있으면 '길 위'
 PASSED_R = 0.45      # 운반 로봇이 추종 로봇을 지나 이만큼 멀어지면 (두 로봇 길이 반씩 + 여유) (그리고 추종 로봇이 남은 길 위에 없으면) 다시 따라가게 한다
 STOP_AT = {n for n in os.environ.get("FM_STOP_AT", "EB").split(",") if n}   # 좁은 모퉁이: 지나가지 않고 여기서 섰다가 꺾는다 (12-11: 로봇이 15 cm 앞에서 '지남' 처리하고 질러가다 EB 옆 블록 모서리에 낌)
+# 12-14 실물 mate1: T1 → TM → M1 을 이어서 받고 TM 앞에서 질러 들어가다 가운데 통로(폭 17 cm) 입구에 비스듬히(-41°) 걸려 Nav2 ABORTED 반복 → TM · MB 추가
+STOP_AT |= {"TM", "MB"} if "FM_STOP_AT" not in os.environ else set()
 LINK_CMD = os.environ.get("FM_LINK", "cmd") == "cmd"   # 로봇이 주행 · 도킹을 함 → 마지막 구간에 접근 노드 + 칸을 한 명령으로 (12-09)
 PLANNER = os.environ.get("FM_PLANNER", "mapf")   # mapf = CBS 로 통과 순서까지 (기본) · reserve = 노드 예약만
 GOING = ("TO_STOP", "TO_POINT", "TO_CALL", "DOCKING", "TO_CHARGER")
+# 우선순위 (12-14 사용자: 통일) — ① 이미 잡은 노드는 뺏지 않음 ② 작업 종류 ③ 먼저 온 작업 ④ (같은 노드 기다림) 먼저 기다린 로봇
+PRIO_RANK = {"follow": 0, "load": 1, "patrol": 2}     # 작업 없음(복귀 · 대기) = 3
+PRIO_W = {0: 3.0, 1: 2.0, 2: 1.0, 3: 0.5}               # CBS 비용 무게 (mapf.Agent.w)
 MOVING = {"load": "TO_STOP", "patrol": "TO_POINT", "follow": "TO_CALL"}
 
 
@@ -858,7 +865,8 @@ class Manager:
                 return
             # 도킹이 끼면(지금 도킹 중 · 다음 명령에 칸) 앞 명령이 끝날 때(ARRIVED · DONE · FAILED)까지 기다린다
             # (12-11 14:37: 이동 중에 DOCK_IN 을 보내 Nav2 ABORTED). 이동 → 이동은 앞 구간을 지나면(위치) 바로 이어서 → 노드마다 서지 않고 부드럽게
-            nxt = r.path[:LOOKAHEAD + 3]
+            # 12-15: 다음 '명령'에 칸이 들어갈 때만 기다림 (전에는 5 노드 앞까지 봐서 창고 안에서는 노드 2개마다 섰다 감)
+            nxt = r.path[:LOOKAHEAD + (3 if SLOW_NEAR_DOCK else 2)]
             if r.docking or any(self.g.is_dock_edge(a, b) for a, b in zip(nxt, nxt[1:])):
                 return
             if r.node in STOP_AT:
@@ -947,7 +955,7 @@ class Manager:
                 pre = list(r.segment) + [r.docking[1]]
             else:
                 pre = list(r.segment) or ([r.path[1]] if r.docking and len(r.path) > 1 else [])
-            agents.append(Agent(r.id, r.node, r.goal, pre, ban=frozenset(self._bans(r))))
+            agents.append(Agent(r.id, r.node, r.goal, pre, ban=frozenset(self._bans(r)), w=PRIO_W[self._prio(r)[0]]))
         agents += [Agent(r.id, r.node, r.node, fixed=True) for r in still]
         if all(a.fixed for a in agents):                # 가는 로봇이 모두 예약 방식 (목적지에 다른 로봇)
             self.plan, self.plan_idx = None, {}
@@ -987,16 +995,21 @@ class Manager:
         return w
 
     def _queued(self, r, node):
-        """먼저 기다린 로봇이 먼저: 나보다 먼저 이 노드를 기다린 로봇이 있으면 새치기하지 않는다 (나 때문에 기다리거나 양보 중인 로봇은 빼고)."""
+        """같은 노드를 기다리는 로봇이 있으면 우선순위(작업 종류 → 먼저 온 작업)가 높은 로봇이 먼저, 같으면 먼저 기다린 로봇이 먼저
+        (나 때문에 기다리거나 양보 중인 로봇은 빼고). 이미 잡힌 노드는 tm.request 가 막음 (뺏지 않음)."""
+        mine = self._prio(r)
         for o in self.robots.values():
             if o is not r and o.wait and o.wait.want == node and o.wait.blocker != r.id and self._ready(o) \
                     and o.id not in self.tm.yield_to \
-                    and (r.wait is None or o.wait_since < r.wait_since):
+                    and (self._prio(o)[:2] < mine[:2] or self._prio(o)[:2] == mine[:2] and (r.wait is None or o.wait_since < r.wait_since)):
                 return Waiting(r.id, node, o.id)
         return None
 
     def _prio(self, r):
-        return (0, r.task.id) if r.task else (9, r.id)          # 먼저 온 작업이 먼저 (작업 없는 로봇은 맨 뒤)
+        """우선순위 키 (작을수록 먼저): (작업 종류, 작업 번호, 로봇 번호). 할당 · 예약 순서 · CBS 무게 · 같은 노드 기다림 · 교착 모두 이것"""
+        if r.task:
+            return (PRIO_RANK.get(r.task.type, 2), r.task.id, r.id)
+        return (3, 10 ** 9, r.id)
 
     def _unblock(self):
         """기다리는 로봇들을 푼다: 서로 기다리면(교착) 한 대를 돌리거나 비키게, 서 있는 로봇에 막혔으면 돌아가게."""
@@ -1065,6 +1078,20 @@ class Manager:
             n, x, y, _ = poses[-1]
             pa = self.g.nodes[r.path[i - 1]]
             poses[-1] = (n, x, y, math.atan2(y - pa.y, x - pa.x))
+        if self.g.fit is not None and len(poses) > 1 and os.environ.get("FM_SKIP_CORNER", "1") != "0":   # FM_SKIP_CORNER=0 이면 모퉁이 노드도 다 보냄 (12-15)
+            # 지나가는 모퉁이에서 다음 노드 쪽을 보면 꼬리(바구니)가 벽에 닿는 노드는 로봇에 안 보냄 → Nav2 가 그 앞에서부터 둥글게 꺾음
+            # (12-14 실물 mate2: C2 → CA2 → N3(동쪽 벽 10 cm) 에서 서쪽으로 못 돌아 N3 를 남쪽 보고 지난 뒤 R4 까지 앞뒤로 와리가리)
+            # 관제 그래프 · 예약은 그대로. 로봇이 뒤 노드를 지났다고 하면 node_passed 가 이 노드도 같이 지난 것으로 함
+            keep = []
+            for k, (n, x, y, yaw) in enumerate(poses):
+                j = r.path.index(n) if n in r.path else -1
+                if k + 1 < len(poses) and 0 <= j and j + 1 < len(r.path) and n not in STOP_AT:
+                    q = self.g.nodes[r.path[j + 1]]
+                    if not self.g.fit.fits(x, y, math.atan2(q.y - y, q.x - x)):
+                        self._trace("SKIP_CORNER", robot=r.id, node=n)
+                        continue
+                keep.append((n, x, y, yaw))
+            poses = keep
         self._trace("MN", robot=r.id, no=r.cmd, poses=[[n, round(x, 3), round(y, 3), round(yaw, 3)] for n, x, y, yaw in poses])
         nd = self.g.nodes[r.node]
         self.driver.navigate(r.id, r.cmd, poses, prev=(r.node, nd.x, nd.y))
@@ -1081,6 +1108,10 @@ class Manager:
             pose = self.g.poses(way)
             if r.yaw is not None:                       # 지금 방향 그대로 (12-14 t3: 접근 노드에서 다음 노드 쪽으로 돌다가 바구니가 옆 칸 로봇을 침)
                 pose[0] = (pose[0][0], pose[0][1], r.yaw)
+        elif r.docking[0] == "OUT":
+            # 나와서 설 노드의 방향 = 그다음 갈 노드 쪽 (12-14 실물 mate1: 1-1 에서 나와 남쪽을 보고 서서, 북쪽 G1 으로 못 돌아 Nav2 ABORTED 반복)
+            # 로봇이 이 yaw 를 도킹 노드에 '<칸>@out:<각도>' 로 넘겨야 효과 있음 (로봇 파트 확인 필요)
+            pose = self.g.poses([r.node] + way + r.path[2:3])[1:2]
         else:
             pose = self.g.poses([r.node] + way)[1:]
         self._trace("MK", robot=r.id, no=r.cmd, direction=r.docking[0], slot=r.docking[1], via=list(r.segment))
@@ -1095,6 +1126,8 @@ class Manager:
         return p or self.g.astar(start, r.goal, blocked=blocked)
 
     def _bans(self, r):
+        if not DOCK_SIDE:                               # FM_DOCK_SIDE=0: 옆 칸에 로봇이 있어도 들어오는 방향을 안 정함 (최단 길)
+            return set()
         if not r.goal or r.goal not in self.nbrs:
             return set()
         taken = {n for n, h in self.tm.node_holder.items() if h != r.id}

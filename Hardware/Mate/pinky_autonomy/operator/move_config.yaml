@@ -4,7 +4,8 @@
 
 bays: ../dock/bays_mate2.yaml    # 칸 좌표 (그래프 slot 이름 1-1~4-4). DOCK_IN slot_id 가 여기 이름이면 라이다 도킹, C1~C4 는 아래 충전 칸 후진 도킹
 
-bay_stage: 0.175                 # 칸 입구 → 칸 앞 Nav2 목표 (m) = 35cm 통로 가운데 (12-11 11시: 0.20 → 0.175)
+bay_stage: 0.21                  # 칸 입구 → 칸 앞 Nav2 목표 (m). 12-15: 0.175 → 0.21 (새 칸 위치 · 통로 32 ~ 33cm 에서 제자리 90° 회전에
+                                 #   칸 입구까지 약 18.5cm 필요. 12-14 · 15 실물: 22cm 는 제자리로 돌고 13cm 는 비켜서기 → 4-2 한 번 FAIL)
 #   칸 앞 통로 실측 35cm (사용자 12-11, A·B 둘 다) — 지도는 약 30cm 로 벽이 한쪽 2.5cm 두껍게 그려짐. 지도로 계산 (12-11):
 #   통로를 따라 나란히 선 로봇이 제자리 90° 돌아 바구니를 칸 쪽으로 돌릴 수 있는 곳 = 칸 입구에서 0.18~0.21m (통로 가운데 조금 너머),
 #   그때 벽까지 여유 지도상 2~3cm → 실측 35cm 면 약 2.5cm 더 (통로 가운데 = 입구에서 0.175)
@@ -24,7 +25,7 @@ bay_align: true                  # DOCK_IN: 칸 앞 도착 뒤 통로 방향(가
 #     (launch 의 cdock 노드 = dock.py --target park --topic cdock --pick-lat 9, 정지 거리 charger_stop).
 #     map = 예전 (지도 위 CA 줄을 따라 후진, 깊이 = 칸 노드 + charger_back)
 charger_mode: lidar
-map: mate2_clean.yaml
+map: map_farm_1cm.yaml   # 12-15: FM 확정 지도 (FM map/ 과 같은 파일, 좌표 같음). 예전 mate2_clean.yaml
 charger_turn: {C1: 180}
 
 slots: {}                        # 칸마다 바꿀 것: bay (bays 파일 이름이 slot_id 와 다를 때), stage, out_drive
@@ -48,72 +49,72 @@ dock_timeout: 120
 #   비전 = 베드 옆 줄 안쪽만: 베드 끝에서 15cm 안쪽(x 0.51 · 1.33)부터 F*M 까지 (12-09 run 17: 벽이 끝나는 곳에서 AVOID/PASS 로 틀어짐)
 #   모서리·세로 통로(F1W–F2W–F3W, F1E–F2E–F3E)는 Nav2: 노드 위 제자리 90° 회전은 여유 0cm (지도 벽을 실측만큼 2cm 얇게 해도),
 #     회전 반경 0.18 앞뒤 호(Nav2 Smac Reeds-Shepp 식)로는 모서리 7구간 모두 지나감 (12-11 지도 계산). F1W·F1E·F3W 노드에 서는 자세는 여유 0~1cm → 실물에서 먼저 볼 것
-#   줄 가운데 y (지도): F1 2.545 · F2 2.21 · F3 1.86 (그래프 노드 y 2.53 · 2.17 · 1.85 와 1~4cm)
+#   줄 가운데 y (지도): F1 2.57 · F2 2.22 · F3 1.873 (12-15 새 그래프 F 노드 y 와 같게)
 #   ※ 실물 미시험. 처음엔 한 줄씩 (예: MOVE [F1M] → [F1W]) 확인
-vision_edges:
+vision_edges:                     # 12-15: 고랑 y 를 새 그래프에 맞춤 (F1 2.545→2.57, F2 2.21→2.22, F3 1.86→1.873)
   - from: F1W
     to: F1M
     end_nav: false
     segments:
-      - {type: nav, name: F1 서쪽 입구, x: 0.51, y: 2.545, yaw: 0, timeout: 60}
+      - {type: nav, name: F1 서쪽 입구, x: 0.51, y: 2.57, yaw: 0, timeout: 60}
       - {type: align, name: F1 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F1 동쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F1 동쪽으로, exit: [0.91, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F1M
     to: F1W
     segments:
-      - {type: vision, name: F1 서쪽으로, exit: [0.51, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F1 서쪽으로, exit: [0.51, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F1M
     to: F1E
     segments:
-      - {type: vision, name: F1 동쪽으로, exit: [1.33, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F1 동쪽으로, exit: [1.33, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F1E
     to: F1M
     end_nav: false
     segments:
-      - {type: nav, name: F1 동쪽 입구, x: 1.33, y: 2.545, yaw: 180, timeout: 60}
+      - {type: nav, name: F1 동쪽 입구, x: 1.33, y: 2.57, yaw: 180, timeout: 60}
       - {type: align, name: F1 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F1 서쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F1 서쪽으로, exit: [0.91, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F2W
     to: F2M
     end_nav: false
     segments:
-      - {type: nav, name: F2 서쪽 입구, x: 0.51, y: 2.21, yaw: 0, timeout: 60}
+      - {type: nav, name: F2 서쪽 입구, x: 0.51, y: 2.22, yaw: 0, timeout: 60}
       - {type: align, name: F2 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F2 동쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F2 동쪽으로, exit: [0.91, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F2M
     to: F2W
     segments:
-      - {type: vision, name: F2 서쪽으로, exit: [0.51, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F2 서쪽으로, exit: [0.51, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F2M
     to: F2E
     segments:
-      - {type: vision, name: F2 동쪽으로, exit: [1.33, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F2 동쪽으로, exit: [1.33, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F2E
     to: F2M
     end_nav: false
     segments:
-      - {type: nav, name: F2 동쪽 입구, x: 1.33, y: 2.21, yaw: 180, timeout: 60}
+      - {type: nav, name: F2 동쪽 입구, x: 1.33, y: 2.22, yaw: 180, timeout: 60}
       - {type: align, name: F2 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F2 서쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F2 서쪽으로, exit: [0.91, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F3W
     to: F3M
     end_nav: false
     segments:
-      - {type: nav, name: F3 서쪽 입구, x: 0.51, y: 1.86, yaw: 0, timeout: 60}
+      - {type: nav, name: F3 서쪽 입구, x: 0.51, y: 1.873, yaw: 0, timeout: 60}
       - {type: align, name: F3 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F3 동쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F3 동쪽으로, exit: [0.91, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F3M
     to: F3W
     segments:
-      - {type: vision, name: F3 서쪽으로, exit: [0.51, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F3 서쪽으로, exit: [0.51, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F3M
     to: F3E
     segments:
-      - {type: vision, name: F3 동쪽으로, exit: [1.33, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F3 동쪽으로, exit: [1.33, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
   - from: F3E
     to: F3M
     end_nav: false
     segments:
-      - {type: nav, name: F3 동쪽 입구, x: 1.33, y: 1.86, yaw: 180, timeout: 60}
+      - {type: nav, name: F3 동쪽 입구, x: 1.33, y: 1.873, yaw: 180, timeout: 60}
       - {type: align, name: F3 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+      - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}

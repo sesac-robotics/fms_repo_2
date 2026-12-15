@@ -1,7 +1,7 @@
 #!/bin/bash
 # mateN 켜기: bringup(모터 · 라이다 · 배터리) + Nav2 + 보고 노드, 모두 /mateN 이름표.  끄기: Ctrl+C
 #   ~/mateN/start.sh          주행 (Nav2, 지도 MAP).  끄기: 이 창에서 Ctrl+C, 또는 다른 창에서 ~/mateN/stop.sh
-#   ~/mateN/start.sh slam     지도 만들기 (SLAM). 키보드로 몰고 PC 에서 저장 (pc/slam.sh)
+#   ~/mateN/start.sh slam     지도 만들기 (SLAM). 키보드로 몰고 지도 저장 (map_saver_cli)
 #   START_POSE="0.5 2.3 -1.57" ~/mateN/start.sh   이번만 다른 자리에서 시작 (지도 m, rad)
 # 처음 한 번:  cd ~/mateN && ./build.sh
 # 로봇마다 다른 값은 mate.env 한 파일.  Pinky 원본(~/pinky_pro)은 그대로 쓴다.

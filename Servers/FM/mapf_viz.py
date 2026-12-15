@@ -9,6 +9,7 @@
 """
 from __future__ import annotations
 
+import math
 import re
 
 COLORS = [(0.90, 0.15, 0.12), (0.04, 0.36, 1.0), (0.88, 0.63, 0.0), (0.0, 0.63, 0.35)]   # 로봇 1 ~ 4 (HTML 과 같은 색)
@@ -94,6 +95,73 @@ def stage_markers(g, trace, stage="all"):
     return out
 
 
+def _rounded(pts, r=0.12, n=6):
+    """꺾이는 점마다 반지름 r 정도로 둥글게 (2차 베지어). pts = [(x, y)]"""
+    if len(pts) < 3:
+        return pts
+    out = [pts[0]]
+    for (ax, ay), (bx, by), (cx, cy) in zip(pts, pts[1:], pts[2:]):
+        l1, l2 = math.hypot(bx - ax, by - ay), math.hypot(cx - bx, cy - by)
+        if l1 < 1e-6 or l2 < 1e-6:
+            continue
+        k1, k2 = min(r, l1 / 2) / l1, min(r, l2 / 2) / l2
+        p0 = (bx - (bx - ax) * k1, by - (by - ay) * k1); p2 = (bx + (cx - bx) * k2, by + (cy - by) * k2)
+        for i in range(n + 1):
+            t = i / n
+            out.append(((1 - t) ** 2 * p0[0] + 2 * (1 - t) * t * bx + t * t * p2[0],
+                        (1 - t) ** 2 * p0[1] + 2 * (1 - t) * t * by + t * t * p2[1]))
+    out.append(pts[-1])
+    return out
+
+
+def _chevrons(pts, every=0.25, size=0.035):
+    """선 위에 진행 방향 꺾쇠 (>) 를 every m 마다 → LINE_LIST 점들"""
+    out, acc = [], every / 2
+    for (ax, ay), (bx, by) in zip(pts, pts[1:]):
+        L = math.hypot(bx - ax, by - ay)
+        if L < 1e-6:
+            continue
+        ux, uy = (bx - ax) / L, (by - ay) / L
+        d = acc
+        while d < L:
+            x, y = ax + ux * d, ay + uy * d
+            for sx in (1, -1):
+                out += [(x - ux * size + sx * -uy * size * 0.8, y - uy * size + sx * ux * size * 0.8, 0.03), (x, y, 0.03)]
+            d += every
+        acc = d - L
+    return out
+
+
+def reserve_markers(g, held, robots):
+    """지금 교통 상태 (관제 /fm/reserve)
+    held   = {노드: 로봇}            로봇이 잡은 노드 → 로봇 색 옅은 원판
+    robots = [(id, x, y, localized, 남은 노드들, 기다리는 노드)]
+             → 남은 경로: 모퉁이를 둥글게 한 옅은 띠 + 진행 방향 꺾쇠 + 목적지 고리와 이름
+             → 기다리는 노드: 빨간 공 + 'wait R2'"""
+    out, k = [], 0
+    for n, rid in sorted(held.items()):
+        if n in g.nodes:
+            nd = g.nodes[n]; k += 1
+            out.append({"ns": "held", "id": k, "type": "disc", "scale": 0.11, "color": color(rid, 0.35), "pts": [(nd.x, nd.y, 0.003)]})
+    for rid, x, y, loc, path, want in robots:
+        xy = ([(x, y)] if loc and x is not None else []) + [(g.nodes[n].x, g.nodes[n].y) for n in path if n in g.nodes]
+        if len(xy) > 1:
+            line = _rounded(xy)
+            out.append({"ns": "path_glow", "id": rid, "type": "strip", "scale": 0.05, "color": color(rid, 0.18), "pts": [(a, b, 0.01) for a, b in line]})
+            out.append({"ns": "path", "id": rid, "type": "strip", "scale": 0.014, "color": color(rid, 0.85), "pts": [(a, b, 0.02) for a, b in line]})
+            ch = _chevrons(line)
+            if ch:
+                out.append({"ns": "dir", "id": rid, "type": "lines", "scale": 0.01, "color": color(rid, 0.95), "pts": ch})
+            gx, gy = xy[-1]
+            out.append({"ns": "goal", "id": rid, "type": "disc", "scale": 0.09, "color": color(rid, 0.9), "pts": [(gx, gy, 0.004)]})
+            out.append({"ns": "goal_t", "id": rid, "type": "text", "scale": 0.06, "color": color(rid, 1.0), "pts": [(gx, gy + 0.1, 0.1)], "text": f"R{rid} {path[-1]}"})
+        if want and want in g.nodes:
+            nd = g.nodes[want]
+            out.append({"ns": "wait", "id": rid, "type": "sphere", "scale": 0.06, "color": (0.95, 0.1, 0.1, 0.9), "pts": [(nd.x, nd.y, 0.04)]})
+            out.append({"ns": "wait_t", "id": rid, "type": "text", "scale": 0.05, "color": (1.0, 0.4, 0.4, 1.0), "pts": [(nd.x, nd.y + 0.09, 0.08)], "text": f"wait R{rid}"})
+    return out
+
+
 def to_msg(markers, stamp, frame="map", clear=True):
     """마커 dict → visualization_msgs/MarkerArray"""
     from geometry_msgs.msg import Point
@@ -105,7 +173,7 @@ def to_msg(markers, stamp, frame="map", clear=True):
         d.action = Marker.DELETEALL
         arr.markers.append(d)
     T = {"lines": Marker.LINE_LIST, "strip": Marker.LINE_STRIP, "points": Marker.SPHERE_LIST,
-         "sphere": Marker.SPHERE, "text": Marker.TEXT_VIEW_FACING}
+         "sphere": Marker.SPHERE, "text": Marker.TEXT_VIEW_FACING, "disc": Marker.CYLINDER}
     for m in markers:
         k = Marker()
         k.header.frame_id, k.header.stamp = frame, stamp
@@ -115,12 +183,14 @@ def to_msg(markers, stamp, frame="map", clear=True):
         k.scale.x = k.scale.y = k.scale.z = s
         if m["type"] in ("lines", "strip"):
             k.scale.y = k.scale.z = 0.0
-        k.color = ColorRGBA(r=m["color"][0], g=m["color"][1], b=m["color"][2], a=m["color"][3])
-        if m["type"] in ("sphere", "text"):
+        if m["type"] == "disc":                          # 바닥에 깐 납작한 원판
+            k.scale.z = 0.006
+        k.color = ColorRGBA(r=float(m["color"][0]), g=float(m["color"][1]), b=float(m["color"][2]), a=float(m["color"][3]))   # 정수(1)면 ROS 가 관제를 죽임
+        if m["type"] in ("sphere", "text", "disc"):
             x, y, z = m["pts"][0]
-            k.pose.position.x, k.pose.position.y, k.pose.position.z = x, y, z
+            k.pose.position.x, k.pose.position.y, k.pose.position.z = float(x), float(y), float(z)
             k.text = m.get("text", "")
         else:
-            k.points = [Point(x=x, y=y, z=z) for x, y, z in m["pts"]]
+            k.points = [Point(x=float(x), y=float(y), z=float(z)) for x, y, z in m["pts"]]
         arr.markers.append(k)
     return arr
