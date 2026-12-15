@@ -64,3 +64,15 @@ STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 ## UDP 영상 전송 개발 중
 
 저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0`로 송신기를 실행할 수 있다. 기본 비활성 상태이며 `/<노드명>/enable` SetBool 서비스로 활성화한다. FM에서는 `python -m strawberry_transport.relay --target AI_IP`로 전용 UDP 5100을 수신해 5101로 패킷을 전달한다. 현재 독립 수신기는 `strawberry_transport.receiver.Receiver`이며 AI 추론 워커에 아직 연결되지 않았다. 기존 TCP/MJPEG 실행기는 그대로 유지한다.
+
+## 동적 검사 세션
+
+입력을 지정하지 않고 서버를 시작한 뒤, 예를 들어 다음과 같이 세션을 실행한다.
+
+```bash
+curl -X POST http://127.0.0.1:8200/strawberry/session/start -H 'Content-Type: application/json' -d '{"robot_id":"mate3","task_id":"task-1","input":"/path/to/video.mp4"}'
+curl -X POST http://127.0.0.1:8200/strawberry/session/stop
+curl http://127.0.0.1:8200/strawberry/sessions
+```
+
+종료 요청은 비동기이며 세션 상태가 `COMPLETED`가 된 후 최종 결과를 조회한다. 한 번에 한 세션만 실행한다. 기존 `STRAWBERRY_INPUT` 지정 실행은 이전 방식으로 유지된다.

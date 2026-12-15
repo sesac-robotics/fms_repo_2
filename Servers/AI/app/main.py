@@ -32,7 +32,9 @@ async def lifespan(app: FastAPI):
     python = os.environ.get("STRAWBERRY_PYTHON")
     if not python:
         raise RuntimeError("STRAWBERRY_PYTHON must point to the inference environment Python")
-    engine = EngineProcess([python, str(ROOT / "app" / "strawberry_worker.py")], status, ROOT,
+    dynamic = os.getenv('STRAWBERRY_DYNAMIC_SESSIONS', '0' if os.getenv('STRAWBERRY_INPUT') else '1')
+    worker = 'session_worker.py' if dynamic == '1' else 'strawberry_worker.py'
+    engine = EngineProcess([python, str(ROOT / 'app' / worker)], status, ROOT,
                            timeout=float(os.environ.get("STRAWBERRY_START_TIMEOUT", "120")),
                            shutdown_timeout=float(os.environ.get("STRAWBERRY_SHUTDOWN_TIMEOUT", "45")))
     await asyncio.to_thread(engine.start)
@@ -124,7 +126,7 @@ async def health(request: Request) -> dict:
 
 @app.get("/strawberry/preview")
 def strawberry_preview() -> dict:
-    path = Path(os.environ.get("STRAWBERRY_RUNS_DIR", str(ROOT / "runs"))) / "run_active" / "preview.json"
+    path = _preview_directory() / "preview.json"
     try:
         return json.loads(path.read_text())
     except (OSError, ValueError) as exc:
@@ -133,10 +135,49 @@ def strawberry_preview() -> dict:
 
 @app.get("/strawberry/preview.jpg")
 def strawberry_preview_image():
-    path = Path(os.environ.get("STRAWBERRY_RUNS_DIR", str(ROOT / "runs"))) / "run_active" / "preview.jpg"
+    path = _preview_directory() / "preview.jpg"
     if not path.is_file():
         raise HTTPException(404, "Preview not available")
     return FileResponse(path, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+def _preview_directory() -> Path:
+    root = Path(os.environ.get("STRAWBERRY_RUNS_DIR", str(ROOT / "runs")))
+    try:
+        state = json.loads((root / 'engine_status.json').read_text())
+        sid = state.get('session_id') or state.get('last_session')
+        if isinstance(sid, str) and sid and all(c in '0123456789abcdefABCDEF-' for c in sid):
+            return root / ('run_' + sid)
+    except (OSError, ValueError):
+        pass
+    return root / 'run_active'
+
+
+class SessionStart(BaseModel):
+    robot_id: str
+    task_id: str | None = None
+    session_id: str | None = None
+    location_id: str | None = None
+    input: str = Field(min_length=1)
+
+
+@app.post("/strawberry/session/start")
+async def start_session(payload: SessionStart, request: Request):
+    engine = getattr(request.app.state, 'engine', None)
+    if not engine: raise HTTPException(503, 'engine unavailable')
+    try:
+        return await asyncio.to_thread(engine.send_command, {'action': 'start', **payload.model_dump()})
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
+    except (OSError, RuntimeError) as exc: raise HTTPException(503, str(exc)) from exc
+
+
+@app.post("/strawberry/session/stop")
+async def stop_session(request: Request):
+    engine = getattr(request.app.state, 'engine', None)
+    if not engine: raise HTTPException(503, 'engine unavailable')
+    try: return await asyncio.to_thread(engine.send_command, {'action': 'stop'})
+    except ValueError as exc: raise HTTPException(409, str(exc)) from exc
+    except (OSError, RuntimeError) as exc: raise HTTPException(503, str(exc)) from exc
 
 
 @app.get("/strawberry/sessions")

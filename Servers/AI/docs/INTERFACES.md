@@ -23,3 +23,7 @@ GPU 고정 입력의 검출·추적·crop·확정 분류 및 SQLite 조회가 �
 송신기에는 `/mate{N}/robot_pose` 구독 및 `~/enable` SetBool 제어가 있다. 위치 시각은 `RobotPose.stamp`이며 `bundle_node.py`에서 TF 시각이 아닌 메시지 발행 시각으로 설정된다. 따라서 pose_age_ms는 실제 TF 측정 나이가 아니며 센서 지연을 포함하지 못한다. 발행 시각이 미래이거나 허용 나이를 넘거나 localized가 false면 pose_valid=false이다.
 
 현재 구성요소는 독립 송신·중계·재조립 단계까지 구현되어 있다. AI 추론 워커, 세션 제어, 관측 crop 및 SQLite 결과에 이 메타데이터를 연결하는 기능은 아직 미구현이다. 그러므로 운영 검사 경로로 사용할 수 없다.
+
+## 동적 검사 세션
+
+입력 미설정 상태로 서버를 시작하면 GPU 모델을 한 번 준비한 뒤 대기한다. `POST /strawberry/session/start`의 JSON은 `robot_id`, `input` 필수, `session_id`(선택, 16진수와 하이픈), `task_id`, `location_id`를 받는다. 응답의 session_id로 `GET /strawberry/sessions/run_{session_id}/results`를 조회한다. 단일 활성 세션만 허용한다. `POST /strawberry/session/stop`은 비동기 종료를 요청하며 COMPLETED가 기록될 때까지 세션 상태를 조회해야 한다. 정상 종료 시 추적 객체 확정 및 SQLite 검사 큐를 마무리한다. 기본 파일·MJPEG·UDP 입력을 지원하며 검증 범위는 VALIDATION.md를 따른다. `STRAWBERRY_INPUT`을 미리 설정한 기존 실행은 이전 워커를 사용하며 동적 세션 모드는 `STRAWBERRY_DYNAMIC_SESSIONS=1`로 명시할 수 있다.

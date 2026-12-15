@@ -8,10 +8,12 @@ from cropai.contracts import InspectionRequest
 from backend_adapter import TrtDisease
 from durable import Spool
 class Dispatcher:
- def __init__(self,out,gate,weights,quota=512*1024*1024,min_free=64*1024*1024,finish_timeout=30):
+ def __init__(self,out,gate,weights,quota=512*1024*1024,min_free=64*1024*1024,finish_timeout=30,models=None):
   self.finish_timeout=finish_timeout;self.fatal=None;self.overload=[];self.timing={};self.preview_queue=queue.Queue(maxsize=8);self.preview_results={};self.preview_seen=set();self.preview_lock=threading.Lock()
   self.out=Path(out);self.gate=gate;self.done=False;self.stop=False;self.peak_queue=0;self.queue_full_events=0;self.errors=[];self.spool=Spool(self.out/'durable_spool',quota=quota,min_free=min_free);self.limit=self.spool.quota;self.spooled_bytes=0
-  self.t=CropClassifier(dict(weights=str(weights['t05']),model_id='T05_v1',kind='ripeness',device='cuda',imgsz=224,min_confidence=.6));self.t.model=YOLO(str(weights['t05_engine']),task='classify');self.d=TrtDisease(dict(resnet=str(weights['resnet']),model_id='disease_whole_fruit',kind='disease',device='cuda',min_confidence=.6,engine=str(weights['resnet_engine'])))
+  if models is None:
+   self.t=CropClassifier(dict(weights=str(weights['t05']),model_id='T05_v1',kind='ripeness',device='cuda',imgsz=224,min_confidence=.6));self.t.model=YOLO(str(weights['t05_engine']),task='classify');self.d=TrtDisease(dict(resnet=str(weights['resnet']),model_id='disease_whole_fruit',kind='disease',device='cuda',min_confidence=.6,engine=str(weights['resnet_engine'])))
+  else:self.t,self.d=models
   self.recovery_errors=[]
   previous=self.out/'objects.jsonl'
   if previous.exists():

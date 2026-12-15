@@ -1,0 +1,69 @@
+{
+  "server_pid": 11401,
+  "worker_pid": 11443,
+  "sessions": [
+    {
+      "session_id": "b6ffc4b567e440e2af96f6365c2c290f",
+      "status": {
+        "status": "COMPLETED",
+        "session_id": "b6ffc4b567e440e2af96f6365c2c290f",
+        "task_id": "0",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": null,
+        "problems": [],
+        "processed_frames": 133
+      },
+      "jobs": {
+        "COMPLETED": 6
+      },
+      "objects": 5,
+      "results": 5,
+      "end_reasons": [
+        "input_ended"
+      ]
+    },
+    {
+      "session_id": "de389ecc75ea4277ae8cbe2f1cd1cb80",
+      "status": {
+        "status": "COMPLETED",
+        "session_id": "de389ecc75ea4277ae8cbe2f1cd1cb80",
+        "task_id": "1",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": null,
+        "problems": [],
+        "processed_frames": 135
+      },
+      "jobs": {
+        "COMPLETED": 6
+      },
+      "objects": 5,
+      "results": 5,
+      "end_reasons": [
+        "input_ended"
+      ]
+    },
+    {
+      "session_id": "4e2fdc460d2a44adbf106df3eb110bfb",
+      "status": {
+        "status": "COMPLETED",
+        "session_id": "4e2fdc460d2a44adbf106df3eb110bfb",
+        "task_id": "2",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": null,
+        "problems": [],
+        "processed_frames": 135
+      },
+      "jobs": {
+        "COMPLETED": 6
+      },
+      "objects": 5,
+      "results": 5,
+      "end_reasons": [
+        "input_ended"
+      ]
+    }
+  ]
+}

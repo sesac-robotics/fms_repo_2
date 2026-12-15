@@ -2,6 +2,7 @@
 from __future__ import annotations
 import fcntl
 import json
+import socket
 import subprocess
 import time
 from pathlib import Path
@@ -61,3 +62,16 @@ class EngineProcess:
             if self._lock is not None:
                 self._lock.close()
                 self._lock = None
+
+    def send_command(self, payload):
+        if self.process is None or self.process.poll() is not None:
+            raise RuntimeError('engine is not running')
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+            sock.settimeout(5)
+            sock.connect(str(self.status_path.parent / 'engine.sock'))
+            sock.sendall(json.dumps(payload).encode() + b'\n')
+            with sock.makefile('rb') as stream:
+                response = json.loads(stream.readline(65537))
+        if 'error' in response:
+            raise ValueError(response['error'])
+        return response
