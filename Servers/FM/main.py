@@ -1,4 +1,4 @@
-"""FM 서버 켜기. 보통은 Deploy/start.sh 가 켠다. 환경 변수는 README.md"""
+"""FM 서버 켜기. 보통은 Servers/FM/fms.sh 가 켠다. 환경 변수는 README.md"""
 from __future__ import annotations
 
 import os

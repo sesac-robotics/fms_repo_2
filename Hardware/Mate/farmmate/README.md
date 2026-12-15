@@ -28,7 +28,6 @@ FarmMate는 Pinky Pro 기반 로봇의 하드웨어 제어, 자율주행(Nav2), 
 │   ├── build.sh            # 통합 Workspace 빌드
 │   ├── start.sh            # 로봇 실행
 │   ├── stop.sh             # 로봇 종료
-│   ├── rviz.sh             # RViz 로 보기 (rviz/fleet_rviz.py)
 │   ├── bt/                 # Nav2 Behavior Tree
 │   └── src/
 │       ├── farmmate_bringup/
@@ -233,18 +232,7 @@ SLAM 실행 시 지도 파일 사전 검증이 일반 주행에만 적용되도�
 START_POSE="0.5 2.3 -1.57" ./start.sh
 ```
 
-### 5.4. RViz 로 보기
-
-모니터가 달린 로봇(또는 jazzy 가 깔린 PC)에서:
-
-```bash
-./farmmate/rviz.sh          # 이 로봇만 (mate.env 의 MATE_NS · 도메인)
-./farmmate/rviz.sh 1 2      # mate1 · mate2 같이
-```
-
-관제 PC 에서는 레포 `Deploy/rviz.sh 1 2` (Docker, 같은 `rviz/fleet_rviz.py` 사용). 지도 · 관제 그래프 · 로봇별 몸 모양 · Nav2 경로 · 라이다가 보인다.
-
-### 5.5. 로봇 종료
+### 5.4. 로봇 종료
 
 실행 중인 터미널에서 `Ctrl+C`를 입력하여 종료한다.
 

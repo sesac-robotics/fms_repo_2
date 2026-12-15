@@ -20,10 +20,14 @@
 | `ai_client.py` | AI 서버에 사진 보내기 (순찰 · 추종, `AI_URL`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
+| `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일). `Tools/final_map_web.py` 가 만듦 |
+| `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=11 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
+| `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=11 Servers/FM/rviz.sh 1 2` |
+| `run/` | 기록 · 계정 DB (git 제외) |
 
 ## 실행
 
-보통은 `Deploy/start.sh` 가 Web 서버와 같이 켠다. 따로 켜려면:
+보통은 `Servers/FM/fms.sh` 가 Web 서버와 같이 켠다. 따로 켜려면:
 ```bash
 cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 ```
@@ -31,7 +35,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 |---|---|---|
 | `ROBOTS` | `1` | 켠 로봇 번호 |
 | `FM_PORT` | `8100` | HTTP 포트 (`127.0.0.1` 만) |
-| `FM_GRAPH` | `testbed_graph.json` | 그래프 파일 (start.sh 는 `Shared/Config/farm_map/course_graph.json`) |
+| `FM_GRAPH` | `map/course_graph.json` | 그래프 파일 (fms.sh 는 `MAP_DIR/course_graph.json`) |
 | `TRACE` | 없음 | 기록 파일 (JSONL) |
 | `FM_PLANNER` | `mapf` | 교통 방식: `mapf` CBS 로 미리 계획 (기본) · `reserve` 노드 예약만 |
 | `CAM_PORT` | `5000` | 카메라 영상 받는 UDP 포트 |
@@ -89,7 +93,6 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | 2 | `chunk_count` | 모두 몇 조각 |
 
 - 같은 `frame_id` 조각을 모아 한 장으로. 0.3초 안에 다 안 오면 버림. 카메라마다 마지막 사진만 둔다
-- 보내는 예시 · 시험: `Deploy/check/cam_send.py` (`struct.pack("!BBIHH", …)`)
 - 받은 것 확인: `curl localhost:8100/cameras` (받은 장수 · 버린 장수 · 마지막 사진 나이)
 
 ### HTTP (`api.py`)
@@ -100,7 +103,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 
 | 증상 | 해결 |
 |---|---|
-| 로봇이 "끊김" | 로봇 `start.sh` · `ROS_DOMAIN_ID` 확인 → `Deploy/check/pc_check.sh mateN` |
+| 로봇이 "끊김" | 로봇 `start.sh` · `ROS_DOMAIN_ID` 확인  |
 | 작업이 배정되지 않음 | 로봇이 충전소에서 위치를 잡았는지, 배터리가 충분한지 |
 | 카메라 화면이 "영상 없음" | `curl localhost:8100/cameras` 에 그 카메라가 있는지. 없으면 보내는 쪽 IP · 포트, 방화벽 `sudo ufw allow 5000/udp` |
-| 로봇끼리 서로 기다리며 멈춤 | 기록(`Deploy/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |
+| 로봇끼리 서로 기다리며 멈춤 | 기록(`Servers/FM/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |

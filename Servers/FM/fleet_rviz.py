@@ -1,5 +1,5 @@
-"""RViz 하나로 로봇 여러 대 보기 (실제 로봇 · 관제 PC 공용, 12-15)
-  python3 fleet_rviz.py 1,2        (ROS_DOMAIN_ID 는 밖에서)
+"""RViz 하나로 로봇 여러 대 보기 (관제 PC, rviz.sh 가 Docker 안에서 켬, 12-15)
+  python3 fleet_rviz.py 1,2        (ROS_DOMAIN_ID · FLEET_MAP 은 밖에서)
 - 로봇마다 따로인 /mateN/tf · tf_static 을 /tf · /tf_static 으로 합침 (프레임 앞에 mateN/, map 은 그대로)
 - 고른 로봇만 넣은 RViz 설정을 /tmp 에 만들고 rviz2 를 켬
 보이는 것: 확정 지도 (FLEET_MAP 파일을 직접 띄움, /fleet/map) · 관제 그래프 (/fm/graph) · 관제 예약 (/fm/mapf)
