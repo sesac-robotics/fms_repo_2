@@ -1,0 +1,76 @@
+[
+  {
+    "path": "tcp",
+    "session_id": "9e4fa265c2c24c5c992d76086b27157c",
+    "sent": 7537,
+    "state": {
+      "status": "FAILED",
+      "session_id": "9e4fa265c2c24c5c992d76086b27157c",
+      "task_id": "tcp",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": "stream_disconnected",
+      "problems": [],
+      "processed_frames": 3751,
+      "received_frames": 7537
+    },
+    "results": 150,
+    "jobs": {
+      "COMPLETED": 234,
+      "UNKNOWN": 15
+    },
+    "sender_error": []
+  },
+  {
+    "path": "udp_direct",
+    "session_id": "e24da5c63d6c45bcb6aa69547b25f620",
+    "sent": 7537,
+    "state": {
+      "status": "COMPLETED",
+      "session_id": "e24da5c63d6c45bcb6aa69547b25f620",
+      "task_id": "udp_direct",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": null,
+      "problems": [],
+      "processed_frames": 3750,
+      "received_frames": 7537,
+      "receiver_stats": {
+        "packets": 341096,
+        "frames": 7537
+      }
+    },
+    "results": 158,
+    "jobs": {
+      "COMPLETED": 243,
+      "UNKNOWN": 19
+    },
+    "sender_error": []
+  },
+  {
+    "path": "udp_relay",
+    "session_id": "3062e2d9edc1423fad458b1ea41509ef",
+    "sent": 7537,
+    "state": {
+      "status": "COMPLETED",
+      "session_id": "3062e2d9edc1423fad458b1ea41509ef",
+      "task_id": "udp_relay",
+      "robot_id": "mate3",
+      "location_id": null,
+      "error": null,
+      "problems": [],
+      "processed_frames": 3743,
+      "received_frames": 7537,
+      "receiver_stats": {
+        "packets": 341095,
+        "frames": 7537
+      }
+    },
+    "results": 154,
+    "jobs": {
+      "COMPLETED": 234,
+      "UNKNOWN": 16
+    },
+    "sender_error": []
+  }
+]

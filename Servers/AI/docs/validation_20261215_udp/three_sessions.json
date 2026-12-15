@@ -1,0 +1,91 @@
+{
+  "server_pid": 20188,
+  "worker_pid": "20231",
+  "sessions": [
+    {
+      "session_id": "5651215633634f8e8594d3afbc84d94e",
+      "stream_id": "b72c0014-56dd-4051-9a5a-c4897f73ffea",
+      "sent_frames": 150,
+      "intentionally_dropped_packets": 0,
+      "state": {
+        "status": "COMPLETED",
+        "session_id": "5651215633634f8e8594d3afbc84d94e",
+        "task_id": "0",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": null,
+        "problems": [],
+        "processed_frames": 148,
+        "received_frames": 150,
+        "receiver_stats": {
+          "bytes": 11421149,
+          "packets": 9595,
+          "frames": 150
+        }
+      },
+      "jobs": {
+        "COMPLETED": 12,
+        "UNKNOWN": 3
+      },
+      "objects": 9,
+      "results": 9
+    },
+    {
+      "session_id": "08766e5135db479fa074aa58876a0ba9",
+      "stream_id": "e2a987f2-2240-4624-ab7e-27450acb746e",
+      "sent_frames": 150,
+      "intentionally_dropped_packets": 14,
+      "state": {
+        "status": "FAILED",
+        "session_id": "08766e5135db479fa074aa58876a0ba9",
+        "task_id": "1",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": "stream_disconnected",
+        "problems": [],
+        "processed_frames": 136,
+        "received_frames": 136,
+        "receiver_stats": {
+          "bytes": 11404705,
+          "packets": 9582,
+          "frames": 136,
+          "expired": 14
+        }
+      },
+      "jobs": {
+        "COMPLETED": 11,
+        "UNKNOWN": 1
+      },
+      "objects": 8,
+      "results": 8
+    },
+    {
+      "session_id": "066b4776aa1a497fb80e3e6a713706b2",
+      "stream_id": "b72483d1-4039-4585-92fa-db8a6812e0ac",
+      "sent_frames": 150,
+      "intentionally_dropped_packets": 0,
+      "state": {
+        "status": "COMPLETED",
+        "session_id": "066b4776aa1a497fb80e3e6a713706b2",
+        "task_id": "2",
+        "robot_id": "mate3",
+        "location_id": null,
+        "error": null,
+        "problems": [],
+        "processed_frames": 150,
+        "received_frames": 150,
+        "receiver_stats": {
+          "bytes": 11421521,
+          "packets": 9596,
+          "frames": 150
+        }
+      },
+      "jobs": {
+        "COMPLETED": 11,
+        "UNKNOWN": 1
+      },
+      "objects": 8,
+      "results": 8
+    }
+  ]
+}

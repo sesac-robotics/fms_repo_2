@@ -87,7 +87,7 @@ def main():
     def run_session(config,stop):
         sid=config['session_id'];out=runs/('run_'+sid)
         def session_status(state,**kw):atomic_write(out/'session_status.json',json.dumps({'status':state,'session_id':sid,'task_id':config.get('task_id'),'robot_id':config['robot_id'],'location_id':config.get('location_id'),**kw}).encode())
-        pipeline=disp=cap=receiver=None;error=None;frames=0
+        pipeline=disp=cap=receiver=None;error=None;frames=0;received_ids=[];processed_ids=[];arrival_times=[];processing_times=[];metrics={}
         try:
             session_status('RUNNING');disp=dispatcher(out,shared)
             tracker=Track(MotionTracker(Tracker(cfg.get('tracker',{}).get('type','botsort'),cfg.get('tracker',{}).get('config'))))
@@ -112,7 +112,8 @@ def main():
                             image=cv2.imdecode(np.frombuffer(jpeg,dtype=np.uint8),cv2.IMREAD_COLOR)
                             if image is None:continue
                             seen=(stream,meta['frame_id']);last=time.monotonic()
-                            with frame_lock:latest.update(frame=(stamp,image,meta),id=meta['frame_id']+1)
+                            with frame_lock:
+                                latest.update(frame=(stamp,image,meta),id=meta['frame_id']+1);received_ids.append(meta['frame_id']);arrival_times.append(stamp)
                     else:
                         cap=cv2.VideoCapture(path)
                         if not cap.isOpened():raise RuntimeError('input_open_failed')
@@ -121,11 +122,13 @@ def main():
                             if not ok:
                                 if not is_file:latest['error']='stream_disconnected'
                                 break
-                            with frame_lock:latest.update(frame=(stamp,image,{}),id=latest['id']+1)
+                            with frame_lock:
+                                latest.update(frame=(stamp,image,{}),id=latest['id']+1);received_ids.append(latest['id']);arrival_times.append(stamp)
                             if is_file:read_stop.wait(1/float(os.getenv('STRAWBERRY_INPUT_FPS','30')))
                 except Exception as exc:latest['error']=repr(exc)
                 finally:
-                    if receiver:receiver.close()
+                    if receiver:
+                        receiver.close();metrics.update(receiver_stats=dict(receiver.assembler.stats))
                     if cap:cap.release()
                     latest['done']=True
             source=threading.Thread(target=read,daemon=True);source.start();status('ready',input='running',session_id=sid)
@@ -133,7 +136,7 @@ def main():
             while not stop.is_set() and not shutdown.is_set():
                 with frame_lock:frame,fid,done=latest['frame'],latest['id'],latest['done']
                 if frame is not None and fid>last:
-                    stamp,image,meta=frame;last=fid;gate.next_deadline=time.monotonic()+period
+                    stamp,image,meta=frame;last=fid;processed_ids.append(fid-1 if meta else fid);processing_times.append(time.monotonic());gate.next_deadline=time.monotonic()+period
                     result=pipeline.process(FramePacket('camera',sid,fid,stamp,image,robot_id=str(config['robot_id']),metadata=meta),media_timestamp=stamp);frames+=1
                     if result:
                         for obj in result['objects']:
@@ -174,7 +177,8 @@ def main():
                     if summary.get('incomplete') or summary.get('failed') or summary.get('recovery_problems'):problems.append(str(summary))
                 except Exception as exc:problems.append('dispatcher: '+repr(exc))
             if not frames and not stop.is_set() and not error:error='input_no_frames'
-            session_status('FAILED' if error or problems else 'COMPLETED',error=error,problems=problems,processed_frames=frames)
+            session_status('FAILED' if error or problems else 'COMPLETED',error=error,problems=problems,processed_frames=frames,received_frames=len(received_ids),**metrics)
+            atomic_write(out/'transport_metrics.json',json.dumps({'received_frame_ids':received_ids,'processed_frame_ids':processed_ids,'arrival_monotonic':arrival_times,'processing_monotonic':processing_times,**metrics}).encode())
             with lock:
                 active.update(thread=None,stop=None,session=None)
                 status('ready',input='idle',last_session=sid,last_status='FAILED' if error or problems else 'COMPLETED')

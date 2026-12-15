@@ -16,6 +16,7 @@ class Receiver:
             try:packet,_=self.sock.recvfrom(PAYLOAD+1)
             except socket.timeout:self.assembler.expire();continue
             except OSError:break
+            self.assembler.stats['bytes'] += len(packet)
             result=self.assembler.feed(packet)
             if result:
                 meta,jpeg=result
