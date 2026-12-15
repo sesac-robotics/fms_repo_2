@@ -162,22 +162,14 @@ START_POSE="2.295 2.387 -1.571"
 
 ```text
 farmmate/config/maps/
-├── map_farm_1cm.yaml     # 확정 지도 (12-14)
-├── map_farm_1cm.pgm
-├── farm.yaml             # 예전 지도 (12-03)
-└── farm.pgm
+├── map_farm_1cm.yaml     # 확정 지도 (12-14). 지도는 이것 하나
+└── map_farm_1cm.pgm
 ```
 
 `mate.env`에는 사용할 지도 이름을 입력한다. 확정 지도는 `map_farm_1cm` (1 cm, 관제와 같은 좌표: (0,0) = 바닥 왼쪽 아래 구석, x 동쪽 · y 북쪽).
 
 ```bash
 MAP=map_farm_1cm
-```
-
-또는
-
-```bash
-MAP=farm
 ```
 
 지도 YAML과 이미지 파일(PGM 또는 PNG)을 함께 관리하며, YAML 내부의 `image` 경로가 실제 이미지 파일을 참조해야 한다.
