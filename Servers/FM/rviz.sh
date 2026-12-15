@@ -19,5 +19,5 @@ exec docker run --rm --init --name fms_rviz --net=host --ipc=host --user "$(id -
   echo '[rviz] farmmate_msgs 빌드 (약 15초, 로봇 위치 표시용)…'; colcon build >/tmp/build.log 2>&1 && source install/setup.bash || tail -3 /tmp/build.log
   A=/tmp/ament; mkdir -p \$A/share/ament_index/resource_index/packages && touch \$A/share/ament_index/resource_index/packages/pinky_description
   ln -sfn /pinky_description \$A/share/pinky_description; export AMENT_PREFIX_PATH=\$A:\$AMENT_PREFIX_PATH   # 로봇 3D 모델 (package://pinky_description)
-  if [ $NAV2 = 1 ]; then echo '[rviz] Nav2 기본 화면 · mate$IDS'; exec ros2 launch nav2_bringup rviz_launch.py namespace:=mate$IDS use_namespace:=True; fi
+  if [ $NAV2 = 1 ]; then echo '[rviz] Nav2 기본 화면 · mate$IDS'; exec ros2 launch nav2_bringup rviz_launch.py namespace:=mate$IDS use_namespace:=True rviz_config:=/opt/ros/jazzy/share/nav2_bringup/rviz/nav2_namespaced_view.rviz; fi
   exec python3 -u /fleet_rviz.py $IDS"
