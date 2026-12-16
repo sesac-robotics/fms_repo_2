@@ -52,18 +52,31 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 8. **[Pinky] 팀 Nav2로 FMS 연동 (실제 운용 방식, 로봇 미확인):**
    ```bash
    ./run.sh --fms 2 --ns /mate2 --team-nav2 1
+   ./run.sh --fms 2 --ns /mate2 --team-nav2 1 --no-turn 1   # 바구니형 로봇 (mate2 등, 팀 nav2_basket)
    ```
+   - **`--no-turn 1` (바구니형):** 팀 `nav2_basket`에는 Spin이 없고 제자리 회전도 막혀 있다(꼬리가 벽에 닿음). 그래서 이 프로그램도 제자리에서 안 돈다.
+     가까이서는 카드 쪽으로 몸을 돌리지 않고 서 있고, 놓치면 돌며 찾기 없이 바로 `WAIT` + `lost`(FM 화면 "추종자를 놓쳤어요").
+     작업자가 가까이서 옆이나 뒤로 가면 웹 **[추종 중단]** → 다시 로봇 앞으로 와서 **[추종 재개]**. 시작할 때 Spin 서버를 기다리지 않는다.
+     멀리서 따라가기·찾으러 가기는 그대로 Nav2 (바구니형 Nav2는 앞으로 가며 곡선으로만 돈다).
+     12-16 확인: 시험 세계에서 제자리 회전 0 (끄면 fuzz 장면마다 14~32줄), 가짜 바구니형 Nav2(NavigateToPose만)에서 켜짐 / 옵션 없으면 "Nav2 not available".
    - 5번(`nav_map.launch.py`)은 띄우지 않는다. 팀 `start_mate`가 띄운 팀 Nav2(맵·AMCL 포함)를 같이 쓴다.
    - 흐름: 작업자 호출 → FM이 팀 Nav2로 노드까지 이동 → 추종 모드 → FM START → 이 프로그램이 따라감.
    - **바퀴 명령은 이 프로그램이 거의 안 낸다.** 따라가기·찾으러 가기·돌며 찾기는 팀 Nav2에 목표(`/mate2/navigate_to_pose`, `/mate2/spin`)만 보낸다.
      이 프로그램이 `/mate2/cmd_vel`을 내는 때는 카드 가까이서 제자리 회전할 때와 그 뒤 정지 5번뿐이다. START 전, Nav2가 움직이는 동안, STOP 뒤에는 안 낸다.
    - Nav2가 움직이는 동안의 안전(장애물 회피, 충돌 예측)은 팀 Nav2에 맡긴다. 이 프로그램의 정면 정지 검사는 Nav2 출력에 걸리지 않는다.
-9. **[AI 서버] 추종 모델 서버 `follow_ai_server.py`:** FM → 팀 AI 서버(`Servers/AI`, 코드 안 고침) → 이 서버.
+9. **[추종 노트북] 추종 모델 서버 `follow_ai_server.py`:** FM → 공용 AI 서버(`farmmate-ai.local:8200`, 코드 안 고침) → 추종 노트북.
+   FM은 공용 AI 서버 한 곳에만 연결한다. 딸기는 공용 AI 서버 PC에서, 카드 추종은 성능 때문에 **따로 노트북(ljbc)**에서 돌린다.
    ```bash
-   pip install ncnn fastapi uvicorn opencv-python numpy
-   python3 follow_ai_server.py --port 9000 --model-dir ~/yolo26n_ncnn_model   # photo/ 폴더 그대로 복사해서 실행
-   FOLLOW_AI_URL=http://127.0.0.1:9000  (팀 AI 서버를 켤 때 넣는 값)
+   # [추종 노트북 ljbc] 처음 한 번: 환경 + 방화벽 (공용 AI 서버 PC 192.168.15.122에서만 9000 허용)
+   python3 -m venv --system-site-packages venv && ./venv/bin/pip install ncnn fastapi uvicorn
+   sudo ufw allow from 192.168.15.122 to any port 9000 proto tcp
+   # [추종 노트북 ljbc] 켜기 (0.0.0.0: 다른 PC에서 접속 가능하게)
+   ./venv/bin/python follow_ai_server.py --host 0.0.0.0 --port 9000 --model-dir ~/dev_ws/yolo26n_ncnn_model
+   # [공용 AI 서버 PC] 확인 후 연결
+   curl http://ljbc.local:9000/health          # {"status":"ok",...}
+   FOLLOW_AI_URL=http://ljbc.local:9000        # 이름이 안 되면 http://192.168.15.120:9000 (IP는 바뀔 수 있음)
    ```
+   - 시연 중에는 추종 노트북을 켜 두고 같은 Wi-Fi에 둔다. 사진 한 장 약 17KB, 처리 80~150ms (AI 서버 시간 제한 10초).
    - `/follow/register`: 카드가 딱 하나, 화면 안에 다 보이면 옷 색을 기억하고 `{found, person_id: "card-<로봇>-<task>", theta_deg, distance_m}`.
      같은 로봇·task면 같은 id라 FM의 연속 3번 확인(`REGISTER_N`)을 통과한다.
    - `/follow/track`: 1초 안에 본 박스와 겹치는 박스, 없으면 색이 가장 비슷한 카드(`reid_thresh` 안). 못 찾으면 `found: false`.

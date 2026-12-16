@@ -32,6 +32,9 @@ OPTIONS = dict(
     ns='',        # topic prefix for scan/odom/cmd_vel, e.g. /mate2 when the robot runs the team bringup
     team_nav2=0,  # 1: photo goals go to the team Nav2 (<ns>/navigate_to_pose, <ns>/spin), which drives cmd_vel itself;
                   # we publish only our own in-place turn and the zeros after it (main.TeamGate). 0: own nav_map.launch.py
+    no_turn=0,    # 1: never turn in place (basket robots: team nav2_basket has no Spin and no rotate-to-heading).
+                  # Close: stand still instead of turning to the card; lost: WAIT + lost at once instead of a search
+                  # turn (the worker uses [추종 중단] / [추종 재개]); no Spin server needed to start
     seconds=0., frame_timeout=0.3, scan_topic='/scan', odom_topic='/odom', cmd_topic='/cmd_vel', view=0,
     model_dir=str(MODEL if MODEL.exists() else Path.home() / 'yolo26n_ncnn_model'))
 
@@ -72,6 +75,8 @@ def parse(argv=None):
         p.error('--depth-reason: 0 (off) or an agreed uint8 reason outside reserved 0..5')
     if a.team_nav2 not in (0, 1):
         p.error('--team-nav2: 0 (off) or 1')
+    if a.no_turn not in (0, 1):
+        p.error('--no-turn: 0 (off) or 1')
     if (a.pursue_hold or a.yield_wait or a.depth_reason) and a.fms <= 0:
         p.error('--pursue-hold, --yield-wait and --depth-reason require --fms N')
     return a

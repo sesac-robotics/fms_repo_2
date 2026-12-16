@@ -110,6 +110,8 @@ class FSM:
         if self.nav:
             if pose is None or (not lin and not reason.startswith('turn_first')):   # arrived/close: camera turns
                 self.nav.cancel()
+                if a.no_turn and ang:
+                    return 0., 0., f'{reason} | no turn (--no-turn)'
                 return 0., ang, reason
             cx, yaw = a.camera_x, pose[2]                   # card seen from the camera, cx ahead of the axle
             card = (pose[0] + cx * math.cos(yaw) + d * math.cos(yaw + b), pose[1] + cx * math.sin(yaw) + d * math.sin(yaw + b))
@@ -189,6 +191,11 @@ class FSM:
         if pose is None or seen is not None:
             return ang, reason
         nav, full = self.nav, math.radians(self.a.search_deg)
+        if self.a.no_turn:                     # no turning at all: give up here, FM shows lost (fms_link GAVE_UP)
+            if nav:
+                nav.cancel()
+            self.state, self.box = 'WAIT', None
+            return 0., 'search done (0deg, --no-turn: no search turn) -> wait'
         if self.srch_yaw is None:
             self.srch_yaw, self.srch_turned, self.srch_flip = pose[2], 0., False
             if nav:

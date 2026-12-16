@@ -72,7 +72,7 @@ def main(argv=None):
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
-    if a.drive and not (nav.client.wait_for_server(timeout_sec=10.) and nav.spin_client.wait_for_server(timeout_sec=5.)):
+    if a.drive and not (nav.client.wait_for_server(timeout_sec=10.) and (a.no_turn or nav.spin_client.wait_for_server(timeout_sec=5.))):
         rclpy.try_shutdown()
         sys.exit('Nav2 not available: ' + (f'team Nav2 under {a.ns or "/"} (start_mate)' if gate else
                  'photo mode drives with Nav2, start nav_map.launch.py first'))

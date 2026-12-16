@@ -55,6 +55,11 @@ class Options(unittest.TestCase):
         self.quiet_error(['--mode', 'person', '--team-nav2', '1'])     # this folder is photo only
         self.quiet_error(['--mode', 'photo', '--team-nav2', '2'])
 
+    def test_no_turn(self):                      # basket robots: no own in-place turn, no search turn
+        self.assertEqual(parse([]).no_turn, 0)
+        self.assertEqual(parse(['--fms', '2', '--team-nav2', '1', '--no-turn', '1']).no_turn, 1)
+        self.quiet_error(['--no-turn', '2'])
+
     def test_action_names(self):                 # relative names stay for the own Nav2; team Nav2 gets the prefix
         names, NS = [], types.SimpleNamespace
         fake = {'rclpy': NS(), 'rclpy.action': NS(ActionClient=lambda node, typ, name: names.append(name)),
