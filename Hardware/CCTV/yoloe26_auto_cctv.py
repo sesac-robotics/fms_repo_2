@@ -1,0 +1,353 @@
+import cv2
+import torch
+import serial
+import time
+import json
+import re
+import math
+from pathlib import Path
+from datetime import datetime
+from ultralytics import YOLOE
+
+# ===== Settings =====
+PORT = "/dev/ttyUSB0"
+BAUD = 115200
+
+PAN_MIN = 50
+PAN_MAX = 130
+TILT_MIN = 70
+TILT_MAX = 110
+
+MOVE_INTERVAL = 0.15
+LOST_TIME = 3.0
+CONF = 0.15
+CONFIRM_FRAMES = 3
+
+DEAD_X = 20
+DEAD_Y = 20
+
+PAN_RIGHT = "a"
+PAN_LEFT = "d"
+TILT_UP = "w"
+TILT_DOWN = "s"
+
+SAVE_DIR = Path.home() / "ai_cctv" / "events"
+SAVE_DIR.mkdir(parents=True, exist_ok=True)
+
+# ===== YOLOE =====
+device = 0 if torch.cuda.is_available() else "cpu"
+
+model = YOLOE("yoloe-26s-seg.pt")
+names = ["wild pig"]
+model.set_classes(names, model.get_text_pe(names))
+
+# ===== ESP32 command =====
+def send(cmd):
+    ser.reset_input_buffer()
+    ser.write(cmd.encode())
+
+    deadline = time.monotonic() + 4.0
+
+    while time.monotonic() < deadline:
+        line = ser.readline().decode(errors="ignore")
+        match = re.search(
+            r"PAN:\s*(\d+)\s*\|\s*TILT:\s*(\d+)",
+            line
+        )
+
+        if match:
+            return int(match[1]), int(match[2])
+
+    raise RuntimeError("ESP32 response timeout")
+
+# ===== Target association =====
+def center_distance(a, b):
+    return math.hypot(
+        a["cx"] - b["cx"],
+        a["cy"] - b["cy"]
+    )
+
+def associate(target, candidates):
+    matches = [
+        d for d in candidates
+        if d["label"] == target["label"]
+        and center_distance(target, d) < 100
+    ]
+
+    return min(
+        matches,
+        key=lambda d: center_distance(target, d),
+        default=None
+    )
+
+# ===== Detection event =====
+def save_event(target, image, pan, tilt):
+    now = datetime.now().astimezone()
+    stamp = now.strftime("%Y%m%d_%H%M%S_%f")
+    path = SAVE_DIR / f"{stamp}.jpg"
+
+    saved = cv2.imwrite(str(path), image)
+
+    event = {
+        "event_id": stamp,
+        "camera_id": "CAM-01",
+        "event": (
+            "WILD_BOAR_DETECTED"
+            if target["label"] == "boar"
+            else "PERSON_DETECTED"
+        ),
+        "object": target["label"],
+        "confidence": round(target["conf"], 3),
+        "timestamp": now.isoformat(),
+        "pan": pan,
+        "tilt": tilt,
+        "image": str(path) if saved else None
+    }
+
+    with open(SAVE_DIR / "events.jsonl", "a") as f:
+        f.write(json.dumps(event) + "\n")
+
+    print("[EVENT]", json.dumps(event), flush=True)
+
+# ===== Camera =====
+cap = cv2.VideoCapture("/dev/video2", cv2.CAP_V4L2)
+cap.set(cv2.CAP_PROP_FRAME_WIDTH, 640)
+cap.set(cv2.CAP_PROP_FRAME_HEIGHT, 480)
+cap.set(cv2.CAP_PROP_FPS, 30)
+cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+
+ser = None
+
+try:
+    if not cap.isOpened():
+        raise RuntimeError("Camera open failed")
+
+    ser = serial.Serial()
+    ser.port = PORT
+    ser.baudrate = BAUD
+    ser.timeout = 0.3
+    ser.write_timeout = 1
+    ser.dtr = False
+    ser.rts = False
+    ser.exclusive = True
+    ser.open()
+    time.sleep(4)
+
+    pan, tilt = send("c")
+
+    scan_dir = 1
+    last_move = time.monotonic()
+    last_seen = 0
+
+    locked = None
+    pending = None
+    count = 0
+
+    print("AUTO CCTV START")
+    print("Q: Exit")
+
+    while True:
+        start = time.monotonic()
+
+        ret, frame = cap.read()
+        if not ret:
+            raise RuntimeError("Camera frame failed")
+
+        frame = cv2.rotate(frame, cv2.ROTATE_180)
+        h, w = frame.shape[:2]
+
+        result = model.predict(
+            frame,
+            conf=CONF,
+            imgsz=640,
+            device=device,
+            verbose=False
+        )[0]
+
+        output = frame.copy()
+        candidates = []
+
+        for row in result.boxes.data.cpu().tolist():
+            x1, y1, x2, y2, score, cls = row[:6]
+
+            candidates.append({
+                "label": names[int(cls)],
+                "conf": score,
+                "cx": int((x1 + x2) / 2),
+                "cy": int((y1 + y2) / 2),
+                "box": tuple(map(int, (x1,y1,x2,y2)))
+            })
+
+        now = time.monotonic()
+        mode = "SCAN"
+        target = None
+        new_event = False
+
+        # ===== Track one selected object =====
+        if locked is not None:
+            target = associate(locked, candidates)
+
+            if target is not None:
+                locked = target
+                last_seen = now
+                mode = "TRACK"
+
+            elif now - last_seen < LOST_TIME:
+                mode = "HOLD"
+
+            else:
+                locked = None
+                pending = None
+                count = 0
+
+        # ===== Confirm new target =====
+        if locked is None:
+            if candidates:
+                match = (
+                    associate(pending, candidates)
+                    if pending is not None else None
+                )
+
+                if match is not None:
+                    pending = match
+                    count += 1
+                else:
+                    pending = max(
+                        candidates,
+                        key=lambda d: d["conf"]
+                    )
+                    count = 1
+
+                mode = "CONFIRM"
+
+                if count >= CONFIRM_FRAMES:
+                    locked = pending
+                    target = locked
+                    last_seen = now
+                    mode = "TRACK"
+                    new_event = True
+
+            else:
+                pending = None
+                count = 0
+
+        # ===== Draw only selected target =====
+        shown = target if target else pending if mode == "CONFIRM" else None
+
+        if shown is not None:
+            x1, y1, x2, y2 = shown["box"]
+            cx, cy = shown["cx"], shown["cy"]
+
+            cv2.rectangle(
+                output, (x1,y1), (x2,y2),
+                (0,0,255), 2
+            )
+
+            cv2.putText(
+                output,
+                f'{shown["label"]} {shown["conf"]:.2f}',
+                (x1, max(20,y1-8)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.6, (0,0,255), 2
+            )
+
+            cv2.circle(output, (cx,cy), 5,
+                       (0,0,255), -1)
+
+            cv2.line(
+                output, (w//2,h//2), (cx,cy),
+                (0,255,255), 2
+            )
+
+        # ===== Save alert once per acquisition =====
+        if new_event:
+            save_event(target, output, pan, tilt)
+
+        # ===== Servo control =====
+        if now - last_move >= MOVE_INTERVAL:
+
+            cmd = None
+
+            def allowed(key, angle, low, high):
+                if key in ("d", "s"):
+                    return angle < high
+                return angle > low
+
+            if mode == "TRACK":
+
+                ex = target["cx"] - w // 2
+                ey = target["cy"] - h // 2
+
+                if abs(ex) > DEAD_X:
+                    key = PAN_RIGHT if ex > 0 else PAN_LEFT
+
+                    if allowed(key, pan, PAN_MIN, PAN_MAX):
+                        cmd = key
+
+                if cmd is None and abs(ey) > DEAD_Y:
+                    key = TILT_DOWN if ey > 0 else TILT_UP
+
+                    if allowed(key, tilt, TILT_MIN, TILT_MAX):
+                        cmd = key
+
+            elif mode == "SCAN":
+
+                # Return tilt to center
+                if tilt < 90:
+                    cmd = "s"
+
+                elif tilt > 90:
+                    cmd = "w"
+
+                else:
+                    if pan >= PAN_MAX:
+                        scan_dir = -1
+                    elif pan <= PAN_MIN:
+                        scan_dir = 1
+
+                    cmd = "d" if scan_dir > 0 else "a"
+
+            if cmd:
+                pan, tilt = send(cmd)
+
+            last_move = time.monotonic()
+
+        # ===== CCTV display =====
+        fps = 1 / max(time.monotonic()-start, 0.001)
+
+        cv2.drawMarker(
+            output, (w//2,h//2),
+            (0,255,0), cv2.MARKER_CROSS, 20, 2
+        )
+
+        color = (0,0,255) if mode == "TRACK" else (0,255,0)
+
+        lines = [
+            f"MODE: {mode}",
+            f"PAN: {pan}  TILT: {tilt}",
+            f"FPS: {fps:.1f}"
+        ]
+
+        for i, text in enumerate(lines):
+            cv2.putText(
+                output, text, (10,25+i*28),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.65, color, 2
+            )
+
+        cv2.imshow("YOLOE AUTO CCTV", output)
+
+        if cv2.waitKey(1) & 0xFF == ord("q"):
+            break
+
+except KeyboardInterrupt:
+    print("CCTV stopped")
+
+finally:
+    cap.release()
+    cv2.destroyAllWindows()
+
+    if ser is not None:
+        ser.close()
+
+    print("Automatic commands stopped")
