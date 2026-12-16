@@ -120,13 +120,15 @@ class MapFit:
 _MAPS = {}
 
 
-def load_map(yaml_path):
-    """같은 지도는 한 번만 읽음 (로봇 CPU)"""
+def load_map(yaml_path, foot=None):
+    """같은 지도 · 몸은 한 번만 읽음 (로봇 CPU). foot = 몸 꼭짓점 [(x, y)] (없으면 바구니형 FOOT)"""
     if not yaml_path:
         return None
-    if yaml_path not in _MAPS:
-        _MAPS[yaml_path] = MapFit(yaml_path)
-    return _MAPS[yaml_path]
+    foot = tuple(tuple(float(v) for v in q) for q in (foot or FOOT))
+    key = (yaml_path, foot)
+    if key not in _MAPS:
+        _MAPS[key] = MapFit(yaml_path, foot=list(foot))
+    return _MAPS[key]
 
 
 # ---------- 경로 ----------
@@ -280,3 +282,52 @@ def progress(poses, x, y, hint=0, window=40):
 
 def length(poses, i0=0):
     return sum(math.dist(poses[i][:2], poses[i + 1][:2]) for i in range(max(0, i0), len(poses) - 1))
+
+
+# ---------- 충전 칸 앞(CA)에서 그래프로: 제자리 회전이 안 될 때 후진 호 (041 charger_out, 12-16 mate2 · mate4 실주행) ----------
+
+def _rev_arc(fit, x, y, h, goal, r, sgn, step=0.01, max_len=1.5):
+    """(x, y, h) 에서 반지름 r 로 후진하며 돌다가 꼬리가 goal 을 향하면 곧게 goal 까지. [(x, y, 바라보는 방향)] 또는 None"""
+    pts, L = [(x, y, h)], 0.0
+    while True:
+        if abs(wrap(math.atan2(goal[1] - y, goal[0] - x) + math.pi - h)) < 0.03:
+            break
+        if L >= max_len:
+            return None
+        h += sgn * step / r
+        x -= step * math.cos(h)
+        y -= step * math.sin(h)
+        L += step
+        if fit is not None and not fit.fits(x, y, h):
+            return None
+        pts.append((x, y, h))
+    d = math.hypot(goal[0] - x, goal[1] - y)
+    n = max(1, int(d / 0.02))
+    for k in range(1, n + 1):
+        px, py = x + (goal[0] - x) * k / n, y + (goal[1] - y) * k / n
+        if fit is not None and not fit.fits(px, py, h):
+            return None
+        pts.append((px, py, h))
+    return pts
+
+
+def plan_exit(pose, goal, fit, radii=(0.08, 0.12, 0.18, 0.25), max_turn_deg=60, step_deg=5):
+    """(조금 돌고) 후진 호로 goal 까지. → dict(turn_to, path, turn_deg) 또는 None. 도는 각이 작은 것 → 경로가 짧은 것.
+    path 점 방향 = 로봇이 바라보는 쪽 (FollowPathReverse)"""
+    x, y, yaw = pose
+    for k in range(0, max_turn_deg + 1, step_deg):
+        found = []
+        for d in ((0,) if k == 0 else (k, -k)):
+            y0 = wrap(yaw + math.radians(d))
+            if not sweep_ok(fit, x, y, yaw, y0):
+                continue
+            for r in radii:
+                for sgn in (1, -1):
+                    p = _rev_arc(fit, x, y, y0, goal, r, sgn)
+                    if p:
+                        found.append((len(p), y0, p))
+        if found:
+            n, y0, p = min(found, key=lambda f: f[0])
+            return dict(turn_to=y0, path=p, turn_deg=round(math.degrees(wrap(y0 - yaw)), 1))
+    return None
+

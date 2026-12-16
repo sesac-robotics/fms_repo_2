@@ -154,7 +154,7 @@ class RosIO(Node):
     def path_ready(self):
         return self.fp.server_is_ready()
 
-    def _path_goal(self, poses, controller):
+    def _path_goal(self, poses, controller, checker='general_goal_checker'):
         from geometry_msgs.msg import PoseStamped
         g = FollowPath.Goal()
         g.path.header.frame_id = self.map_frame
@@ -166,13 +166,13 @@ class RosIO(Node):
             ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
             g.path.poses.append(ps)
         g.controller_id = controller
-        g.goal_checker_id = 'general_goal_checker'
+        g.goal_checker_id = checker
         self.path_pub.publish(g.path)
         return g
 
-    def path_send(self, poses, controller='FollowPath'):
-        """poses = [(x, y, yaw_rad), …] 2cm 경로. 결과 · 취소는 nav_result / nav_cancel"""
-        g = self._path_goal(poses, controller)
+    def path_send(self, poses, controller='FollowPathGraph', checker='general_goal_checker'):
+        """poses = [(x, y, yaw_rad), …] 2cm 경로 (방향 = 로봇이 바라보는 쪽, 후진도). 결과 · 취소는 nav_result / nav_cancel"""
+        g = self._path_goal(poses, controller, checker)
         with self.lock:
             self.nav_state, self.goal_handle = 'PENDING', None
         self.fp.send_goal_async(g).add_done_callback(self._on_goal)
@@ -311,7 +311,7 @@ class RosIO(Node):
                 self.mon.update_pose(PoseSample(self.get_clock().now().nanoseconds, (pose[0], pose[1]), pose[2]))
         return pose
 
-    def obstacle_watch(self, goal, path=None):
+    def obstacle_watch(self, goal, path=None, reverse=False):
         """path (12-16, path 구간) = [(x, y, yaw)] 감시할 경로 — 주면 Nav2 /plan 대신 이것만 (FollowPath 는 /plan 이 안 나옴)"""
         if not hasattr(self, 'mon'):
             raise RuntimeError('obstacle: true 구간인데 setup_obstacle() 을 안 함 (--obstacle-map / move_config obstacle_stop)')
@@ -321,7 +321,7 @@ class RosIO(Node):
             self.mon_fixed = bool(path) and goal is not None
         if self.mon_fixed:
             with self.lock:
-                self.mon.track_path(list(path))
+                self.mon.track_path(list(path), reverse=bool(reverse))
             self._mon_pose()
         elif goal is not None:
             pose = self.pose()

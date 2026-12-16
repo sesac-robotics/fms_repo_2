@@ -81,6 +81,10 @@ DEFAULT_CFG = dict(
     path_turn_w=0.2,              # path: 그 회전 속도 (rad/s)
     path_end_tol=0.14,            # path: 경로 끝을 살짝 지나 이 거리 안이면 도착
     path_turn_check=True,         # path: 돈 뒤 라이다로 방향 확인 · 8° 넘게 틀리면 AMCL 방향 고치고 다시 돎 (map 필요, 041 mate4 미끄러짐)
+    path_controller='FollowPathGraph',  # path: Nav2 controller_server 의 앞으로 전용 RPP (nav2_basket.yaml, allow_reversing false)
+    path_footprint=None,          # path: 몸 꼭짓점 [[x, y], …] base 기준 (지도 검사 · 제자리 회전 가능 판단). 없으면 바구니형
+                                  #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
+    path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
     path_track_giveup=8.0,        # path: 라이다 감시가 '경로 위치 미확인' 으로 이만큼 세우면 FAILED (FM 이 다시 보냄)
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
@@ -255,19 +259,32 @@ def _nav(name, x, y, yaw_rad, cfg, clear):
     return d
 
 
-def _drive(name, x, y, yaw_rad, cfg, clear):
-    """FM 노드까지 가는 구간: drive_mode path 면 path, 아니면 nav"""
+def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
+    """FM 노드까지 가는 구간: drive_mode path 면 path, 아니면 nav. prev = 출발 노드 (충전 칸 · CA 면 후진 호 허용)"""
     if cfg.get('drive_mode') != 'path':
         return _nav(name, x, y, yaw_rad, cfg, clear)
     d = dict(type='path', name=name, x=round(x, 4), y=round(y, 4), timeout=cfg['nav_timeout'], clear_costmaps=clear,
              map=cfg.get('map_path'), arc_fit=bool(cfg['path_arc_fit']), turn_deg=float(cfg['path_turn_deg']),
              turn_w=float(cfg['path_turn_w']), end_tol=float(cfg['path_end_tol']),
-             turn_check=bool(cfg['path_turn_check']), track_giveup=float(cfg['path_track_giveup']))
+             turn_check=bool(cfg['path_turn_check']), track_giveup=float(cfg['path_track_giveup']),
+             controller=str(cfg['path_controller']),
+             foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
+             rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg))
     if cfg.get('obstacle_stop'):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
                  avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
                  avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])
     return d
+
+
+def _charger_nodes(cfg):
+    """충전 칸과 그 접근 노드(CA) 이름"""
+    out = set(cfg.get('chargers', {}))
+    for c in cfg.get('chargers', {}):
+        ap = cfg.get('graph_slots', {}).get(c, {}).get('approach')
+        if ap:
+            out.add(ap)
+    return out
 
 
 def merge_path(raw, marks):
@@ -279,7 +296,7 @@ def merge_path(raw, marks):
         if (prev is not None and spec.get('type') == 'path' and prev.get('type') == 'path'
                 and pm is not None and pm[0] == PASSED):
             via = list(prev.get('via') or []) + [dict(name=pm[1], x=prev['x'], y=prev['y'])]
-            spec = dict(spec, via=via, clear_costmaps=bool(prev['clear_costmaps']),
+            spec = dict(spec, via=via, clear_costmaps=bool(prev['clear_costmaps']), rev_exit=bool(prev.get('rev_exit')),
                         timeout=float(prev['timeout']) + float(spec['timeout']))
             out[-1], om[-1] = spec, mark
             continue
@@ -377,7 +394,7 @@ def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
                 segs.append(_nav(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=True))
             add(segs, final)
             return segs[-1]['type']
-        add([_drive(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=last_kind not in (None, 'nav', 'path'))], final)
+        add([_drive(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=last_kind not in (None, 'nav', 'path'), prev=prev)], final)
         return raw[-1]['type']
 
     if cmd.type == MOVE:

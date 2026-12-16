@@ -73,8 +73,11 @@ class FakeIO:
     def path_ready(self):
         return True
 
-    def path_send(self, poses, controller='FollowPath'):
+    def path_send(self, poses, controller='FollowPathGraph', checker='general_goal_checker'):
         self.sends.append((round(self.t, 1), list(poses), controller))
+        self.rev = controller == 'FollowPathReverse'
+        if self.rev:
+            self.checkers = getattr(self, 'checkers', []) + [checker]
         self.true_at_send = self.true_yaw
         self.path, self.s, self.nav_state, self.end_t = list(poses), 0.0, 'ACTIVE', None
 
@@ -109,7 +112,7 @@ class FakeIO:
         side = abs(-(o[0] - self.x) * math.sin(self.yaw) + (o[1] - self.y) * math.cos(self.yaw))
         return REASON if 0.0 < ahead <= 0.25 and side < 0.08 else None
 
-    def obstacle_watch(self, goal, path=None):
+    def obstacle_watch(self, goal, path=None, reverse=False):
         self.watch, self.watch_path, self.clear_since = goal, path, None
 
     def obstacle_check(self, now):
@@ -142,7 +145,7 @@ class FakeIO:
                 if acc + d >= self.s - 1e-9:
                     f = (self.s - acc) / d if d > 1e-9 else 1.0
                     self.x, self.y = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
-                    self.yaw = self.true_yaw = math.atan2(y1 - y0, x1 - x0)
+                    self.yaw = self.true_yaw = (a0 if getattr(self, 'rev', False) else math.atan2(y1 - y0, x1 - x0))
                     break
                 acc += d
             if self.s >= L - 1e-9:
@@ -206,7 +209,7 @@ ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
 expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'CA4')], short(ev))
 expect('경로 1번 · Nav2 목표 0번 · 취소 0번', len(io.sends) == 1 and io.nav_sends == 0 and io.cancels == 0,
        (len(io.sends), io.nav_sends, io.cancels))
-expect('controller FollowPath', io.sends[0][2] == 'FollowPath')
+expect('controller FollowPathGraph (앞으로 전용)', io.sends[0][2] == 'FollowPathGraph')
 expect('CA4 도착', at(io, 'CA4'), (io.x, io.y))
 t_r6 = next(t for t, s, _, n, _ in ev if n == 'R6')
 expect('R6 PASSED 는 모퉁이를 돈 뒤 (R5→R6 0.95m / 0.15 ≈ 6s 넘어)', t_r6 > 6.0, t_r6)
@@ -309,6 +312,46 @@ for name, true_d, amcl_d in (('R6', 90, 115), ('R5', -90, -65), ('T2', 90, 90)):
     got = None if fix is None else round(math.degrees(fix))
     expect(f'{name} 실제 {true_d}° · AMCL {amcl_d}° → 고칠 각 {want if want else "없음"}',
            (got is None and want == 0) or (got is not None and abs(got - want) <= 3), (got, now_s, best_s, best_d))
+
+print('13) C4 에서 나와 CA4 (남쪽을 봄) → MOVE [R6, R7]: 바구니형은 CA4 에서 못 돎 → 조금 돌고 후진 호로 R6 → R6 에서 돌아 R7')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA4'], -90)
+r.last_node = 'CA4'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
+expect('첫 전송 = FollowPathReverse + reverse_goal_checker, 끝 = R6', io.sends[0][2] == 'FollowPathReverse' and io.checkers == ['reverse_goal_checker']
+       and math.dist(io.sends[0][1][-1][:2], G['R6']) < 0.01, [x[2] for x in io.sends])
+expect('후진 호 몸이 지도에 다 들어감', FIT.fits_path(io.sends[0][1]))
+expect('그다음 R6 에서 제자리 회전 → FollowPathGraph 로 R7', len(io.sends) == 2 and io.sends[1][2] == 'FollowPathGraph' and io.max_ang > 0,
+       ([x[2] for x in io.sends], io.max_ang))
+expect('R7 도착', at(io, 'R7'), (io.x, io.y))
+
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA3'], 90)
+r.last_node = 'CA3'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R4']))])
+expect('C3 (CA3 북쪽을 봄) → [R5, R4] 도 후진 호 → R5 → R4', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('ARRIVED', 1, 'R4')]
+       and io.sends[0][2] == 'FollowPathReverse' and FIT.fits_path(io.sends[0][1]), (short(ev), [x[2] for x in io.sends]))
+
+print('14) 같은 자리, 바구니 없는 로봇 (path_footprint) → CA4 에서 제자리 회전 후 앞으로 (후진 없음)')
+cfg_p = dict(cfg, path_footprint=[[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]])
+r, io = mc.MoveRunner(cfg_p, bays, robot_id=4), FakeIO(*G['CA4'], -90)
+r.last_node = 'CA4'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
+expect('후진 없음 · 회전 있음', all(x[2] == 'FollowPathGraph' for x in io.sends) and io.max_ang > 0, ([x[2] for x in io.sends], io.max_ang))
+
+print('15) C1 · C2 · C3→N3: CA 에서 다음 노드가 정면 → 돌지도 후진하지도 않고 바로 앞으로')
+for ca, yd, nodes in (('CA1', -90, ['N1', 'R4']), ('CA2', -90, ['N3', 'R4']), ('CA3', 90, ['N3', 'R4'])):
+    r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G[ca], yd)
+    r.last_node = ca
+    ev = run(r, io, [(0, C(1, mc.MOVE, nodes))])
+    expect(f'{ca} → {nodes}', short(ev)[-1] == ('ARRIVED', 1, nodes[-1]) and io.max_ang == 0 and
+           [x[2] for x in io.sends] == ['FollowPathGraph'], (short(ev), io.max_ang, [x[2] for x in io.sends]))
+
+print('16) 후진 호는 충전 칸 앞에서 출발할 때만 (R5 에서 출발하면 rev_exit 없음)')
+raw, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'R5')
+raw2, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'CA4')
+expect('R5 출발 False · CA4 출발 True (묶어도 유지)', raw[0]['rev_exit'] is False and raw2[0]['rev_exit'] is True and len(raw2) == 1,
+       (raw[0]['rev_exit'], raw2[0]['rev_exit'], len(raw2)))
 
 print('12) drive_mode 기본은 nav (예전 그대로)')
 cfg_n, _ = mc.load_config(os.path.join(HERE, 'move_config.yaml'))

@@ -359,9 +359,14 @@ class PathSeg(NavSeg):
     # turn_check: 돈 뒤 멈춰 라이다 스캔을 지도 벽에 맞춰 봐서 8° 넘게 덜/더 돌았으면 AMCL 방향을 고치고 남은 만큼 다시 돎
     #   (041 12-16 mate4: 바퀴가 미끄러져 AMCL 92° · 실제 약 60°). turn_checks 번까지
     # track_giveup: '경로상의 위치 미확인' · '지도 위치 급변' 으로 선 채 이만큼 지나면 FAIL (FM 이 다시 보냄, 041 8초)
-    DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPath', arc_fit=True,
+    # foot: 몸 꼭짓점 [[x, y], …] (지도 검사용, 없으면 바구니형). 로봇마다 다름 → 제자리 회전 가능한 곳이 다름
+    # rev_exit (12-16, 충전 칸 앞 CA 에서 출발할 때만): 첫 방향으로 제자리 회전이 지도상 안 되면 (바구니형 CA3 → R5, CA4 → R6)
+    #   조금 돌고 후진 호로 다음 노드까지 (rev_controller · rev_checker, 041 charger_out 실주행) → 그 노드에서 돌아 나머지 경로.
+    #   후진 길도 없으면 FAIL. rev_exit 가 아니면 돌 자리가 없을 때 돌지 않고 그대로 보냄
+    DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPathGraph', checker='general_goal_checker', arc_fit=True,
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
-                    turn_check=True, turn_checks=2, track_giveup=8.0)
+                    turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
+                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='reverse_goal_checker')
 
     def start(self, io, now):
         Segment.start(self, io, now)
@@ -374,10 +379,11 @@ class PathSeg(NavSeg):
         self.poses, self.prog, self.kind_note = [], 0, ''
         self.via_base, self.via_idx = 0, []
         self.checks, self.expect_yaw = 0, None
+        self.rev, self.rev_note = None, ''
         self.fit = None
         if p['map']:
             import path_plan
-            self.fit = path_plan.load_map(p['map'])
+            self.fit = path_plan.load_map(p['map'], p['foot'])
         self.phase, self.t_phase = 'connect', now
         if p['clear_costmaps']:
             io.clear_costmaps()
@@ -390,10 +396,12 @@ class PathSeg(NavSeg):
         """지금 자리 → 남은 노드. 반환: 먼저 돌 방향(rad) 또는 None"""
         import path_plan
         pose = io.pose()
+        self.rev = None
+        left = list(range(self.passed, len(self.via) + 1))          # 남은 노드 번호 (len(via) = 목표)
         pts = self._nodes_left()
         if pose is not None:
             if math.dist(pose[:2], pts[0]) < 0.03 and len(pts) > 1:
-                pts = pts[1:]                        # 바로 앞 노드 위에 있으면 그 노드는 빼고
+                pts, left = pts[1:], left[1:]        # 바로 앞 노드 위에 있으면 그 노드는 빼고
             pts = [pose[:2]] + pts
         self.poses, kind, corners = path_plan.plan(pts, self.fit, bool(self.p['arc_fit']))
         self.prog = 0
@@ -411,6 +419,19 @@ class PathSeg(NavSeg):
         if abs(math.degrees(err)) <= float(self.p['turn_deg']):
             return None
         if not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target):
+            if self.p['rev_exit']:
+                ex = path_plan.plan_exit(pose, pts[1], self.fit)
+                nm = self.via[left[0]].get('name', '?') if left[0] < len(self.via) else self.name
+                if ex is None:
+                    self.rev_note = f'첫 방향 {math.degrees(err):+.0f}° — 제자리 회전도 후진 호도 지도상 안 됨 ({nm} 쪽)'
+                    return None
+                self.rev = dict(ex, ix=left[0], name=nm, goal_xy=pts[1])
+                self.poses = ex['path']
+                self.kind_note = f'후진 호 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m → {nm} (먼저 {ex["turn_deg"]:+.0f}°)'
+                io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → {self.kind_note}')
+                if abs(math.degrees(wrap(ex['turn_to'] - pose[2]))) > float(self.p['turn_tol']):
+                    return ex['turn_to']
+                return None
             io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → 돌지 않고 보냄')
             return None
         return target
@@ -422,7 +443,11 @@ class PathSeg(NavSeg):
                 self.phase, self.t_phase = 'connect', now
             return RUNNING
         if self.phase == 'connect':
+            self.rev_note = ''
             self.turn_to = self._replan(io)
+            if self.rev_note:
+                self.note = self.rev_note
+                return FAIL
             if self.turn_to is not None:
                 pose = io.pose()
                 io.log(f'{self.label()} 먼저 제자리 회전 {math.degrees(pose[2]):.0f}° → {math.degrees(self.turn_to):.0f}°')
@@ -493,7 +518,14 @@ class PathSeg(NavSeg):
                 self.note = 'io 에 path_send 없음'
                 return FAIL
             if io.path_ready():
-                io.path_send(self.poses, str(p['controller']))
+                if self.rev:
+                    io.path_send(self.poses, str(p['rev_controller']), str(p['rev_checker']))
+                    io.log(f'{self.label()} FollowPathReverse 전송 · {self.kind_note}')
+                    if p['obstacle']:
+                        self._watch(io)
+                    self.phase, self.t_phase = 'driving', now
+                    return RUNNING
+                io.path_send(self.poses, str(p['controller']), str(p['checker']))
                 io.log(f'{self.label()} FollowPath 전송 ' + ' → '.join(
                     [v.get('name', '?') for v in self.via[self.passed:]] + [self.name]) + f' · {self.kind_note}')
                 if p['obstacle']:
@@ -502,6 +534,40 @@ class PathSeg(NavSeg):
             elif now - self.t_phase > p['server_wait']:
                 self.note = 'Nav2 액션 서버(follow_path) 없음'
                 return FAIL
+            return RUNNING
+        if self.phase == 'driving' and self.rev:
+            if p['obstacle']:
+                why = io.obstacle_check(now)
+                if why:
+                    io.nav_cancel()
+                    io.cmd(0.0, 0.0)
+                    self.block_t, self.block_why, self.phase = now, why, 'blocked'
+                    io.log(f'{self.label()} 후진 중 라이다 정지: {why} → 취소하고 섬')
+                    return RUNNING
+            r = io.nav_result()
+            if r is None:
+                if now - self.t0 > p['timeout']:
+                    io.nav_cancel()
+                    self.note = f'시간 초과 {p["timeout"]:.0f}s (후진 호) → 취소'
+                    return FAIL
+                return RUNNING
+            if r != 'SUCCEEDED':
+                self.note = f'후진 호 → {self.rev["name"]}: Nav2 결과 {r}'
+                if p['obstacle']:
+                    io.obstacle_watch(None)
+                return FAIL
+            if p['obstacle']:
+                io.obstacle_watch(None)
+            ix, nm = self.rev['ix'], self.rev['name']
+            self.rev = None
+            if ix >= len(self.via):
+                pose = io.pose()
+                self.passed = len(self.via)
+                self.note = (f'후진 호로 도착 (오차 {math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm)' if pose else '후진 호로 도착')
+                return DONE
+            self.passed = ix + 1
+            io.log(f'{self.label()} 후진 호로 {nm} 도착 → 남은 경로')
+            self.phase, self.t_phase = 'connect', now
             return RUNNING
         if self.phase == 'driving':
             pose = io.pose()
@@ -524,12 +590,29 @@ class PathSeg(NavSeg):
         return r
 
     def _after_turn(self, io, now):
+        if self.rev is not None:                     # 후진 호 앞 작은 회전을 마침 → 다시 찾지 않고 (반대쪽으로 또 돌게 됨) 지금 자리에서 호만 다시
+            import path_plan
+            pose = io.pose()
+            ex = path_plan.plan_exit(pose, self.rev['goal_xy'], self.fit, max_turn_deg=0) if pose is not None else None
+            if ex is not None:
+                self.poses = self.rev['path'] = ex['path']
+            self.turn_to, self.phase, self.t_phase = None, 'send', now
+            return RUNNING
         self.turn_to = self._replan(io)              # 돈 뒤 다시 (아직 많이 틀리면 한 번 더 돎)
         self.phase, self.t_phase = ('turn', now) if self.turn_to is not None else ('send', now)
         return RUNNING
 
     def _tick_blocked(self, io, now):
         why = self.block_why or ''
+        if self.rev:                                  # 후진 중에는 비켜 가지 않고 기다리기만
+            io.cmd(0.0, 0.0)
+            if io.obstacle_clear(now):
+                return self._resume(io, now, f'장애물 없어짐 ({now - self.block_t:.1f}s 섬)')
+            if now - self.block_t > float(self.p['obstacle_timeout']):
+                io.obstacle_watch(None)
+                self.note = f'후진 중 라이다 정지 {now - self.block_t:.0f}s — {why}'
+                return FAIL
+            return RUNNING
         if (('경로상의 위치 미확인' in why or '지도 위치 급변' in why) and float(self.p['track_giveup']) > 0
                 and now - self.block_t > float(self.p['track_giveup'])):
             io.cmd(0.0, 0.0)
@@ -552,7 +635,10 @@ class PathSeg(NavSeg):
 
     def _watch(self, io):
         """감시 경로 = 보낸 경로의 남은 부분 (FollowPath 는 /plan 을 안 냄)"""
-        io.obstacle_watch(self.goal, path=self.poses[self.prog:] or None)
+        if self.rev:
+            io.obstacle_watch(self.goal, path=self.poses, reverse=True)
+        else:
+            io.obstacle_watch(self.goal, path=self.poses[self.prog:] or None)
 
     def _left(self, io):
         import path_plan

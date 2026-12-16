@@ -71,8 +71,8 @@ class MoveIO(RosIO):
             self.nav_state, self.goal_handle = 'PENDING', None
         self.nav.send_goal_async(g).add_done_callback(lambda fut, no=no: self._on_goal_no(fut, no))
 
-    def path_send(self, poses, controller='FollowPath'):
-        g = self._path_goal(poses, controller)
+    def path_send(self, poses, controller='FollowPathGraph', checker='general_goal_checker'):
+        g = self._path_goal(poses, controller, checker)
         with self.lock:
             self.goal_no += 1
             no = self.goal_no
