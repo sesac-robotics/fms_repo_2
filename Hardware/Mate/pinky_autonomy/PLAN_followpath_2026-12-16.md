@@ -1,0 +1,103 @@
+# 043 기획: 041 그래프 주행을 로봇 오케스트레이터(move_node)에 다시 넣기
+
+작성 2026-12-16 · won5 + Claude. 구현 전에 확인받을 계획이다. 맨 아래 진행 기록은 작업하는 사람(AI)이 계속 이어 적는다.
+이 문서는 작업 브랜치 `feat/orchestrator-followpath`(`feat/vision_avoid`에서 땀)의 `Hardware/Mate/pinky_autonomy/`에 두고 구현과 함께 올린다.
+
+## 1. 목표
+
+- 041은 **관제가 로봇에 직접** 주행 명령을 보냈다.
+  - 관제가 호 경로를 만들어 Nav2 `FollowPath`로 보냈다.
+  - 충전 칸 출입도 관제가 `cmd_vel`로 직접 움직였다.
+- 043은 git 최신판처럼 바꾼다.
+  - **관제는 노드 id만 보낸다** (`/mateN/move_cmd`, MoveCommand: MOVE · DOCK_IN · DOCK_OUT · STOP).
+  - **로봇의 오케스트레이터(move_node)가 그 노드들로 그래프 주행**을 하고, 결과만 보낸다 (`/mateN/move_status`).
+- 041에서 실주행으로 확인한 주행 품질을 로봇 쪽으로 옮긴다.
+  - 모퉁이 호, 출발 전 회전과 라이다 방향 확인, 충전 칸 C1 직진 출발, 경로 끝 처리
+- 041의 교통 규칙은 관제 쪽에 둔다.
+
+## 2. 기준
+
+| 쪽 | 기준 | 비고 |
+|---|---|---|
+| 로봇 | **`origin/feat/vision_avoid` `018bbdc`** (12-16 14:33, jiu: 라이다 정지 → 비전 비켜 가기, won5 비전 모듈)의 `Hardware/Mate/pinky_autonomy/operator/` | 오케스트레이터 연동이 늘어나 이 브랜치에서 작업하기로 함 (12-16 사용자). `move_node.py` · `move_core.py` · `orch_core.py` · `orchestrator.py` · `scan_monitor.py` · `move_config.yaml`. `farmmate_mission/core/`는 `sync.sh`가 만드는 복사본이라 원본(operator · dock)만 고친다 |
+| 관제 | 같은 브랜치의 `Servers/FM` (main `d60d840`과 같음) | `FM_LINK=cmd` (move_cmd 링크) 그대로 |
+| 041 | 브랜치 `review/followpath-graph-041` (`a378707`)의 `Servers/FM` | 옮길 기능의 출처 (12-16 실주행판, 참고용) |
+
+**작업 장소**
+- 브랜치 `feat/orchestrator-followpath` (`feat/vision_avoid` `018bbdc`에서 땀).
+- `1216_jiu_testbranch`(`d52bc70`)는 vision_avoid 위에 사람 추종(person following v1~v3)과 추종 상태(`follow_cmd`, `FollowMode`)를 더한 브랜치다. 그 부분은 043 범위 밖이므로 가져오지 않는다. 나중에 두 브랜치가 합쳐질 때 `move_core` · `move_node`가 겹치므로, 추종 코드가 있는 자리는 피해서 고친다.
+- `fms_repo_2`와 `branches/`는 건드리지 않는다.
+
+## 3. 이미 feat/vision_avoid에 있는 것 (다시 만들지 않음)
+
+- MOVE의 Nav2 주행: `NavSeg`, `NavigateThroughPoses`로 경유 노드를 묶는다.
+- 라이다 정지 · 재개와 비전 비켜 가기 (`obstacle_stop` · `obstacle_avoid`, 기본 꺼짐, 실물 미시험)
+  - 감시기 `scan_monitor.py`는 won5 026 · 041 계열을 수정 없이 복사한 것이다.
+  - 비켜 가기는 비전 노드 `path_follow_onboard.py --lidar-guard --avoid-planner`가 맡고, 끝나면 Nav2 목표를 다시 보낸다.
+- 충전 칸 들어가기: CA 정렬 → 줄 따라 V 시작점 → `cdock` (`charger_mode: lidar`)
+  - 041의 `charger_in.py`와 같은 순서다.
+- 충전 칸 나오기: 접근 노드까지 곧게 (`DriveSeg`)
+- 선반 칸 도킹 · 나오기: dock 노드 (`bay_undock`, `undock_face`)
+
+## 4. 옮길 것 (041 → 로봇 오케스트레이터)
+
+| # | 041 기능 | 041 파일 | 로봇 쪽 자리 | 방법 |
+|---|---|---|---|---|
+| R1 | **FollowPath 그래프 주행** (노드 사이 직선 + 모퉁이 호, 경유 노드에서 안 섬) | `ros_driver._follow_path`, `graph_path.dense_path` | `orch_core`에 새 구간 `PathSeg` (kind `path`). `RosIO`에 `follow_path_send` 추가 (`FollowPath` 액션, controller `FollowPath`) | `move_core.plan()`이 이어진 MOVE 노드들을 `nav` 묶음 대신 `path` 한 구간으로 만든다. 설정 `drive_mode: path` (기본 `nav` = 지금 그대로) |
+| R2 | **모퉁이별 반지름** (지도 1cm로 몸 여유가 가장 큰 4~30cm, 긴 호) | `arc_fit.py`, `footprint.py` | `operator/arc_fit.py` · `footprint.py` 복사 | 로봇이 `move_config`의 `map`으로 계산한다. scipy 필요 (로봇 확인) |
+| R3 | **출발 전 제자리 회전** (30° 넘게 틀리면 먼저 천천히 돎, 지도로 돌 자리 확인) | `ros_driver._turn_first*`, `charger_out.sweep_ok` | `PathSeg` 앞 단계 (phase `turn`) | 기존 `AlignSeg.sweep`와 겹친다. 하나로 정리 |
+| R4 | **돈 뒤 라이다 방향 확인** (8° 넘게 덜 돌았으면 AMCL `initialpose` 고치고 다시 돎) | `turn_check.py` | `operator/turn_check.py` + `PathSeg` phase `check` · `amcl` | 로봇에서 `/scan`과 지도를 바로 읽어 통신 지연이 없다 |
+| R5 | **경로 끝 지남 = 도착** (3cm 넘게 지나고 14cm 안) · 추적 포기 8초 | `scan_follow._past_end` | `PathSeg.tick` | |
+| R6 | **라이다 정지 · 재개 · 비켜 가기를 FollowPath에도** | `scan_follow.py` | `PathSeg`가 `NavSeg`의 `obstacle` · `avoid` 처리를 같이 씀 (취소 → 비면 남은 경로로 다시 보냄, 비켜 가기 `VisionSeg` 뒤에도 남은 경로로) | 남은 경로 = 지금 위치 이후의 dense 경로. 감시기에 넘기는 경로를 Nav2 `/plan` 대신 우리 dense 경로로 주면 더 정확하다 |
+| R7 | **충전 칸 직진 출발** (C1: 다음 노드가 정면 20° 안이면 돌지 않고 그대로) | `charger_out.forward_ok` | DOCK_OUT 뒤 첫 MOVE의 `PathSeg` | 지금 위치(CA)에서 다음 노드 방향이 20° 안이면 회전을 건너뛴다 |
+| R8 | **C2 · C3 · C4 후진 호 출발** | `charger_out.plan_exit`, `FollowPathReverse` | 첫 MOVE 앞에 `PathSeg(reverse)` | 지도상 이것만 들어간다(041 계산). Nav2 `FollowPathReverse` · `reverse_goal_checker` 필요 |
+| R9 | **도킹 노드 CPU 줄이기** | (039 `dock_only.launch.py`) | `farmmate_mission/launch/mission.launch.py` | `OPENBLAS_NUM_THREADS=1` · `OMP_NUM_THREADS=1` |
+
+## 5. 관제에 둘 것 (041 → `Servers/FM`, cmd 링크)
+
+| # | 041 기능 | 파일 | 비고 |
+|---|---|---|---|
+| F1 | 칸 옆 대기 | `manager._aisle_wait` | 링크와 무관 |
+| F2 | 순서 대기 줄이기 | `manager._order_skip` | 링크와 무관 |
+| F3 | 회전 못 하는 자리에서 꺾이는 첫 간선 금지 | `navgraph.start_turn_ok`, `mapf` | 링크와 무관 |
+| F4 | **모퉁이에서 MOVE를 끝내지 않기** (`CORNER_PASS`: 다음 노드까지 이어 보내거나 모퉁이 앞에서 대기) | `manager._stop_corner` | 로봇이 모퉁이에서 호를 그리려면 그 **다음 노드**를 알아야 한다. MOVE 끝 노드가 모퉁이면 로봇이 거기 서서 돌게 된다 |
+| F5 | 라이다 정지 교착 풀기 · 60초 알림 | `manager._scan_deadlock`, `_scan_alert` | 로봇이 '장애물로 서 있음'을 관제에 알려야 한다. MoveStatus에 상태가 없으므로 6절 질문 1 |
+
+041의 관제 직접 주행 코드(`scan_follow.py`, `charger_in.py`, `charger_out.py`, `ros_driver`의 follow 부분)는 가져오지 않는다.
+
+## 6. 정할 것 (구현 전에 확인)
+
+1. **로봇이 '장애물 정지 중'을 관제에 알리는 방법.** F5와 화면 표시에 필요하다.
+   - (가) MoveStatus `message`에 `OBSTACLE ...`을 넣어 ACCEPTED를 다시 보낸다. 메시지 변경이 없다. **추천**
+   - (나) farmmate_msgs에 상태를 추가한다. 관제 · 로봇 둘 다 다시 빌드해야 한다.
+2. **MOVE 한 번의 노드 수.** 지금 관제는 2개씩 보낸다(LOOKAHEAD 2).
+   - 로봇은 새 MOVE가 오면 주행을 끊지 않고 이어 보낸다(`move_core` `keep_nav`).
+   - `PathSeg`도 같게 한다. 다만 경로를 바꿔 보낼 때 RPP가 잠깐 느려지는지 실차로 확인해야 한다.
+3. **로봇 Nav2 설정.** 041은 039 시험 실행기가 Nav2 설정을 덮어썼다.
+   - 덮어쓴 값: `FollowPath` RPP `use_rotate_to_heading: false` · `use_collision_detection: true`, `FollowPathReverse`, `reverse_goal_checker`
+   - 팀 `farmmate_navigation` 설정에 넣을지, `move_node`가 켤 때 파라미터로 바꿀지 정해야 한다.
+4. **mate4 `farmmate_mission` 다시 빌드.** 12-10 설치본이라 cdock 옵션이 없다. 로봇 작업은 담당과 맞춘다.
+
+## 7. 순서
+
+1. `repo/` 복제와 `feat/vision_avoid`에서 작업 브랜치 `feat/orchestrator-followpath` 만들기. 로봇 쪽 PC 시험 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py`가 지금 통과하는지 본다.
+2. R2 · R1: `arc_fit` · `footprint` · `dense_path` 복사, `PathSeg` + `RosIO.follow_path_send`, `drive_mode: path`. 가짜 로봇 시험에 호 경로 검사를 추가한다.
+3. R3 · R4 · R5 · R6: 출발 회전, 라이다 방향 확인, 경로 끝, 장애물 정지를 `PathSeg`에 넣는다.
+4. R7 · R8: 충전 칸 출발(C1 직진, C2~C4 후진 호).
+5. R9: launch 스레드 제한.
+6. F1~F5: 관제 쪽 이식 (cmd 링크에서 동작 확인).
+7. 실주행: mate2(C1) 한 대 → mate4(C4) 한 대 → 두 대. trace · `move_events.csv` · `move_trace/`로 확인한다.
+
+## 8. 위험
+
+- 로봇 CPU가 늘어난다. 호 계산은 명령마다 한 번이고 결과를 캐시하며, 라이다 방향 확인은 회전 뒤에만 한다.
+  - 12-16 mate4는 도킹 노드만으로도 과부하였다. R9를 먼저 넣는다.
+- 041에서 관제가 쓰던 `FM_SCAN_TIMEOUT` 같은 지연 허용값은 로봇 안에서 재면 대부분 필요 없다. 로봇 쪽 기본값으로 다시 정한다.
+- `feat/vision_avoid`의 라이다 정지 · 비켜 가기는 실물 시험 전이다(12-16 CHANGES). FollowPath를 붙이는 것과 별개로, 먼저 `drive_mode: nav` 그대로 정지 · 비켜 가기를 실물로 확인하는 것이 좋다.
+- 브랜치가 그 사이 바뀌면 다시 맞춰야 한다. `1216_jiu_testbranch`와 나중에 합쳐질 때 `move_core` · `move_node`가 겹친다.
+
+## 진행 기록
+
+- 2026-12-16: 계획 작성. 처음엔 `1216_jiu_testbranch` 기준으로 썼다.
+- 2026-12-16: 사용자 결정으로 작업 브랜치를 `feat/vision_avoid`(`018bbdc`)로 바꿨다. 이 브랜치는 jiu 브랜치에서 추종 부분을 뺀 것이다(`move_core` −171줄 · `move_node` −135줄). `CHANGES_2026-12-16.md`를 읽고 3절 · R6에 반영했다. 구현 전 6절 확인 대기.
+- 2026-12-16: 작업 브랜치 `feat/orchestrator-followpath`를 만들고 이 문서를 넣었다. 시작 전 PC 시험 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py` 모두 통과. 구현과 함께 올린다.
