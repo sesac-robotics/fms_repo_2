@@ -241,12 +241,15 @@ print('6) 라이다 정지 → 비면 남은 경로를 지금 자리에서 다�
 cfg_o = dict(cfg, obstacle_stop=True)
 r, io = mc.MoveRunner(cfg_o, bays, robot_id=4), FakeIO(*G['R4'], -90, obstacle=(2.04, 0.85, 8.0))
 ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
-expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'CA4')], short(ev))
+expect('보고', [e for e in short(ev) if e != ('ACCEPTED', 1, 'R5')] == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'CA4')], short(ev))
 expect('섬(취소 1번) → 다시 보냄 (경로 2번)', io.cancels == 1 and len(io.sends) == 2, (io.cancels, len(io.sends)))
 p2 = io.sends[1][1]
 expect('다시 보낸 경로는 지금 자리에서 시작 · R5 는 안 되돌아감', p2[0][1] < G['R5'][1] and all(p[1] <= G['R5'][1] + 1e-6 for p in p2),
        (p2[0][:2],))
 expect('감시 경로 = 보낸 경로 (Nav2 /plan 아님)', io.watch_path is None or len(io.watch_path) > 2)
+
+mv = [(s_, m) for _, s_, _, _, m in ev if m.startswith(('OBSTACLE', 'RESUME'))]
+expect('FM 에 알림: ACCEPTED OBSTACLE <이유> → ACCEPTED RESUME', mv == [('ACCEPTED', 'OBSTACLE 진행 경로의 장애물 감지'), ('ACCEPTED', 'RESUME')], mv)
 
 print('7) plan: DOCK_IN C4 [R6, CA4, C4] → 접근 노드 · CA4 가 한 path 로 묶이고 뒤는 정렬 · 도킹 (nav 없음)')
 raw, marks = mc.plan(C(1, mc.DOCK_IN, ['R6', 'CA4', 'C4'], 'C4') if 'C4' in G else

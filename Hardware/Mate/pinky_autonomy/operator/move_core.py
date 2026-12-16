@@ -601,6 +601,7 @@ class MoveRunner:
                 io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 멈춤')
             self.history.append((self.cmd.cmd_no, '바뀜'))
         self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
+        self.obst = None
         if cmd.type == STOP:
             io.cmd(0.0, 0.0)
             io.log(f'move_cmd {cmd.describe()}: 정지')
@@ -644,10 +645,23 @@ class MoveRunner:
         cur = self.mission.cur
         if cur is not None and cur.kind in ('nav', 'path'):
             self._via(cur, getattr(cur, 'passed', 0))
+        self._obstacle_report(cur if r == core.RUNNING else None)
         if r != core.RUNNING:
             self.history.append((self.cmd.cmd_no, r))
             self.mission = None
         return r
+
+    def _obstacle_report(self, cur):
+        """라이다로 서면 FM 에 ACCEPTED(같은 cmd_no) + 'OBSTACLE <이유>', 다시 가면 'RESUME' (12-16 계획 6절 1).
+        비켜 가는 중(avoid)도 선 것으로 봄 (FM 예약 경로를 벗어나 있음). 구간이 끝나면 RESUME 없이 끝 보고가 대신함"""
+        blocked = cur is not None and cur.kind in ('nav', 'path') and getattr(cur, 'phase', '') in ('blocked', 'avoid')
+        if blocked and self.obst is None:
+            self.obst = cur.block_why or '장애물'
+            self._emit(ACCEPTED, self.last_node or '', f'OBSTACLE {self.obst}')
+        elif not blocked and self.obst is not None:
+            self.obst = None
+            if cur is not None:
+                self._emit(ACCEPTED, self.last_node or '', 'RESUME')
 
     def _remember_block(self, io, now):
         """칸 앞에서 못 돈 방향 = 그 칸 통로 방향(axis 두 쪽) 중 지금 로봇 방향에 가까운 쪽"""
