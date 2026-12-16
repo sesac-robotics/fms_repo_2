@@ -149,3 +149,10 @@
   - 7번(관제 F4 · F5): 사용자 결정대로 관제 코드는 고치지 않고 `Servers/FM/README_followpath.md`에만.
   - 알려 둘 것: 감시기는 후진 중(`active_reverse`)에는 검사하지 않는다(041도 같음). 충전 칸 앞 후진 호(약 30cm, 0.04m/s) 동안은 Nav2 RPP 충돌 검사(`use_collision_detection`)에만 기댐.
 
+
+### 12-16 mate4 첫 실주행 (drive_mode nav) — Nav2 설정 고침 (85fad91 · deploy 9bfda6a)
+- `deploy/mate-followpath`를 mate4 `~/fms_repo_2`에 새로 받아 빌드(`mate.env`: mate4 · 도메인 14 · C4).
+- C4 나오기(DOCK_OUT)는 정상. 그다음 MOVE R6 R5에서 Nav2가 매번 거부(`Failed to find goal checker name`) → 기다림 · 뒤로 물러나기 복구만 하다 멈춤.
+- 원인: `goal_checker_plugins`에 `reverse_goal_checker`를 더해 둘이 되자, `goal_checker_id`가 없는 팀 BT의 FollowPath를 Nav2가 받지 않음.
+- 고침: `reverse_goal_checker`를 빼고 후진 호도 `general_goal_checker`(5 cm · 0.22 rad)를 씀. 팀 BT는 그대로.
+- 교훈: Nav2 설정에 플러그인을 더할 때는 bt_navigator 주행(drive_mode nav)도 실물로 한 번 확인한다.
