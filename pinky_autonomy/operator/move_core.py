@@ -88,6 +88,8 @@ DEFAULT_CFG = dict(
     path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
     path_back_out=True,           # path: 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽(120° 넘게)이고 돌 자리가 없으면 줄을 따라 후진해
                                   #   돌 수 있는 첫 노드까지 → 거기서 돌아 앞으로 (12-16 mate4 F1W → F1E, 2.5초마다 FAILED 반복)
+    path_reroute=True,            # path: 돌 자리가 없어 그 방향으로 못 가면, 앞으로 갈 수 있는 이웃 노드를 FAILED 'REROUTE at=… fwd=…' 로
+                                  #   관제에 알리고 서 있음 (12-16 사용자). 관제가 그 노드로 길을 다시 줘야 함 (README_followpath 7절)
     path_obstacle_stop=True,      # path: obstacle_stop 이 false 여도 그래프 경로 앞을 라이다로 보고 섬 (비켜 가기는 obstacle_avoid).
                                   #   FollowPathGraph 는 Nav2 충돌 검사를 끔 (좁은 F 줄에서 '앞에 충돌' 오판, 12-16 mate4) → 이 감시가 대신
     path_track_giveup=8.0,        # path: 라이다 감시가 '경로 위치 미확인' 으로 이만큼 세우면 FAILED (FM 이 다시 보냄)
@@ -285,7 +287,9 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
              rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
              turn_guard=bool(cfg['path_turn_guard']),
-             back_out=bool(cfg['path_back_out']))
+             back_out=bool(cfg['path_back_out']), reroute=bool(cfg['path_reroute']),
+             graph_nodes=cfg.get('graph_nodes') or None,
+             graph_adj={k: sorted(v) for k, v in (cfg.get('graph_adj') or {}).items()} or None)
     if cfg.get('obstacle_stop') or (cfg.get('path_obstacle_stop') and cfg.get('map_path')):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
                  avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
@@ -660,7 +664,9 @@ class MoveRunner:
         # path (FollowPath) 는 같은 액션이라 새 경로가 앞 경로를 이어받음 (지금 자리에서 다시 만듦)
         keep_nav = (cmd.type == MOVE and err is None and segs and segs[0].kind in ('nav', 'path')
                     and cur is not None and cur.kind == segs[0].kind and cur.phase == 'driving'
-                    and bool(segs[0].p.get('through')) == bool(cur.p.get('through')))
+                    and bool(segs[0].p.get('through')) == bool(cur.p.get('through'))
+                    and not getattr(cur, 'rev', None))        # 후진(후진 호 · 줄 따라 후진) 중이면 이어받지 않음: 서서 새로 계획
+                                                              #   (12-16 mate4: 후진 중 받은 MOVE 를 앞으로 이어 보내 경로를 놓침)
         if self.mission is not None:
             if keep_nav:
                 if segs[0].kind == 'path':
@@ -691,8 +697,9 @@ class MoveRunner:
         if self.cfg.get('drive_mode') == 'path' and cmd.type in (MOVE, DOCK_IN):
             f = getattr(fill_skipped(cmd, self.cfg, self.last_node), 'filled', None)
             if f:
-                io.log(f'move_cmd {cmd.describe()}: 그래프에서 이웃이 아닌 노드 사이를 {", ".join(f)} 로 채움 '
-                       f'(관제가 모퉁이 노드를 뺐음 — 관제 FM_SKIP_CORNER=0 권장, Servers/FM/README_followpath.md 1-1)')
+                why = ('이어받기: 앞 명령의 아직 안 지난 노드 — 정상' if keep_nav
+                       else '관제가 모퉁이 노드를 뺐을 수 있음 — 관제 FM_SKIP_CORNER=0 권장, Servers/FM/README_followpath.md 1-1')
+                io.log(f'move_cmd {cmd.describe()}: 지난 노드 {self.last_node} 와 이웃이 아니라 {", ".join(f)} 로 채움 ({why})')
         io.log(f'move_cmd {cmd.describe()} → ' + ' → '.join(f'{s.kind}:{s.name}' for s in segs))
         self._emit(ACCEPTED)
         return True

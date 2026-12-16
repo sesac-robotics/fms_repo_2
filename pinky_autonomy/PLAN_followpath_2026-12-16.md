@@ -172,3 +172,13 @@
   → 관제: `Servers/FM/README_followpath.md` 7절 검토 의견(MAPF가 칸 수만 봐서 되돌아가는 길을 고름, 방향을 보는 길 찾기 제안).
 - 남은 것: R4→N1 한 번 4초 만에 ABORTED(충돌 경고 없음, 원인 미확인). 이어받기 때 '관제가 모퉁이 노드를 뺐음' 로그 문구가 틀림(아직 안 지난 노드를 채운 것).
 - 후진 중 라이다 감시 없음(감시기 `active_reverse`) — 줄 따라 후진은 Nav2 `FollowPathReverse` 충돌 검사(켜 둠)만. 좁은 줄에서 그 검사가 같은 오판을 하면 후진도 멈출 수 있음 → 실물 확인.
+
+### 12-16 mate4 path 실주행 2 — 같은 작업 (1-1 → F1W → C4), 18:00
+- 좋아짐: F 줄 Nav2 충돌 오판 없음. F1W에서 줄 따라 후진 1.42 m → F1E 동작.
+- 문제: ① 후진 중 받은 MOVE를 이어받아(keep_nav) 서쪽을 본 채 앞으로 보냄 → 경로 위치 놓침 FAIL.
+  ② F1E 모퉁이를 돌아 F2E로 후진 중 `FollowPathReverse` 충돌 판정(바구니가 앞장섬) → ABORTED.
+  ③ 도킹에서 나온 직후 감시기가 38.8초 전 위치와 비교해 '지도 위치 급변' → FAIL(다음 명령은 정상).
+- 고침: ① 후진 중엔 이어받지 않음. ③ 감시 시작 때 위치부터 새로 받음(orchestrator.obstacle_watch).
+  ② 사용자 결정 — 후진은 곧은 줄 안에서만(A), 그리고 실패/긴 후진보다 **관제에 앞으로 갈 길을 다시 달라고 요청**:
+     `path_reroute` → FAILED `REROUTE at=F1W fwd=F2W` (F1W에서 남쪽 F2W는 제자리 90° 가능). 앞으로 갈 이웃이 없을 때만 곧은 줄 후진.
+  관제 쪽 처리는 README_followpath 7-5 (ros_driver가 message 전달 + manager가 금지 간선으로 다시 계획).

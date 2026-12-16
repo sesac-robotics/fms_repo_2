@@ -345,8 +345,29 @@ def node_index(poses, nodes):
     return out
 
 
+def forward_options(fit, pose, here, nodes, adj, turn_deg=30.0):
+    """지금 자리(here 노드 근처)에서 앞으로 갈 수 있는 이웃 노드: 지금 방향과 turn_deg 안이거나 제자리 회전이 지도상 됨"""
+    out = []
+    for v in sorted(adj.get(here, ())):
+        if v not in nodes:
+            continue
+        d = math.atan2(nodes[v][1] - pose[1], nodes[v][0] - pose[0])
+        if abs(math.degrees(wrap(d - pose[2]))) <= turn_deg or sweep_ok(fit, pose[0], pose[1], pose[2], d):
+            out.append(v)
+    return out
+
+
+def _straight(poses, k, tol_deg=20.0):
+    """경로 0 ~ k 가 곧은가 (모퉁이 호 없음)"""
+    if k < 2:
+        return True
+    a0 = math.atan2(poses[1][1] - poses[0][1], poses[1][0] - poses[0][0])
+    return all(abs(math.degrees(wrap(math.atan2(poses[i + 1][1] - poses[i][1], poses[i + 1][0] - poses[i][0]) - a0))) <= tol_deg
+               for i in range(k))
+
+
 def plan_back(poses, node_ix, fit, stop_short=0.10):
-    """경로를 뒤로 (몸은 지금처럼 경로 반대쪽을 봄) 따라가다 제자리로 돌 수 있는 첫 노드에서 멈춤.
+    """경로를 뒤로 (몸은 지금처럼 경로 반대쪽을 봄) 따라가다 제자리로 돌 수 있는 첫 노드에서 멈춤. 곧은 구간만 (모퉁이 앞에서 끝).
     node_ix = 남은 노드의 경로 점 번호 (마지막 = 목표). 반환 (j, 후진 경로 [(x, y, 바라보는 방향)]) 또는 None
     j = 멈출 노드 순번 (node_ix 안). 마지막 노드면 끝까지 후진 (돌 필요 없음)"""
     if len(poses) < 2:
@@ -354,6 +375,8 @@ def plan_back(poses, node_ix, fit, stop_short=0.10):
     for j, k in enumerate(node_ix):
         if k < 1:
             continue
+        if not _straight(poses, k):
+            return None                              # 곧은 줄 안에서만 후진 (모퉁이를 바구니 앞세워 돌면 Nav2 충돌 오판, 12-16 F1E → F2E)
         back = [(x, y, wrap(a + math.pi)) for x, y, a in poses[:k + 1]]
         arr = math.atan2(poses[k][1] - poses[k - 1][1], poses[k][0] - poses[k - 1][0])
         back[-1] = (back[-1][0], back[-1][1], wrap(arr + math.pi))

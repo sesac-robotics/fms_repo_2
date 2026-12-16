@@ -227,7 +227,7 @@ class FakeIO:
 
 
 cfg, bays = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
-cfg.update(obstacle_stop=False, obstacle_avoid=False)   # 시험은 현장 설정(12-16 jiu 켬)과 무관하게 — 가짜 로봇엔 비전 노드 없음
+cfg.update(obstacle_stop=False, obstacle_avoid=False, path_reroute=True)   # 시험은 현장 설정과 무관하게 (12-16 jiu 비켜 가기 켬 · reroute 끔)
 cfg['drive_mode'] = 'path'
 G = cfg['graph_nodes']
 FIT = pp.load_map(cfg['map_path'])
@@ -510,10 +510,18 @@ q = min(mid, key=lambda p_: math.dist(p_[:2], G['R4']))
 st = drive_monitor(box=(q[0], q[1]))
 expect('호 가운데 5cm 물체 → 앞에서 섬 (장애물)', len(st) == 1 and '장애물' in st[0][1], st)
 
-print('21) F1W 에서 서쪽을 봄 → MOVE [F1M, F1E] (12-16 mate4 실주행: 줄 안에서 못 돌아 2.5초마다 FAILED) → 줄 따라 후진')
+print('21) F1W 에서 서쪽을 봄 → MOVE [F1M, F1E] (12-16 mate4 실주행: 줄 안에서 못 돌아 2.5초마다 FAILED)')
 for nm in ('F1W', 'F1M', 'F1E'):
     expect(f'{nm} 에서 제자리 180° 는 지도상 안 됨 (바구니형)', not pp.sweep_ok(FIT, *G[nm], math.pi, 0.0))
 r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['F1W'], 180)
+r.last_node = 'F1W'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))])
+msg = ev[-1][4] if ev else ''
+expect('움직이지 않고 FAILED REROUTE at=F1W fwd=F2W (F1W 에서 남쪽 F2W 로는 제자리 90° 가 됨)',
+       [e[1] for e in ev] == ['ACCEPTED', 'FAILED'] and 'REROUTE at=F1W fwd=F2W' in msg and not io.sends, (short(ev), msg))
+
+print('    path_reroute: false 면 곧은 줄 따라 후진 (12-16 앞 판)')
+r, io = mc.MoveRunner(dict(cfg, path_reroute=False), bays, robot_id=4), FakeIO(*G['F1W'], 180)
 r.last_node = 'F1W'
 ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))])
 expect('보고 (F1M 지나 F1E 도착)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
@@ -522,6 +530,26 @@ expect('후진 경로 몸이 앞으로 갈 때만큼 지도에 들어감 · 몸�
        all(FIT.fits(*q) or not FIT.fits(q[0], q[1], pp.wrap(q[2] + math.pi)) for q in io.sends[0][1])
        and all(abs(pp.wrap(a - math.pi)) < 0.2 for _, _, a in io.sends[0][1]), io.sends[0][1][:2])
 expect('F1E 도착 (줄 끝 벽에 바구니가 닿기 전 10cm 안에서 섬)', math.dist((io.x, io.y), G['F1E']) <= 0.10, (io.x, io.y))
+
+print('    후진 중에 받은 MOVE 는 이어받지 않음 (12-16 mate4: 서쪽을 본 채 앞으로 이어 보내 경로를 놓침)')
+r, io = mc.MoveRunner(dict(cfg, path_reroute=False), bays, robot_id=4), FakeIO(*G['F1W'], 180)
+r.last_node = 'F1W'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E'])), (4.0, C(2, mc.MOVE, ['F1E']))], until=60)
+expect('#2 는 앞 명령을 멈추고 새로 (이어받기 아님)', any('#2' in l and '멈춤' in l for l in io.logs)
+       and not any('#2' in l and '멈추지 않고' in l for l in io.logs), [l for l in io.logs if '#2' in l][:2])
+expect('그다음도 후진으로 (앞으로 보내지 않음)', all(x[2] == 'FollowPathReverse' for x in io.sends), [x[2] for x in io.sends])
+
+print('    F1E 에서 동쪽을 봄 (줄 끝, 앞으로 갈 이웃 없음)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['F1E'], 0)
+r.last_node = 'F1E'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1W']))], until=80)
+expect('→ [F1M, F1W]: 곧은 줄이라 후진으로 F1W', [x[2] for x in io.sends] == ['FollowPathReverse']
+       and short(ev)[-1][0] == 'ARRIVED', (short(ev), [x[2] for x in io.sends]))
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['F1E'], 0)
+r.last_node = 'F1E'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F2E']))])
+msg = ev[-1][4] if ev else ''
+expect('→ [F2E]: 모퉁이라 후진도 안 함 → FAILED REROUTE fwd= (사람 확인)', not io.sends and 'REROUTE at=F1E fwd= ' in msg, (short(ev), msg))
 
 r, io = mc.MoveRunner(dict(cfg, path_back_out=False), bays, robot_id=4), FakeIO(*G['F1W'], 180)
 r.last_node = 'F1W'

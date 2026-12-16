@@ -320,6 +320,8 @@ class RosIO(Node):
             self.mon.clear_tracking()
             self.mon_watch, self.mon_goal, self.mon_plan_t = goal is not None, goal, None
             self.mon_fixed = bool(path) and goal is not None
+        self._mon_pose()   # 감시를 쉬는 동안(도킹 등) 멈춰 있던 마지막 위치로 새 경로를 맞추면 '지도 위치 급변'
+                           #   (12-16 mate4: 38.8초 전 위치와 21.5cm 차이로 FAIL) → 지금 위치부터 (추적 없음 = 위치만 갱신)
         if self.mon_fixed:
             with self.lock:
                 self.mon.track_path(list(path), reverse=bool(reverse))

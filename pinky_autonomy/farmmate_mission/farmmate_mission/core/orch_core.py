@@ -368,10 +368,14 @@ class PathSeg(NavSeg):
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
                     rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
-                    moving=False, near_node=0.10, turn_guard=True, back_out=True, back_deg=120.0)
+                    moving=False, near_node=0.10, turn_guard=True, back_out=True, back_deg=120.0,
+                    reroute=True, graph_nodes=None, graph_adj=None, here_r=0.15)
     # turn_guard (12-16 jiu): 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄 (io.sweep_check). 지도에 없는 점이 있으면 서서 기다리고,
     #   0.8초 비면 마저 돎. obstacle_timeout 초 넘게 막히면 FAIL. 기다린 시간은 turn_timeout · timeout 에서 뺌.
     #   감시기가 없으면(io 에 mon 없음) 예전처럼 지도(sweep_ok)만 봄
+    # reroute (12-16 사용자): 가야 할 방향으로 지도상 돌 수 없을 때 지금 노드(here_r 안)에서 앞으로 갈 수 있는 이웃이 있으면
+    #   움직이지 않고 FAILED 'REROUTE at=<노드> fwd=<이웃,…>' → 관제가 그 이웃으로 시작하는 길을 다시 줌 (README_followpath 7절).
+    #   앞으로 갈 이웃이 없을 때만 back_out (곧은 줄 안 후진). 둘 다 안 되면 'REROUTE … fwd=' (사람 확인)
     # back_out (12-16 mate4 F1W): 가야 할 방향이 back_deg 넘게 뒤쪽이고 지도상 돌 자리가 없으면 (좁은 줄 막다른 곳)
     #   경로를 뒤로 따라가다 돌 수 있는 첫 노드에서 섬 (rev_controller) → 거기서 돌아 앞으로. 끝 노드까지 못 돌면 끝까지 후진
     # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
@@ -399,6 +403,14 @@ class PathSeg(NavSeg):
         if p['clear_costmaps']:
             io.clear_costmaps()
             self.phase = 'clear'
+
+    def _here(self, pose):
+        """지금 자리에 가장 가까운 그래프 노드 (here_r 안일 때만)"""
+        nodes = self.p.get('graph_nodes') or {}
+        if not nodes or pose is None:
+            return None
+        n = min(nodes, key=lambda k: math.dist(nodes[k], pose[:2]))
+        return n if math.dist(nodes[n], pose[:2]) <= float(self.p['here_r']) else None
 
     def _nodes_left(self):
         return [(float(v['x']), float(v['y'])) for v in self.via[self.passed:]] + [self.goal[:2]]
@@ -444,6 +456,14 @@ class PathSeg(NavSeg):
         if abs(math.degrees(err)) <= float(self.p['turn_deg']):
             return None
         if not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target):
+            here = self._here(pose)
+            fwd = (path_plan.forward_options(self.fit, pose, here, self.p['graph_nodes'], self.p['graph_adj'],
+                                             float(self.p['turn_deg'])) if here and self.p['reroute'] and not self.p['rev_exit'] else [])
+            if fwd:                                  # 앞으로 갈 수 있는 이웃이 있음 → 움직이지 않고 관제에 길을 다시 달라고 (FAILED REROUTE)
+                nm = self.via[left[0]].get('name', '?') if left[0] < len(self.via) else self.name
+                self.rev_note = (f'REROUTE at={here} fwd={",".join(fwd)} — {nm} 쪽은 {math.degrees(err):+.0f}° 돌아야 하는데 '
+                                 f'지도상 돌 자리 없음. 앞으로 갈 수 있는 노드로 길을 다시 주세요')
+                return None
             if self.p['back_out'] and abs(math.degrees(err)) >= float(self.p['back_deg']):
                 ix = path_plan.node_index(self.poses, pts[1:])
                 bk = path_plan.plan_back(self.poses, ix, self.fit)
@@ -468,6 +488,10 @@ class PathSeg(NavSeg):
                 io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → {self.kind_note}')
                 if abs(math.degrees(wrap(ex['turn_to'] - pose[2]))) > float(self.p['turn_tol']):
                     return ex['turn_to']
+                return None
+            if here and self.p['reroute'] and not self.p['rev_exit']:   # 앞으로 갈 이웃도, 곧은 후진 길도 없음
+                self.rev_note = (f'REROUTE at={here} fwd= — 앞으로 갈 이웃도 곧은 줄 후진 길도 없음 '
+                                 f'(첫 방향 {math.degrees(err):+.0f}°). 사람 확인 필요')
                 return None
             io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → 돌지 않고 보냄')
             return None
