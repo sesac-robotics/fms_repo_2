@@ -1,5 +1,5 @@
 #!/bin/bash
-# Regression test (laptop, no robot): run every scenario in the fake world and compare with
+# Photo mode regression test (laptop, no robot): run every scenario in the fake world and compare with
 # tests/golden.sha256, re-recorded 12-15 (photo stop 22 cm; fms+ = fake FM server, --fms).
 # Same hash = same commands, terminal lines and CSV, frame by frame.
 #   bash tests/run_tests.sh            needs python with numpy + opencv (PY=... to choose)

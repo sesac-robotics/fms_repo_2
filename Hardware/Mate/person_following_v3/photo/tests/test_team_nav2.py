@@ -51,8 +51,8 @@ class Options(unittest.TestCase):
         self.quiet_error(['--drive', '--dry-run'])
 
     def test_team_nav2(self):
-        self.assertEqual(parse(['--mode', 'photo', '--team-nav2', '1']).team_nav2, 1)
-        self.quiet_error(['--team-nav2', '1'])                         # person mode
+        self.assertEqual(parse(['--team-nav2', '1']).team_nav2, 1)
+        self.quiet_error(['--mode', 'person', '--team-nav2', '1'])     # this folder is photo only
         self.quiet_error(['--mode', 'photo', '--team-nav2', '2'])
 
     def test_action_names(self):                 # relative names stay for the own Nav2; team Nav2 gets the prefix

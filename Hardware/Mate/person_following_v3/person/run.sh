@@ -1,8 +1,6 @@
 #!/bin/bash
-# ./run.sh person|photo [--drive] [--view 8080] [options]   (alone: dry run unless --drive; --fms N: drives unless --dry-run)
+# ./run.sh [--drive] [--view 8080] [--fms N] [options]   (person mode; alone: dry run unless --drive; --fms N: drives unless --dry-run)
+# The old form "./run.sh person ..." still works (the word person is skipped).
 cd "$(dirname "$0")"
-mode=$1; shift
-case "$mode" in
-  person|photo) exec ./venv/bin/python main.py --mode "$mode" "$@" ;;
-  *) echo "usage: ./run.sh person|photo [--drive] [--view 8080] ..."; exit 1 ;;
-esac
+[ "$1" = person ] && shift
+exec ./venv/bin/python main.py "$@"

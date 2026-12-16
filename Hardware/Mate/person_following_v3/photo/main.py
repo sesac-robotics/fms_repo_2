@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
-"""Entry point: options -> YOLO, ROS, camera -> every frame: detect -> fsm.step -> /cmd_vel -> record.
-  ./run.sh person|photo [--drive] [--view 8080] [--fms N] [options]
+"""Photo mode entry point: options -> YOLO, ROS, camera -> every frame: detect -> fsm.step -> /cmd_vel -> record.
+  ./run.sh [--drive] [--view 8080] [--fms N] [options]
   alone: dry run unless --drive.  --fms N: drives (FM START is the go signal) unless --dry-run
   --fms N: no camera / YOLO here; the FM AI server's sightings (follow_cmd) drive fsm.step every fms_period s
-  photo: start nav_map.launch.py first (saved map + AMCL + Nav2); every move goes through Nav2
-  photo --team-nav2 1: goals go to the team Nav2 under --ns; we publish only our own close-range turn (TeamGate)
+  start nav_map.launch.py first (saved map + AMCL + Nav2); every move goes through Nav2
+  --team-nav2 1: goals go to the team Nav2 under --ns; we publish only our own close-range turn (TeamGate)
 Pinky bringup has NO cmd_vel timeout; if this is killed hard: ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {}
 """
 import signal
@@ -58,21 +58,21 @@ def main(argv=None):
     rclpy.init(signal_handler_options=SignalHandlerOptions.NO)   # Ctrl+C is handled here: zero first
     node = rclpy.create_node('pf_chase')
     pub = node.create_publisher(Twist, a.cmd_topic, 10)
-    nav = Nav(node, a.drive, a.ns if a.team_nav2 else '') if a.mode == 'photo' else None
+    nav = Nav(node, a.drive, a.ns if a.team_nav2 else '')
     gate = TeamGate() if a.team_nav2 else None
     fsm = FSM(a, Sensors(node, a), nav)
     link = None
     if a.fms:
         from fms_link import FmsLink
         link = FmsLink(node, a.fms, fsm)
-    if nav and not gate:   # own Nav2: output remapped to /cmd_vel_nav_out; fsm.guard passes it on (sole /cmd_vel publisher)
+    if not gate:   # own Nav2: output remapped to /cmd_vel_nav_out; fsm.guard passes it on (sole /cmd_vel publisher)
         def on_nav_cmd(m):
             fsm.nav_cmd[:] = [time.monotonic(), m.linear.x, m.angular.z]
         node.create_subscription(Twist, '/cmd_vel_nav_out', on_nav_cmd, 10)
     executor = SingleThreadedExecutor()
     executor.add_node(node)
     threading.Thread(target=executor.spin, daemon=True).start()
-    if nav and a.drive and not (nav.client.wait_for_server(timeout_sec=10.) and nav.spin_client.wait_for_server(timeout_sec=5.)):
+    if a.drive and not (nav.client.wait_for_server(timeout_sec=10.) and nav.spin_client.wait_for_server(timeout_sec=5.)):
         rclpy.try_shutdown()
         sys.exit('Nav2 not available: ' + (f'team Nav2 under {a.ns or "/"} (start_mate)' if gate else
                  'photo mode drives with Nav2, start nav_map.launch.py first'))
@@ -124,9 +124,8 @@ def main(argv=None):
             if link:
                 time.sleep(max(0., a.fms_period - (time.monotonic() - now)))
     finally:
-        if nav:
-            nav.cancel()
-            time.sleep(0.2)
+        nav.cancel()
+        time.sleep(0.2)
         stop_all()          # zero first, then close the record
         rec.close()
         if cam:

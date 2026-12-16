@@ -1,4 +1,5 @@
-"""All options: person defaults (OPTIONS), photo overrides (PHOTO), speed caps. Photo mode always moves with Nav2. Meaning of each: SPEC_common.md H.
+"""Photo mode options: base values (OPTIONS) with the photo values on top (PHOTO), speed caps. Always moves with Nav2.
+Meaning of each: SPEC_common.md H.
 Units m, s, rad; box sizes are fractions of the frame. Any option can be set on the command line (--max-lin 0.06)."""
 import argparse
 import math
@@ -20,7 +21,7 @@ OPTIONS = dict(
     search_deg=360., search_ang=0.35, search_timeout=0.,
     nav_period=0.5, nav_move=0.05,      # photo FOLLOW: resend the Nav2 goal at most every nav_period s, if moved nav_move m
     # obstacles (LiDAR) and the robot body (Pinky basic, no basket: m from the wheel axle)
-    front_deg=20., stop_dist=0.35, hard_stop=0.15, vfh_look=1.0, robot_radius=0.13, vfh_margin=0.07,
+    front_deg=20., stop_dist=0.35,
     lidar_yaw=math.pi, follow_dev=25., turn_margin=0.01,
     body_front=0.042, body_rear=0.076, body_half=0.077, lidar_x=-0.017,
     camera_x=0.035,     # camera ahead of the wheel axle (wiki front_camera_link, not measured): distances start there
@@ -45,16 +46,15 @@ PHOTO = dict(
 
 
 def parse(argv=None):
-    p = argparse.ArgumentParser(description='Pinky person / photo follower (alone: dry run unless --drive; '
+    p = argparse.ArgumentParser(description='Pinky photo-card follower (alone: dry run unless --drive; '
                                             '--fms N: drives unless --dry-run)')
-    p.add_argument('--mode', choices=['person', 'photo'], default='person')
+    p.add_argument('--mode', choices=['photo'], default='photo')      # this folder: photo mode only
     p.add_argument('--drive', action='store_true', help='publish /cmd_vel (default alone; --fms N drives anyway)')
     p.add_argument('--dry-run', action='store_true', help='never publish, even with --fms N')
     p.add_argument('--distance-mode', choices=['auto', 'camera'], default='auto', help='camera: box height only')
     for k, v in OPTIONS.items():
         p.add_argument('--' + k.replace('_', '-'), type=type(v), default=v)
-    if p.parse_known_args(argv)[0].mode == 'photo':
-        p.set_defaults(**PHOTO)
+    p.set_defaults(**PHOTO)
     a = p.parse_args(argv)
     if a.drive and a.dry_run:
         p.error('--drive and --dry-run together')
@@ -64,14 +64,14 @@ def parse(argv=None):
         a.scan_topic, a.odom_topic, a.cmd_topic = (a.ns.rstrip('/') + t for t in (a.scan_topic, a.odom_topic, a.cmd_topic))
     if not (0 < a.max_lin <= 0.10 and 0 <= a.max_ang <= 0.5 and 0 < a.search_ang <= 0.5):
         sys.exit('speed cap: max-lin <= 0.10, max-ang <= 0.5')
-    if a.pursue_max_lin and not (a.mode == 'photo' and 0 < a.pursue_max_lin < a.max_lin):
-        p.error('--pursue-max-lin: photo only, 0 (off) or strictly below --max-lin and positive')
+    if a.pursue_max_lin and not 0 < a.pursue_max_lin < a.max_lin:
+        p.error('--pursue-max-lin: 0 (off) or strictly below --max-lin and positive')
     if a.pursue_hold not in (0, 1) or a.yield_wait not in (0, 1):
         p.error('--pursue-hold and --yield-wait: 0 (off) or 1')
     if a.depth_reason and not (5 < a.depth_reason <= 255):
         p.error('--depth-reason: 0 (off) or an agreed uint8 reason outside reserved 0..5')
-    if a.team_nav2 not in (0, 1) or (a.team_nav2 and a.mode != 'photo'):
-        p.error('--team-nav2: 0 (off) or 1, photo mode only')
-    if (a.pursue_hold or a.yield_wait or a.depth_reason) and (a.mode != 'photo' or a.fms <= 0):
-        p.error('--pursue-hold, --yield-wait and --depth-reason require --mode photo --fms N')
+    if a.team_nav2 not in (0, 1):
+        p.error('--team-nav2: 0 (off) or 1')
+    if (a.pursue_hold or a.yield_wait or a.depth_reason) and a.fms <= 0:
+        p.error('--pursue-hold, --yield-wait and --depth-reason require --fms N')
     return a
