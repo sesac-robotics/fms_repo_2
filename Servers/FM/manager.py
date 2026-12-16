@@ -40,6 +40,10 @@ INSPECT_DWELL = 2.0   # 포인트에 서서 점검하는 시간 (이 안에 AN �
 AI_WAIT = 2.0         # AI 답을 이만큼 못 받으면 다시 묻는다
 AI_DOWN = 10.0        # 순찰 점검에서 이만큼 답이 없으면 알리고 다음 포인트로
 REGISTER_N, LOST_N = 3, 5        # AR 연속 찾음 · AT 연속 놓침
+# 추종자를 못 찾을 때 (12-16 로봇 파트 제안 FMS_follow_proposal 4 · 5장): 바로 멈추지 않고 UPDATE + LOST (마지막으로 본 θ · 거리) 를
+# 0.2초마다 계속 보내 로봇이 사라진 지점으로 가서 돌며 찾게 한다. 이만큼(초) 계속 못 찾거나 로봇이 '놓침'(follow_status wait=lost) 을
+# 알리면 PAUSE(LOST) → 추종 대기. 0 = 예전처럼 LOST_N 번 못 찾으면 바로 PAUSE(LOST)
+FOLLOW_LOST_S = float(os.environ.get("FM_FOLLOW_LOST_S", "10"))
 KIND_KO = {"load": "상차", "unload": "하차"}
 TARGET_KO = {"crop": "작물", "facility": "시설물"}
 ANOMALY_KO = {"disease": "병해", "pest": "해충", "wilting": "시듦", "crack": "벽 균열"}
@@ -138,6 +142,9 @@ class Robot:
     misses: int = 0                         # AT 연속 놓침
     online: bool | None = None              # 마지막으로 본 연결 상태 (None = 아직 한 번도 안 옴)
     yield_for: int | None = None            # (추종) 이 로봇이 지나가도록 비켜 서 있음
+    last_seen: tuple | None = None          # (추종) 마지막으로 찾았을 때 (θ, 거리) — 못 찾는 동안 UPDATE(LOST) 에 넣음
+    lost_at: float | None = None            # (추종) 못 찾기 시작한 때 (찾는 중), 찾으면 None
+    follow_state: str | None = None         # (추종) 로봇이 알린 상태 (follow_status: FOLLOW · PURSUE · SEARCH · WAIT)
 
 
 class Manager:
@@ -510,11 +517,28 @@ class Manager:
             found, theta, dist = self._seen_person(res)
             if not found:
                 r.misses += 1
-                if r.misses >= LOST_N and r.state == "FOLLOWING":
-                    self._log("추종자 놓침", r, r.task, detail={"frames": LOST_N})
-                    self._follow_wait(r, "lost", "LOST", "추종자 찾는 중")
+                if r.state != "FOLLOWING":
+                    return
+                if FOLLOW_LOST_S <= 0:                  # 예전: LOST_N 번 못 찾으면 바로 멈춤
+                    if r.misses >= LOST_N:
+                        self._follow_lost(r, f"{LOST_N}번 연속 못 찾음")
+                    return
+                now = self.clock()
+                if r.lost_at is None:
+                    r.lost_at = now
+                    self._trace("FOLLOW_SEARCH", robot=r.id, last=r.last_seen)
+                    self._event("STATUS", "추종자 찾는 중", r.task, r, {"wait_reason": None, "searching": True})
+                if now - r.lost_at >= FOLLOW_LOST_S:
+                    self._follow_lost(r, f"{FOLLOW_LOST_S:.0f}초 동안 못 찾음")
+                    return
+                th, d = r.last_seen or (0.0, 0.0)
+                self._mf(r, "UPDATE", "LOST", th, d)    # 살아 있음 + 못 찾음 → 로봇은 사라진 지점으로 가서 돌며 찾음
                 return
-            r.misses = 0
+            r.misses, r.last_seen = 0, (theta, dist)
+            if r.lost_at is not None and r.state == "FOLLOWING":
+                r.lost_at = None
+                self._trace("FOLLOW_FOUND", robot=r.id)
+                self._event("STATUS", "추종 중", r.task, r, {"wait_reason": None})
             if r.state == "FOLLOW_WAIT":            # (비켜 서는 중은 위에서 돌려보냄)
                 self._log("추종자 찾음", r, r.task)
                 self._follow_go(r, "FOUND", theta, dist)
@@ -577,14 +601,36 @@ class Manager:
             self._trace("MF", robot=r.id, action=action, reason=reason, person=r.task.person_id)
         self.driver.follow(r.id, action, reason, r.task.person_id, theta, dist)
 
+    def _follow_lost(self, r, why):
+        self._log("추종자 놓침", r, r.task, detail={"why": why})
+        self._follow_wait(r, "lost", "LOST", "추종자 찾는 중")
+
+    def on_follow_status(self, rid: int, d: dict) -> None:
+        """로봇 → FM 추종 상태 (/mate{N}/follow_status, 바뀔 때만). state: FOLLOW · PURSUE · SEARCH · WAIT, wait: WAIT 이유"""
+        with self.lock:
+            r = self.robots.get(rid)
+            if r is None:
+                return
+            state, wait = d.get("state"), d.get("wait")
+            self._trace("FS", robot=rid, state=state, wait=wait, reason=d.get("reason"))
+            r.follow_state = state if isinstance(state, str) else None
+            if r.task is None or r.task.type != "follow" or r.state != "FOLLOWING":
+                return
+            if state == "WAIT" and wait == "lost":      # 로봇이 사라진 지점까지 가서 돌아봐도 못 찾음
+                self._follow_lost(r, "로봇이 찾다가 놓침")
+            elif state == "WAIT" and wait == "stale":
+                self._trace("FOLLOW_STALE", robot=rid)  # 로봇이 0.6초 넘게 follow_cmd 를 못 받음 (와이파이 · AI 느림)
+
     def _follow_go(self, r, reason, theta, dist):
-        r.task.wait_reason, r.misses = None, 0
+        r.task.wait_reason, r.misses, r.lost_at = None, 0, None
+        if dist:
+            r.last_seen = (theta, dist)
         self._set(r, "FOLLOWING")
         self._mf(r, "START", reason, theta, dist)
         self._event("STATUS", "추종 중", r.task, r, {"wait_reason": None})
 
     def _follow_wait(self, r, why, reason, text):
-        r.task.wait_reason = why
+        r.task.wait_reason, r.lost_at = why, None
         self._set(r, "FOLLOW_WAIT")
         self._mf(r, "PAUSE", reason)
         self._event("STATUS", text, r.task, r, {"wait_reason": why})
@@ -710,6 +756,8 @@ class Manager:
         period = {"REGISTERING": AI_S, "FOLLOWING": AI_S, "FOLLOW_WAIT": AI_S}.get(r.state)
         if period is None or now - r.ai_at < (period if r.ai_no is None else AI_WAIT) - 1e-6:
             return
+        if r.state in ("FOLLOWING", "FOLLOW_WAIT") and t.wait_reason in ("paused", "yield"):
+            return                                      # 작업자 멈춤 · 비켜 서는 중: 답을 버리므로 AI 에 묻지 않음 (재개하면 다시)
         if r.ai_no is not None and r.state in ("FOLLOWING", "FOLLOW_WAIT"):
             r.misses += 1                               # 답이 안 온 것도 못 본 것으로 친다
         self._cmd += 1
@@ -1064,6 +1112,31 @@ class Manager:
     @staticmethod
     def _reroute(r, path):
         r.path, r.wait, r.wait_since = path, None, None   # (MAPF 면 _unblock 이 이미 계획을 껐다)
+
+    def _roll(self, r):   # TEST-ROLL
+        """가는 중인 구간 끝 노드 뒤로 노드를 예약해 덧붙이고 다시 보낸다 (로봇은 앞 명령을 버리고 이어서 감).
+        안 하는 곳: 목적지 · 좁은 모퉁이(STOP_AT) · 칸 들어가고 나오는 길 · 비전 구역(재배지) 노드 · 예약이 안 될 때 → 전처럼 끝까지 가서 다음 구간"""
+        last = r.segment[-1]
+        if last == r.goal or last in STOP_AT or last not in r.path or self.g.is_free(last):
+            return
+        i = r.path.index(last)
+        add, paths = [], {o.id: o.path for o in self.robots.values()}
+        for k in range(i, min(i + LOOKAHEAD - len(r.segment), len(r.path) - 1)):
+            a, b = r.path[k], r.path[k + 1]
+            if self.g.is_dock_edge(a, b) or self.g.is_free(b) or (k + 2 < len(r.path) and self.g.is_dock_edge(b, r.path[k + 2])):
+                break                                   # 칸 · 비전 구역 앞은 지금처럼 (거기서 서야 함)
+            nxt = r.path[k + 2] if k + 2 < len(r.path) else None
+            wait = self._order(r, k, a, b) if self._planned(r) else self._queued(r, b)
+            wait = wait or self._aisle_wait(r, a, b, nxt) or self.tm.request(r.id, a, b, paths, nxt)
+            if wait:
+                break                                   # 예약 안 됨 → 덧붙이지 않음 (지금 구간 끝에서 전처럼 기다림)
+            add.append(b)
+            if b in STOP_AT:
+                break
+        if add:
+            r.segment += add
+            self._trace("ROLL", robot=r.id, add=add, segment=list(r.segment))
+            self._send_nav(r)
 
     def _send_nav(self, r):
         if not r.segment:                               # (다시 보내기 전에 다 지남) 빈 명령은 안 보낸다
