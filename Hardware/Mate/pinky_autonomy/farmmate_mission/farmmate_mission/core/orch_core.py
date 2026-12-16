@@ -366,7 +366,7 @@ class PathSeg(NavSeg):
     DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPathGraph', checker='general_goal_checker', arc_fit=True,
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
-                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='reverse_goal_checker',
+                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
                     moving=False, near_node=0.10)
     # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
     #   관제는 노드 10cm 앞(PASS_R)에서 다음 MOVE 를 보내므로, 모퉁이 바로 앞에서는 15cm 앞 방향이 이미 꺾여 있음

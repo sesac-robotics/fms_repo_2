@@ -106,5 +106,5 @@ bash Servers/FM/fms.sh 2:C1 4:C4
 ```
 
 - 로봇: `move_config.yaml`에서 `drive_mode: path`로 바꾼다.
-- Nav2: `nav2_basket.yaml`에 `FollowPathGraph` · `FollowPathReverse` · `reverse_goal_checker`가 있어야 한다(이 브랜치).
+- Nav2: `nav2_basket.yaml`에 `FollowPathGraph` · `FollowPathReverse`가 있어야 한다(이 브랜치). 도착 판정은 `general_goal_checker` 하나만 둔다(둘이면 bt_navigator 주행이 거부됨).
 - 실물 시험 전이다. 처음엔 한 대만 path로 한다.

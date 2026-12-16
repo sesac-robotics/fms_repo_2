@@ -70,7 +70,10 @@ controller_server:
     min_theta_velocity_threshold: 0.001
     failure_tolerance: 0.3
     progress_checker_plugins: ["progress_checker"]
-    goal_checker_plugins: ["general_goal_checker", "reverse_goal_checker"]
+    goal_checker_plugins: ["general_goal_checker"]
+    # 12-16 실주행: 도착 판정을 둘(general · reverse)로 두면 bt_navigator 의 FollowPath(BT 에 goal_checker_id 없음)가
+    #   "Failed to find goal checker name" 로 매번 거부됨 → Nav2 주행 전체가 안 됨 (mate4, 뒤로 물러나기 복구만 돎).
+    #   그래서 하나만 둔다. 후진 호(FollowPathReverse)도 general_goal_checker 를 씀
     # FollowPathGraph · FollowPathReverse (12-16): move_node drive_mode path 가 FollowPath 액션으로 직접 씀 (bt_navigator 는 FollowPath 그대로)
     controller_plugins: ["FollowPath", "FollowPathGraph", "FollowPathReverse"]
     use_realtime_priority: false
@@ -85,12 +88,6 @@ controller_server:
       plugin: "nav2_controller::SimpleGoalChecker"
       xy_goal_tolerance: 0.05
       yaw_goal_tolerance: 0.22
-
-    reverse_goal_checker:
-      stateful: true
-      plugin: "nav2_controller::SimpleGoalChecker"
-      xy_goal_tolerance: 0.04
-      yaw_goal_tolerance: 0.26
 
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"

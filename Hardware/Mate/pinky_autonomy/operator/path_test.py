@@ -322,7 +322,7 @@ r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA4'], -90)
 r.last_node = 'CA4'
 ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
 expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
-expect('첫 전송 = FollowPathReverse + reverse_goal_checker, 끝 = R6', io.sends[0][2] == 'FollowPathReverse' and io.checkers == ['reverse_goal_checker']
+expect('첫 전송 = FollowPathReverse + general_goal_checker, 끝 = R6', io.sends[0][2] == 'FollowPathReverse' and io.checkers == ['general_goal_checker']
        and math.dist(io.sends[0][1][-1][:2], G['R6']) < 0.01, [x[2] for x in io.sends])
 expect('후진 호 몸이 지도에 다 들어감', FIT.fits_path(io.sends[0][1]))
 expect('그다음 R6 에서 제자리 회전 → FollowPathGraph 로 R7', len(io.sends) == 2 and io.sends[1][2] == 'FollowPathGraph' and io.max_ang > 0,
