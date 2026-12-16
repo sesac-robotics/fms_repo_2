@@ -49,13 +49,12 @@ Hardware/Mate/person_following_v3/
 ├── nav.py, fms_link.py                                  # 사진 모드 (Nav2, FMS 연결)
 ├── vfh.py                                               # 사람 모드 (LiDAR 회피)
 ├── recorder.py, viewer.py, ncnn_adapter.py              # 공통 (출력, 브라우저 화면, YOLO)
-├── usage.py                      # Pinky 부하 기록 (따로 실행)
 ├── run.sh                        # [Pinky] ./run.sh photo|person [--drive] ...
 ├── setup.sh                      # [Pinky] 최초 1회: venv + ncnn
 ├── nav_map.launch.py, nav_map.yaml          # 맵 + AMCL + Nav2 (사진 모드)
-├── nav_mapless.*, nav_slam.*, slam_params.yaml   # 맵 없이 / SLAM (실험용, 지금 안 씀)
 ├── SPEC.md                       # 명세 목차 → SPEC_photo / SPEC_person / SPEC_common / SPEC_exceptions
-├── SPEC_fms_split.md, FMS_follow_proposal.md     # FMS 연동 코드 나누기, FM 담당자 협의 문서
+├── FMS_follow_proposal.md        # FM 담당자 협의 문서
+├── extras/                       # 지금 안 쓰는 것 (SLAM·맵 없는 Nav2 실험, 부하 측정, 지난 설계 메모) → extras/README.md
 └── tests/
     ├── run_tests.sh              # 회귀 시험 전체
     ├── sim_world.py              # 가짜 세계 (벽·LiDAR·odom·가짜 Nav2·가짜 FM 서버)

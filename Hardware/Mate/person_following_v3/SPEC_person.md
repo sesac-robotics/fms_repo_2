@@ -208,8 +208,8 @@ flowchart LR
 
 ## 8. Nav2 연동 (사람 모드 보류, `--nav` 옵션은 12-12에 없어짐 — Nav2는 사진 모드 전용)
 
-- odom 전용(`nav_mapless`): 종이가방을 못 피함(경로 직진). 원인 미확인. 보류.
-- SLAM(`nav_slam`): slam_toolbox 사망 → 설정 되돌림, 재시험 전. CPU 370~394%/400. 보류.
+- odom 전용(`extras/nav_mapless`): 종이가방을 못 피함(경로 직진). 원인 미확인. 보류.
+- SLAM(`extras/nav_slam`): slam_toolbox 사망 → 설정 되돌림, 재시험 전. CPU 370~394%/400. 보류.
 - 지금은 VFH(E 섹션)로 추격. VFH 실주행 확인 후 Nav2 재검토.
 - 서버 연결(`--fms N`)은 사람 모드에도 같음 (`SPEC_common.md` J, 12-13).
 

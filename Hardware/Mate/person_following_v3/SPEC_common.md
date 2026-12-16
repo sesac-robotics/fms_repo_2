@@ -21,8 +21,8 @@
 | `viewer.py` | 브라우저 화면 (`--view`) |
 | `ncnn_adapter.py` | YOLO (팀원 코드, 수정 없음) |
 | `nav_map.launch.py`, `nav_map.yaml` | 사진 모드(필수): 저장된 맵 + AMCL + Nav2 |
-| `nav_mapless.*`, `nav_slam.*`, `slam_params.yaml` | 사람 모드 Nav2 시험용 (보류) |
-| `usage.py` | CPU·메모리·온도 기록 |
+| `extras/nav_mapless.*`, `extras/nav_slam.*`, `extras/slam_params.yaml` | 사람 모드 Nav2 시험용 (보류, 지금 안 씀) |
+| `extras/usage.py` | CPU·메모리·온도 기록 (필요할 때 따로 실행) |
 | `tests/` | `run_tests.sh` 회귀 시험, `sim_world.py` 가짜 세계, `golden.sha256` 기준값, `make_code_md.py` CODE.md 생성 |
 | (노트북만) `run_v2.sh`, `check_v2.py`, `relay_ns.py`, `mate5.yaml` | 팀원 원본 V2 재현용 |
 | (삭제) `approach.py`, `photo_chase.py`, `chase.py` | → `vision.py`, `config.PHOTO`(`--mode photo`), `main.py`+`fsm.py` 등으로 나눔 |
@@ -364,13 +364,13 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 | 카메라 | ov5647, **거꾸로 장착 → 코드에서 hflip+vflip**. 인식 안 되면 `rpicam-hello --list-cameras` (12-11: `No cameras available` → 재연결로 해결) | 같음 |
 | 사람 전신이 보이는 거리 | 약 3.5~4m (카메라 각도가 쉽게 바뀜, 숙어지면 다리만 보임) | 같음 |
 | LiDAR 죽음 (12-11) | `sllidar_node process has died (exit 255)` / `SL_RESULT_OPERATION_TIMEOUT` → 추종에 `lidar_stale`, 속도 0. LiDAR는 `/dev/ttyAMA0`(UART, USB 아님). 원인 추정: LiDAR 노드 2개가 같은 포트를 잡음(터미널 멈춤 뒤 남은 노드 + 새 bringup). 대처: `sudo fuser -v /dev/ttyAMA0`로 확인 → `pkill -9 -f sllidar_node; pkill -9 -f pinky_bringup` → bringup은 **터미널 하나에서만**. 확인 `ros2 topic hz /scan`(약 8Hz), `/odom`(30Hz) | |
-| CPU 기록 | `./venv/bin/python usage.py --seconds 180` → `logs/usage_*.csv` | `python3 ~/usage.py` |
+| CPU 기록 | `./venv/bin/python extras/usage.py --seconds 180` → `extras/logs/usage_*.csv` | `python3 ~/usage.py` |
 | 팀원 원본 재현용 | 배포 폴더에 안 넣음 (`run_v2.sh`, `check_v2.py`, `relay_ns.py`, `mate5.yaml`는 노트북 `~/farm_nav2/pf_v2`에만) | |
 
 ### I-2. HANDOFF에 있던 남은 할 일 (지금 기준)
 - [ ] Nav2 쓸 때 RViz(Fixed Frame `map`)에서 `/scan`, `/global_costmap/costmap`, `/plan`으로 장애물이 코스트맵에 들어가는지 확인 (사진 모드 첫 Nav2 시험 때 같이)
 - [ ] CPU 부하: 사진 모드(Nav2)는 맵+AMCL+Nav2+YOLO → SLAM보다는 가볍지만 `usage.py`로 측정, 프레임 지연(`frame_late`) 확인
-- [ ] (사람 모드, 보류) SLAM 재시험 시 `ros2 launch nav_slam.launch.py 2>&1 | tee logs/nav_slam.log` 후 `grep -E "died|FATAL" logs/nav_slam.log`
+- [ ] (사람 모드, 보류) SLAM 재시험 시 `ros2 launch extras/nav_slam.launch.py 2>&1 | tee logs/nav_slam.log` 후 `grep -E "died|FATAL" logs/nav_slam.log`
 - [ ] 나중에 FMS와 합칠 때: `/cmd_vel` 발행자가 여럿이 됨 → `twist_mux` + 모드 관리(추종/자율주행/정지) 검토
 
 ---

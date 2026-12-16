@@ -57,7 +57,7 @@
 ## 12-12 사용자 결정
 - (반영) 사진 모드 `arrive_dist` 0.12 → **0** (목표점 = 카드 마지막 위치), `goal_tol` **0.06 유지**
 - (반영 12-12) **사진 모드 = FOLLOW·PURSUE·SEARCH 전부 Nav2** (사용자 지시). `--nav` 옵션 없앰, 사진 모드에서 VFH 안 씀. 사람 모드는 VFH 그대로
-- (반영함 12-12) Nav2 footprint를 바구니형 비슷한 값(뒤 17cm)에서 **기본형**(축 기준 앞 4.2, 뒤 7.6, 좌우 7.7cm)으로: `nav_map.yaml`, `nav_mapless.yaml`, `nav_slam.yaml`. 원본은 `backup_before_split/footprint_1212/`
+- (반영함 12-12) Nav2 footprint를 바구니형 비슷한 값(뒤 17cm)에서 **기본형**(축 기준 앞 4.2, 뒤 7.6, 좌우 7.7cm)으로: `nav_map.yaml`, `nav_mapless.yaml`, `nav_slam.yaml` (뒤 둘은 지금 `extras/`). 원본은 `backup_before_split/footprint_1212/`
 - 맵 통로: **가장 좁은 곳 25cm** (사용자). `SPEC_photo.md` F-2의 "16~41cm"는 Claude가 맵 그림에서 잘못 잰 값 → 고치기. "Pinky 폭 12cm" → 바퀴 포함 15.3cm로
 - 로봇 기준: 바구니 없는 기본형 (위키 값, 사용자가 넣은 값)
 - (반영 12-12) **상태별 장애물 안전장치**: 모든 제자리 회전 충돌 검사, SEARCH 막히면 반대쪽/WAIT, 사람 모드 FOLLOW VFH 회피 (사진 모드는 Nav2 코스트맵). 값(🤖 Claude 임시, 확인 필요): 사진 `stop_dist` 0.12, `follow_dev` 25°(사람), `turn_margin` 0.01, `nav_period` 0.5, `nav_move` 0.05. 자세히 `SPEC_photo.md` F-4
