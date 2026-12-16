@@ -58,6 +58,19 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    - **바퀴 명령은 이 프로그램이 거의 안 낸다.** 따라가기·찾으러 가기·돌며 찾기는 팀 Nav2에 목표(`/mate2/navigate_to_pose`, `/mate2/spin`)만 보낸다.
      이 프로그램이 `/mate2/cmd_vel`을 내는 때는 카드 가까이서 제자리 회전할 때와 그 뒤 정지 5번뿐이다. START 전, Nav2가 움직이는 동안, STOP 뒤에는 안 낸다.
    - Nav2가 움직이는 동안의 안전(장애물 회피, 충돌 예측)은 팀 Nav2에 맡긴다. 이 프로그램의 정면 정지 검사는 Nav2 출력에 걸리지 않는다.
+9. **[AI 서버] 추종 모델 서버 `follow_ai_server.py`:** FM → 팀 AI 서버(`Servers/AI`, 코드 안 고침) → 이 서버.
+   ```bash
+   pip install ncnn fastapi uvicorn opencv-python numpy
+   python3 follow_ai_server.py --port 9000 --model-dir ~/yolo26n_ncnn_model   # photo/ 폴더 그대로 복사해서 실행
+   FOLLOW_AI_URL=http://127.0.0.1:9000  (팀 AI 서버를 켤 때 넣는 값)
+   ```
+   - `/follow/register`: 카드가 딱 하나, 화면 안에 다 보이면 옷 색을 기억하고 `{found, person_id: "card-<로봇>-<task>", theta_deg, distance_m}`.
+     같은 로봇·task면 같은 id라 FM의 연속 3번 확인(`REGISTER_N`)을 통과한다.
+   - `/follow/track`: 1초 안에 본 박스와 겹치는 박스, 없으면 색이 가장 비슷한 카드(`reid_thresh` 안). 못 찾으면 `found: false`.
+   - θ(왼쪽 +)·거리는 Pinky 혼자 실행과 같은 식(`vision.observe`, 카메라만). 그래서 Pinky의 `box_from`이 그대로 되돌린다.
+   - 12-16 노트북 시험: 팀 AI 서버(`feature/strawberry_edit`, 딸기 엔진만 가짜, 팀 시험과 같은 방식) 경유로 FM과 같은 요청을 보냄.
+     등록 3번 같은 id, 추종 찾음/놓침/다시 찾음, 모르는 id·카드 없음·깨진 사진 처리 확인. 한 번에 80~150ms (노트북 CPU).
+     **카드 사진이 없어 사람 사진으로 시험했다.** 카드 크기(0.091m)로 거리를 계산해서 사람은 거리가 작게 나온다. 실제 카드로 다시 확인 필요.
    - 추종용 Nav2 값은 `nav2_follow.yaml` (아래)을 오케스트레이터가 추종 모드에 들어갈 때 적용하고, 나올 때 팀 값으로 되돌린다 (팀에 요청).
 
 ### 추종용 Nav2 값 (`nav2_follow.yaml`)
