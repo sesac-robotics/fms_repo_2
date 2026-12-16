@@ -32,3 +32,24 @@ python3 -m strawberry_transport.relay --target <AI_IP> --port 5100 --target-port
 릴레이 기본 수신 버퍼 요청은 4 MiB이며 시작 로그의 effective 값을 확인한다. 위 릴레이 명령은 독립 실행 예다. FM 운영 서비스의 연동 완성이나 자동 카메라 제어를 의미하지 않는다.
 
 결과는 `STRAWBERRY_RUNS_DIR/run_<session_id>/` 아래 SQLite 큐, JSONL 및 선택 crop으로 보존된다. 기존 입력 방식은 `run_active`를 사용한다. 실행 로그는 표준 출력이며 셸 또는 서비스 관리자가 수집한다. 출력 디렉터리를 저장소 밖에 두는 것을 권장한다. 모델 초기화 실패 시 서버 로그, GPU 접근 및 엔진 호환성을 확인한다. 세션 실패 시 세션 상태의 `error`/`problems`, 작업 큐 및 저장 공간을 확인한다. 미완료 큐나 선택 이미지를 임의 삭제하면 복구가 불가능할 수 있다.
+
+## 사진 카드 추종 연동
+
+FM은 공용 AI 서버의 `/follow/register`와 `/follow/track`을 호출한다. 공용 AI 서버는 `FOLLOW_AI_URL`에 지정된 추종 모델 서버로 요청을 전달한다. 추종 모델 서버를 별도 PC에서 실행할 때는 공용 AI 서버 PC에서 접속할 수 있는 주소를 사용한다. 같은 PC에서 실행할 때는 `http://127.0.0.1:9000`을 사용할 수 있다.
+
+현재 분리 배치에서는 추종 모델 서버 주소로 `http://ljbc.local:9000`을 사용한다. 다른 환경에서는 주소를 해당 추종 모델 서버로 교체한다. AI 서버 PC에서 먼저 추종 서버의 헬스를 확인한 뒤, 서버 및 추론 Python을 지정한 상태에서 AI 서버를 실행한다.
+
+```bash
+curl -fsS --max-time 5 http://ljbc.local:9000/health
+cd Servers/AI
+FOLLOW_AI_URL=http://ljbc.local:9000 ./start.sh
+```
+
+`farmmate-ai.service` 사용자 서비스로 운영 중이면 `systemctl --user edit farmmate-ai.service`로 아래 설정을 추가하고, 진행 중인 딸기 세션이 끝난 뒤 `systemctl --user restart farmmate-ai.service`로 적용한다.
+
+```ini
+[Service]
+Environment=FOLLOW_AI_URL=http://ljbc.local:9000
+```
+
+공용 AI 서버의 `/health`에서 `follow_backend: true`로 설정 적용을 확인한다. 추종 서버 연결은 위 추종 서버 헬스 확인과 공용 AI 서버를 통한 추종 API 요청으로 확인한다. 사용자 서비스 설정은 운영 PC마다 적용한다.
