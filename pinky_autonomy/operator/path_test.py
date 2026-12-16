@@ -104,6 +104,40 @@ class FakeIO:
         self.yaw = yaw
         return True
 
+    def _step_025(self):
+        """025 온보드 주행 흉내 (12-16 044): DONE 을 안 보냄. 처음 1초 WAITING (빈틈 확인) → 물체 옆으로 4cm 비켜 AVOID/PASS
+        → 몸 뒤끝(17.7cm)+3cm 지나면 가운데로 돌아옴(PASS) → 가운데면 GO, 그대로 계속 앞으로. never_go 면 GO 를 안 냄"""
+        o, v = self.obstacle, self.vision
+        c, s_ = math.cos(self.yaw), math.sin(self.yaw)
+        side = v.get('side', 1.0)
+        if self.t - self.v_start < 1.0:
+            self.v_text, self.v_t = 'WAITING BLOCKED err=+0.00 lin=0.000 ang=+0.00', self.t
+            return
+        ahead = ((o[0] - self.x) * c + (o[1] - self.y) * s_) if o else -1.0
+        past = ahead < -0.207
+        side_max = v.get('side', 1.0) and float(v.get('shift', 0.04))
+        if not past and self.offset < side_max:
+            d = min(0.02 * DT, side_max - self.offset)
+        elif past and self.offset > 0.0 and not v.get('no_recenter'):
+            d = -min(0.02 * DT, self.offset)
+        else:
+            d = 0.0
+        self.offset += d
+        self.x += -s_ * side * d + 0.05 * DT * c
+        self.y += c * side * d + 0.05 * DT * s_
+        self.v_far = getattr(self, 'v_far', 0.0) + 0.05 * DT
+        if ahead > 0:
+            state = 'AVOID'
+        elif past and (self.offset < 0.005 or v.get('no_recenter')) and not v.get('never_go'):
+            state = 'GO'
+        else:
+            state = 'PASS'
+        self.v_text, self.v_t = f'DRIVING {state} err=+0.00 lin=0.050 ang=+0.00', self.t
+
+    def obstacle_hit_xy(self):
+        o = self._obstacle_now()
+        return (o[0], o[1]) if (o is not None and self.last == REASON and not (self.vision or {}).get('no_hit')) else None
+
     # ---- io ----
     def pose(self):
         return self.x, self.y, self.yaw
@@ -199,6 +233,8 @@ class FakeIO:
                 self.end_t = self.end_t if self.end_t is not None else self.t
                 if self.t - self.end_t >= 0.3:
                     self.nav_state = 'SUCCEEDED'
+        elif self.vision is not None and self.vision.get('style') == '025' and self._vision_driving():
+            self._step_025()
         elif self.vision is not None and self._vision_driving() and self.t - self.v_start > 0.3:
             o = self.obstacle
             c, s_ = math.cos(self.yaw), math.sin(self.yaw)
@@ -672,6 +708,103 @@ expect('비전 1번 · 경로 2번', io.v_runs == 1 and len(io.sends) == 2, (io.
 p2 = io.sends[1][1]
 expect('다시 만든 경로 몸이 지도에 들어감', FIT.fits_path(p2), [l for l in io.logs if 'FollowPath 전송' in l][-1][-60:])
 expect('R5 도착', at(io, 'R5'), (round(io.x, 3), round(io.y, 3)))
+
+print('28) 025 온보드 주행으로 비켜 가기 (DONE 안 보냄, 12-16 044): F1 고랑 물체 → 서서 2초 → 비전 WAITING 1초 → 비켜 지나 가운데로 → GO '
+      '→ 오케스트레이터가 지남 판단 → 비전 끄고 경로 다시 → F1E')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.55, G['F1W'][1] + 0.06, None),
+                                                     vision=dict(side=-1.0, style='025'))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
+expect('비전 1번 · 경로 주행 중 비전 켜짐 없음', io.v_runs == 1 and io.vision_while_path == 0, (io.v_runs, io.vision_while_path))
+expect('경로 2번 (처음 · 비켜 간 뒤)', len(io.sends) == 2, len(io.sends))
+end_log = [l for l in io.logs if '비켜 가기 끝' in l]
+expect('오케스트레이터가 끝 판단 (몸 뒤끝이 지남 · 경로선 · 비전 GO)', bool(end_log) and '비전 GO' in end_log[0] and '지남' in end_log[0],
+       end_log[0][-90:] if end_log else io.logs[-5:])
+p2 = io.sends[1][1] if len(io.sends) > 1 else [(0, 0, 0)]
+expect('다시 보낸 경로는 몸 뒤끝(17.7cm)+5cm 가 물체를 지난 뒤', p2[0][0] - 0.177 >= 0.55 + 0.05 - 0.01, round(p2[0][0], 3))
+expect('비전이 너무 멀리 가지 않음 (물체 뒤 50cm 안에서 끔)', p2[0][0] < 0.55 + 0.50, round(p2[0][0], 3))
+expect('WAITING 으로 실패하지 않음', not any('주행 상태가 아님' in l for l in io.logs))
+expect('FM 알림 OBSTACLE → RESUME', [m.split(' ')[0] for _, m in mv_reports(ev)] == ['OBSTACLE', 'RESUME'], mv_reports(ev))
+expect('F1E 도착', at(io, 'F1E'), (round(io.x, 3), round(io.y, 3)))
+
+print('29) 025 가 가운데로 와도 GO 를 안 냄 → 경로 따라 avoid_max_m(0.4) 넘게 가면 실패 → 다시 섬 → 물체가 뒤라 비어서 경로 다시 → F1E')
+r, io = mc.MoveRunner(dict(cfg_a, avoid_max_m=0.4), bays, robot_id=4), FakeIO(
+    *G['F1W'], 0, obstacle=(0.55, G['F1W'][1] + 0.06, None), vision=dict(side=-1.0, style='025', never_go=True))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
+expect('최대 거리로 비켜 가기 실패 기록', any('avoid_max_m' in l for l in io.logs), [l for l in io.logs if '비켜' in l][-3:])
+expect('비전 1번 (물체가 뒤라 또 비켜 가지 않음)', io.v_runs == 1, io.v_runs)
+
+print('30) 장애물 위치를 모름 (회전 원 감지 등) → 기준선 따라 avoid_clear_m(30cm) 가고 GO 면 끝')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.55, G['F1W'][1] + 0.06, None),
+                                                     vision=dict(side=-1.0, style='025', no_hit=True))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+end_log = [l for l in io.logs if '비켜 가기 끝' in l]
+expect('위치 모름 → 지나간 거리로 끝', bool(end_log) and '위치 모름' in end_log[0], end_log[0][-80:] if end_log else '')
+expect('F1E 도착', at(io, 'F1E'), (round(io.x, 3), round(io.y, 3)))
+
+print('31) 025 가 비켜 가다 목표 근처까지 옴 (물체가 F1E 앞 45cm) → 기준선 끝에서 비전 끄고 도착')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(G['F1E'][0] - 0.45, G['F1W'][1] + 0.06, None),
+                                                     vision=dict(side=-1.0, style='025', never_go=True))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고 끝 ARRIVED F1E', short(ev)[-1][:3] == ('ARRIVED', 1, 'F1E'), short(ev))
+expect('F1E 를 크게 지나치지 않음 (5cm 안)', io.x <= G['F1E'][0] + 0.05, round(io.x, 3))
+expect('지난 뒤 목표 30cm 안에서 비전 끔 (avoid_end_left, 12-16 F2 줄 끝까지 가던 것)',
+       any('비켜 가기 끝' in l and '목표' in l and 'cm 앞' in l for l in io.logs), [l for l in io.logs if '비켜' in l][-2:])
+
+def side_check(io, k_send, lat_expect):
+    """다시 보낸 경로: 첫 점 옆 거리 · 바구니 뒤끝(17.7cm)이 처음 옆 거리보다 벽 쪽으로 더 간 양(cm)"""
+    p = io.sends[k_send][1]
+    y_line = G['F1W'][1]
+    lat0 = p[0][1] - y_line
+    worst = 0.0
+    for x, y, a in p:            # 뒤끝 왼쪽 · 오른쪽 모서리의 옆 위치
+        for sy in (0.055, -0.055):
+            ry = y + math.sin(a) * (-0.177) + math.cos(a) * sy
+            wall_side = math.copysign(1.0, lat0)
+            worst = max(worst, wall_side * (ry - (p[0][1] + math.cos(p[0][2]) * sy * 1.0)) if sy * wall_side > 0 else worst)
+    return lat0, worst
+
+print('32) (12-16 19:28 mate4 F2) 좁은 줄 가운데 물체 → 025 가 벽 옆 7cm 로 지나 가운데로 못 돌아옴 (바구니) · GO → '
+      '옆으로 떨어진 채 넘김 → 나란히 가다 천천히 합류 → F1E')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.45, G['F1W'][1] + 0.0, None),
+                                                     vision=dict(side=-1.0, style='025', shift=0.07, no_recenter=True))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
+end_log = [l for l in io.logs if '비켜 가기 끝' in l]
+expect('옆으로 떨어진 채 넘김 (나란히 → 합류)', bool(end_log) and '나란히' in end_log[0], end_log[0][-90:] if end_log else io.logs[-4:])
+send_log = [l for l in io.logs if 'FollowPath 전송' in l]
+expect('합류 경로를 보냄', len(send_log) >= 2 and '합류' in send_log[1], send_log[1][-80:] if len(send_log) > 1 else '')
+lat0, worst = side_check(io, 1, -0.07)
+expect('다시 보낸 경로 첫 점은 벽 옆 그대로 (옆 -6~-8cm)', -0.08 <= lat0 <= -0.06, round(lat0 * 100, 1))
+expect('합류 동안 바구니 뒤끝이 벽 쪽으로 1.2cm 넘게 안 감', worst <= 0.012, round(worst * 100, 2))
+expect('F1E 도착 (가운데로 합류해서)', at(io, 'F1E'), (round(io.x, 3), round(io.y, 3)))
+
+print('33) 같은데 물체가 F1E 쪽 (남은 줄 < 합류 길이) → 끝까지 나란히, 목표 30cm 안에서 넘김')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(1.05, G['F1W'][1] + 0.0, None),
+                                                     vision=dict(side=-1.0, style='025', shift=0.07, no_recenter=True))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고 끝 ARRIVED F1E', short(ev)[-1][:3] == ('ARRIVED', 1, 'F1E'), short(ev))
+send_log = [l for l in io.logs if 'FollowPath 전송' in l]
+expect('끝까지 나란히 또는 목표 앞에서 넘김', any('나란히' in l for l in io.logs), [l[-70:] for l in io.logs if '비켜 가기 끝' in l or '나란히' in l][-2:])
+expect('비전이 줄 끝(F1E 3cm 앞)까지 가지 않음', not any('기준선 끝까지 옴' in l for l in io.logs))
+expect('F1E 근처 도착 (옆 8cm 안)', math.dist((io.x, io.y), G['F1E']) <= 0.08, (round(io.x, 3), round(io.y, 3)))
+
+print('34) (12-16 19:52 mate4) 빈틈 지난 뒤 F2W 6cm 앞 · 옆 6.5cm 에 서쪽 보고 섬 → 관제가 앞으로 나가는 길 F3W → F3M '
+      '(관제 U턴 금지 패치) → 여기서는 못 돌고 몇 cm 앞에서 돎 → 앞으로 가서 돌고 F3M')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(0.228, 2.155, 180)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F3W', 'F3M']))], until=90.0)
+expect('보고 PASSED F3W · ARRIVED F3M', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'F3W'), ('ARRIVED', 1, 'F3M')], short(ev))
+cl = [l for l in io.logs if '가서 돎' in l or 'cm 감' in l or '제자리 회전' in l]
+expect('앞으로 가서 돎 (돌지 않고 보내지 않음)', any('가서 돎' in l for l in cl) and not any('돌지 않고 보냄' in l for l in io.logs), cl[:3])
+expect('앞으로 12cm 넘게 가지 않음 (줄 끝 벽)', all(not ('cm 감' in l) or float(l.split('앞으로 ')[1].split('cm')[0]) <= 12 for l in cl), cl[:3])
+expect('F3M 도착', at(io, 'F3M'), (round(io.x, 3), round(io.y, 3)))
+
+print('35) 같은 자리 · 가운데선 (F2W 6cm 앞) 에서 F3W 쪽 → 여기서 바로 돎 (앞으로 안 감)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(0.20, 2.22, 180)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F3W', 'F3M']))], until=90.0)
+expect('ARRIVED F3M', short(ev)[-1][:3] == ('ARRIVED', 1, 'F3M'), short(ev))
+expect('앞으로 가지 않음', not any('가서 돎' in l for l in io.logs), [l for l in io.logs if '회전' in l][:2])
 
 print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
 sys.exit(1 if fails else 0)

@@ -111,11 +111,23 @@ class NavSeg(Segment):
     #   avoid: obstacle_wait 초 지나도 막혀 있고 목표까지 avoid_min_left 넘게 남으면 비전 비켜 가기
     #   (path_follow_onboard.py --lidar-guard --avoid-planner) → DONE 이면 목표 다시 보냄. avoid_tries 번까지.
     #   obstacle_timeout 초 동안 못 가면 FAIL. 서 있던 · 비켜 가던 시간은 timeout 에서 뺌
+    # 비켜 가기 끝을 오케스트레이터가 판단 (12-16 044, 025 온보드 주행처럼 DONE 을 안 보내는 비전 노드용. DONE 을 보내면 그것도 받음):
+    #   기준선 = 막혔을 때 남은 경로 (path) 또는 지금 자리 → 목표 직선 (nav). 장애물 = 라이다 감시가 찾은 점 (io.obstacle_hit_xy)
+    #   ① 기준선 위로 몸 뒤끝(avoid_rear)이 장애물 + avoid_pass_margin 을 지남 (장애물 위치를 모르면 avoid_clear_m 을 감)
+    #   ② 기준선에서 옆 avoid_back_lat(m) · 방향 avoid_back_deg(도) 안  ③ 비전 상태 GO (앞이 빈 길) 가 avoid_go_hold 초
+    #   셋 다 → 비전 끄고 목표 다시. 기준선 따라 avoid_max_m 을 넘게 가면 실패 (→ 다시 섬 → 비면 가고, 남은 횟수면 또 비켜 감)
     DEFAULTS = dict(x=REQ, y=REQ, yaw=None, axis=None, timeout=120.0, clear_costmaps=True, server_wait=5.0,
                     yaw_keep=False, skip_within=0.0, through=False, via=None,
                     near_keep=0.0, done_xy=0.0, done_yaw=0.0, done_hold=0.5,
                     obstacle=False, obstacle_wait=2.0, obstacle_timeout=30.0,
-                    avoid=False, avoid_tries=2, avoid_timeout=45.0, avoid_min_left=0.30)
+                    avoid=False, avoid_tries=2, avoid_timeout=45.0, avoid_min_left=0.30,
+                    avoid_rear=0.177, avoid_pass_margin=0.05, avoid_clear_m=0.30, avoid_back_lat=0.05,
+                    avoid_back_deg=15.0, avoid_go_hold=0.5, avoid_max_m=1.5,
+                    avoid_end_left=0.30, avoid_side_ok=True, avoid_side_deg=6.0, avoid_merge_swing=0.01)
+    # (12-16 19:28 mate4 F2 실주행) 좁은 줄(29.5cm)에서 025 는 벽 옆 1.6cm 로 지나간 뒤 바구니 끝(뒤 17.7cm)이 벽에 쓸려 가운데로 못 돎
+    #   avoid_end_left: 지난 뒤 목표(경로 끝)까지 이만큼 안이면 비전 끄고 경로로 (줄 끝 벽까지 가서 서던 것)
+    #   avoid_side_ok: 지났고 GO 이고 방향이 경로와 avoid_side_deg 안이면 옆으로 떨어져 있어도 넘김 → path 는 '지금 옆 거리 그대로 나란히
+    #     → 바구니 끝 쓸림이 avoid_merge_swing(m) 안인 길이로 천천히 합류' 경로 (지도는 F 줄 벽이 1~2cm 안쪽이라 검사에 안 씀)
 
     def start(self, io, now):
         super().start(io, now)
@@ -304,11 +316,12 @@ class NavSeg(Segment):
         io.cmd(0.0, 0.0)
         if io.obstacle_clear(now):
             return self._resume(io, now, f'장애물 없어짐 ({now - self.block_t:.1f}s 섬)')
-        waited = now - self.block_t
+        waited = now - max(self.block_t, getattr(self, 'wait_t', None) or self.block_t)   # 비켜 가던 시간은 안 셈
         left = self._left(io)
         if (p['avoid'] and self.avoids < int(p['avoid_tries']) and waited >= float(p['obstacle_wait'])
                 and io.obstacle_is_object() and left is not None and left >= float(p['avoid_min_left'])):
             self.avoids += 1
+            self._avoid_ref_start(io)         # 감시를 끄기 전에 (장애물 위치는 감시기가 앎)
             io.obstacle_watch(None)           # 비켜 가는 동안은 비전 노드의 lidar_guard 가 지킴
             spec = dict(VisionSeg.DEFAULTS, exit=None, end_on_no_path=False, timeout=float(p['avoid_timeout']),
                         name=f'{self.name} 비켜 가기 {self.avoids}')
@@ -326,7 +339,97 @@ class NavSeg(Segment):
             return FAIL
         return RUNNING
 
+    def _avoid_ref(self, io):
+        """비켜 간 뒤 돌아올 기준선 [(x, y, yaw)] — nav: 지금 자리 → 남은 경유 지점 → 목표 꺾은선 (2cm 간격)"""
+        pose = io.pose()
+        if pose is None:
+            return []
+        pts = [(float(v['x']), float(v['y'])) for v in (self.via[self.passed:] if self.p['through'] else [])]
+        pts.append(self.goal[:2])
+        out, (px, py) = [], pose[:2]
+        for gx, gy in pts:
+            d = math.hypot(gx - px, gy - py)
+            if d < 0.02:
+                continue
+            n, yaw = int(d / 0.02) + 1, math.atan2(gy - py, gx - px)
+            out += [(px + (gx - px) * i / n, py + (gy - py) * i / n, yaw) for i in range(0 if not out else 1, n + 1)]
+            px, py = gx, gy
+        return out
+
+    def _avoid_ref_start(self, io):
+        ref = self._avoid_ref(io)
+        self.av_ref, self.av_cum = ref, [0.0]
+        for a, b in zip(ref, ref[1:]):
+            self.av_cum.append(self.av_cum[-1] + math.dist(a[:2], b[:2]))
+        hit = getattr(io, 'obstacle_hit_xy', lambda: None)()
+        self.av_obs = self._ref_at(hit)[0] if (hit is not None and ref) else None
+        pose = io.pose()
+        self.av_s0 = self._ref_at(pose[:2])[0] if (pose is not None and ref) else None
+        self.av_go_t = None
+        io.log(f'{self.label()} 비켜 가기 기준선 {self.av_cum[-1] if ref else 0:.2f}m, 장애물 '
+               + (f'({hit[0]:.3f}, {hit[1]:.3f}) 기준선 {self.av_obs - (self.av_s0 or 0.0):+.2f}m' if self.av_obs is not None
+                  else '위치 모름 → 지나간 거리로'))
+
+    def _ref_at(self, xy):
+        """기준선에서 xy 와 가장 가까운 곳: (기준선 거리 s, 옆 거리 +왼쪽, 그곳 방향)"""
+        ref, cum = self.av_ref, self.av_cum
+        if len(ref) == 1:
+            return 0.0, math.dist(xy, ref[0][:2]), ref[0][2]
+        best = None
+        for i in range(len(ref) - 1):
+            (x0, y0, _), (x1, y1, _) = ref[i], ref[i + 1]
+            dx, dy = x1 - x0, y1 - y0
+            L2 = dx * dx + dy * dy
+            f = 0.0 if L2 < 1e-12 else max(0.0, min(1.0, ((xy[0] - x0) * dx + (xy[1] - y0) * dy) / L2))
+            px, py = x0 + dx * f, y0 + dy * f
+            d2 = (xy[0] - px) ** 2 + (xy[1] - py) ** 2
+            if best is None or d2 < best[0]:
+                L = math.sqrt(L2)
+                lat = 0.0 if L < 1e-9 else (dx * (xy[1] - y0) - dy * (xy[0] - x0)) / L
+                best = (d2, cum[i] + f * L, lat, math.atan2(dy, dx) if L > 1e-9 else ref[i][2])
+        return best[1], best[2], best[3]
+
+    def _avoid_judge(self, io, now):
+        """오케스트레이터 쪽 끝 판단 → None (계속) | (DONE|FAIL, 이유)"""
+        p, v = self.p, self.avoid_seg
+        pose = io.pose()
+        if pose is None or not getattr(self, 'av_ref', None) or self.av_s0 is None:
+            return None
+        s, lat, ryaw = self._ref_at(pose[:2])
+        moved = s - self.av_s0
+        if moved > float(p['avoid_max_m']):
+            return FAIL, f'기준선 따라 {moved * 100:.0f}cm 가도 못 끝냄 (avoid_max_m)'
+        if self.av_obs is not None:
+            passed = s - float(p['avoid_rear']) >= self.av_obs + float(p['avoid_pass_margin'])
+            past_txt = f'몸 뒤끝이 장애물을 {(s - float(p["avoid_rear"]) - self.av_obs) * 100:.0f}cm 지남'
+        else:
+            passed = moved >= float(p['avoid_clear_m'])
+            past_txt = f'{moved * 100:.0f}cm 감 (장애물 위치 모름)'
+        left = self.av_cum[-1] - s
+        at_end = left <= 0.02
+        dyaw = math.degrees(wrap(pose[2] - ryaw))
+        back = abs(lat) <= float(p['avoid_back_lat']) and abs(dyaw) <= float(p['avoid_back_deg'])
+        go = v.state == 'GO'
+        self.av_go_t = (self.av_go_t or now) if go else None
+        self.av_side = None
+        if at_end:          # 비켜 가다 목표(경로 끝)까지 옴 → 비전이 더 가지 않게 끄고, 남은 것은 경로가 맞춤
+            return DONE, f'기준선 끝까지 옴 (경로선 옆 {lat * 100:+.1f}cm · {dyaw:+.0f}°)'
+        if passed and left <= float(p['avoid_end_left']):
+            self.av_side = lat if abs(lat) > float(p['avoid_back_lat']) else None
+            return DONE, f'{past_txt}, 목표 {left * 100:.0f}cm 앞 (경로선 옆 {lat * 100:+.1f}cm · {dyaw:+.0f}°)'
+        if passed and go and now - self.av_go_t >= float(p['avoid_go_hold']):
+            if back:
+                return DONE, f'{past_txt}, 경로선 옆 {lat * 100:+.1f}cm · {dyaw:+.0f}°, 비전 GO'
+            if p['avoid_side_ok'] and abs(dyaw) <= float(p['avoid_side_deg']):
+                self.av_side = lat
+                return DONE, f'{past_txt}, 비전 GO, 경로선 옆 {lat * 100:+.1f}cm 그대로 나란히 ({dyaw:+.0f}°) → 천천히 합류'
+        return None
+
     def _tick_avoid(self, io, now):
+        if self.avoid_seg.phase != 'stopping':
+            judged = self._avoid_judge(io, now)
+            if judged is not None:
+                self.avoid_seg._finish(io, now, judged[0], judged[1])
         r = self.avoid_seg.tick(io, now)
         if r == RUNNING:
             return RUNNING
@@ -335,6 +438,7 @@ class NavSeg(Segment):
             return self._resume(io, now, f'비켜 가기 끝 ({note})')
         io.log(f'{self.label()} 비켜 가기 실패: {note}')
         self.avoid_seg = None
+        self.wait_t = now                 # obstacle_timeout 은 여기부터 다시 셈 (12-16: 비켜 간 30초가 대기로 세어져 바로 FAIL)
         self._watch(io)   # 다시 섬 → 비면 가고, 남은 횟수 있으면 또 비켜 감
         self.block_why, self.phase = f'비켜 가기 실패 ({note})', 'blocked'
         return RUNNING
@@ -369,7 +473,7 @@ class PathSeg(NavSeg):
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
                     rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
                     moving=False, near_node=0.10, turn_guard=True, back_out=True, back_deg=120.0,
-                    reroute=True, graph_nodes=None, graph_adj=None, here_r=0.15)
+                    reroute=True, graph_nodes=None, graph_adj=None, here_r=0.15, creep_max=0.12, creep_v=0.03)
     # turn_guard (12-16 jiu): 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄 (io.sweep_check). 지도에 없는 점이 있으면 서서 기다리고,
     #   0.8초 비면 마저 돎. obstacle_timeout 초 넘게 막히면 FAIL. 기다린 시간은 turn_timeout · timeout 에서 뺌.
     #   감시기가 없으면(io 에 mon 없음) 예전처럼 지도(sweep_ok)만 봄
@@ -394,6 +498,7 @@ class PathSeg(NavSeg):
         self.via_base, self.via_idx = 0, []
         self.checks, self.expect_yaw = 0, None
         self.rev, self.rev_note = None, ''
+        self.creep = None
         self.turn_block_t = self.turn_clear_t = None
         self.fit = None
         if p['map']:
@@ -440,6 +545,21 @@ class PathSeg(NavSeg):
                     io.log(f'{self.label()} {nm} 를 경로에서 뺌 ({why})')
                 pts, left = pts[1:], left[1:]
             pts = [pose[:2]] + pts
+        side, self.av_merge = getattr(self, 'av_merge', None), None
+        merged = None
+        if side is not None and pose is not None:
+            merged = path_plan.side_merge(side['ref'], pose, side['lat'], float(self.p['avoid_rear']),
+                                          float(self.p['avoid_merge_swing']))
+        if merged is not None:
+            self.poses, mnote = merged
+            kind, corners = mnote, []
+            self.prog = 0
+            self.via_base, self.via_idx, k = self.passed, [], 0
+            for v in self.via[self.passed:]:
+                k = min(range(k, len(self.poses)), key=lambda j: math.dist(self.poses[j][:2], (float(v['x']), float(v['y']))))
+                self.via_idx.append(k)
+            self.kind_note = f'경로 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m ({kind})'
+            return None                            # 나란히 서 있음 → 제자리 회전 안 함
         self.poses, kind, corners = path_plan.plan(pts, self.fit, bool(self.p['arc_fit']))
         self.prog = 0
         self.via_base, self.via_idx, k = self.passed, [], 0     # 남은 경유 노드마다 경로 점 번호 (앞으로만 찾음)
@@ -456,6 +576,12 @@ class PathSeg(NavSeg):
         if abs(math.degrees(err)) <= float(self.p['turn_deg']):
             return None
         if not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target):
+            d = path_plan.creep_spot(self.fit, pose, target, float(self.p['creep_max'])) if float(self.p['creep_max']) > 0 else None
+            if d is not None:                        # 몇 cm 앞이면 돌 수 있음 → 앞으로 가서 돎 (12-16 F2W 6cm 앞에 서서 '돌지 않고 보냄' → 벽 쪽으로 돎)
+                self.creep = dict(d=d, x0=pose[0], y0=pose[1])
+                io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 여기서는 지도상 돌 자리 없음 → '
+                       f'앞으로 {d * 100:.0f}cm 가서 돎')
+                return None
             here = self._here(pose)
             fwd = (path_plan.forward_options(self.fit, pose, here, self.p['graph_nodes'], self.p['graph_adj'],
                                              float(self.p['turn_deg'])) if here and self.p['reroute'] and not self.p['rev_exit'] else [])
@@ -509,6 +635,10 @@ class PathSeg(NavSeg):
             if self.rev_note:
                 self.note = self.rev_note
                 return FAIL
+            if self.creep is not None:
+                io.nav_cancel()
+                self.phase, self.t_phase = 'creep', now
+                return RUNNING
             if self.turn_to is not None:
                 pose = io.pose()
                 io.nav_cancel()                      # 앞 경로가 아직 살아 있으면 먼저 멈춤 (돌면서 달리지 않게)
@@ -516,6 +646,27 @@ class PathSeg(NavSeg):
                 self.phase, self.t_phase = 'turn', now
                 return RUNNING
             self.phase, self.t_phase = 'send', now
+        if self.phase == 'creep':                    # 보는 방향 그대로 천천히 앞으로 d (돌 자리까지)
+            pose = io.pose()
+            c = self.creep
+            moved = math.dist(pose[:2], (c['x0'], c['y0'])) if pose is not None else 0.0
+            v = float(p['creep_v'])
+            if moved >= c['d'] or now - self.t_phase > c['d'] / v + 4.0:
+                io.cmd(0.0, 0.0)
+                io.log(f'{self.label()} 앞으로 {moved * 100:.1f}cm 감 → 다시 봄')
+                self.creep = None
+                self.phase, self.t_phase = 'connect', now
+                return RUNNING
+            if p['obstacle'] and hasattr(io, 'sweep_check') and pose is not None:
+                why = io.sweep_check(pose[2], pose[2], p['foot'])
+                if why:
+                    io.cmd(0.0, 0.0)
+                    if now - self.t_phase > float(p['obstacle_timeout']):
+                        self.note = f'돌 자리로 앞으로 가다 막힘 — {why}'
+                        return FAIL
+                    return RUNNING
+            io.cmd(v, 0.0)
+            return RUNNING
         if self.phase == 'turn':
             pose = io.pose()
             if pose is None:
@@ -728,6 +879,12 @@ class PathSeg(NavSeg):
     def _next_target(self):
         return self.goal
 
+    def _avoid_ref(self, io):
+        """path: 기준선 = 보낸 경로의 남은 부분 (막힌 자리 조금 뒤부터)"""
+        if not self.poses or self.rev:
+            return NavSeg._avoid_ref(self, io)
+        return list(self.poses[max(0, self.prog - 5):])
+
     def _watch(self, io):
         """감시 경로 = 보낸 경로의 남은 부분 (FollowPath 는 /plan 을 안 냄)"""
         if self.rev:
@@ -755,6 +912,9 @@ class PathSeg(NavSeg):
         self.t0 += now - self.block_t
         self.block_t, self.retried = None, False
         self.p['moving'] = False                       # 섰다가 다시 가는 것 → 필요하면 제자리 회전
+        side = getattr(self, 'av_side', None) if self.avoid_seg is not None else None
+        self.av_side = None
+        self.av_merge = dict(lat=side, ref=list(self.av_ref)) if (side is not None and getattr(self, 'av_ref', None)) else None
         pose = io.pose()
         if pose is not None and self.poses:
             import path_plan
@@ -959,7 +1119,7 @@ class VisionSeg(Segment):
             return self._finish(io, now, DONE, '비켜 가기 끝 (비전 노드 DONE)')
         if mode == 'LIMIT':
             return self._finish(io, now, FAIL, '비켜 가기 최대 거리 (비전 노드 LIMIT, --avoid-max-m)')
-        if mode not in ('DRIVING', 'STALE') and elapsed > p['start_grace']:
+        if mode not in ('DRIVING', 'STALE', 'WAITING') and elapsed > p['start_grace']:   # WAITING: 025 빈틈 기다림
             self.not_driving_t = self.not_driving_t or now
             if now - self.not_driving_t > 1.0:
                 return self._finish(io, now, FAIL, f'비전 노드가 주행 상태가 아님 ({mode}) — 하트비트 수신 확인')
@@ -987,7 +1147,7 @@ class VisionSeg(Segment):
             return self.result
         mode, _ = parse_status(text)
         fresh = age < now - self.stop_t    # 끄기 요청 뒤에 받은 상태인지
-        if fresh and mode != 'DRIVING':
+        if fresh and mode not in ('DRIVING', 'WAITING'):
             return self.result
         if now - self.stop_t > self.p['stop_wait']:
             io.cmd(0.0, 0.0)

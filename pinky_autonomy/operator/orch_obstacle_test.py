@@ -107,6 +107,9 @@ class FakeIO:
     def obstacle_is_object(self):
         return self.last == REASON
 
+    def obstacle_hit_xy(self):
+        return (self.obs_x, 0.0) if (self.last == REASON and self.obstacle_present()) else None
+
     def vision_driving(self):
         return self.t - self.enable_t < 1.0 and self.v_done is None
 
@@ -153,7 +156,13 @@ class FakeIO:
             mode, state = self.v_done, 'BLOCKED'
         elif self.vision_driving() and self.t - self.v_start > 0.3:
             mode = 'DRIVING'
-            if self.vision_mode == 'stuck':
+            if self.vision_mode == '025':        # 12-16 044: 025 온보드 주행 흉내 — 처음 1초 WAITING, DONE 안 보냄, 지나면 GO
+                if self.t - self.v_start < 1.3:
+                    mode, state = 'WAITING', 'BLOCKED'
+                else:
+                    self.x += 0.05 * DT
+                    state = ('AVOID' if self.x < self.obs_x else 'PASS' if self.x < self.obs_x + 0.25 else 'GO')
+            elif self.vision_mode == 'stuck':
                 state = 'BLOCKED'
             else:
                 self.x += 0.05 * DT
@@ -214,6 +223,31 @@ def main():
     blk = [l for l in io.logs if '라이다 정지' in l]
     av = [l for l in io.logs if '비켜 가기' in l]
     expect('기다림 ≥ 2초', blk and av and float(av[0].split()[0]) - float(blk[0].split()[0]) >= 2.0, (blk[:1], av[:1]))
+
+    print('B2. (12-16 044) 025 온보드 주행: WAITING 뒤 비켜 지남 · DONE 안 보냄 → 오케스트레이터가 지남(몸 뒤끝) · GO 보고 끝 → Nav2 다시')
+    io = FakeIO(obs_x=0.8, vision_mode='025')
+    res = run([NAV], io)
+    expect('DONE', res and res[-1][1] == core.DONE, res)
+    expect('비전 1번', io.v_runs == 1, io.v_runs)
+    end = [l for l in io.logs if '비켜 가기 끝' in l]
+    expect('오케스트레이터 판단 (지남 · 비전 GO)', bool(end) and '비전 GO' in end[0], end[:1] or io.logs[-6:])
+    expect('Nav2 다시 보낸 자리는 몸 뒤끝이 물체를 지난 뒤', len(io.sent) >= 2 and io.sent and
+           any('남은 경로' in l or '목표 다시' in l for l in io.logs), io.sent)
+
+    print('B3. (12-16 F2) 비켜 가기 2번 다 실패, 그 뒤 8초 만에 치워짐 → 비켜 가던 시간은 obstacle_timeout(12s) 에 안 세서 DONE')
+    io = FakeIO(obs_x=0.8, vision_mode='stuck')
+    t_fail = []
+    orig_log = io.log
+    def log2(text, io=io, t_fail=t_fail):
+        orig_log(text)
+        if '비켜 가기 실패' in text:
+            t_fail.append(io.t)
+            if len(t_fail) == 2:
+                io.obs_gone = io.t + 8.0
+    io.log = log2
+    res = run([dict(NAV, obstacle_timeout=12.0)], io)
+    expect('비켜 가기 2번 실패 뒤 치워짐 → DONE (예전: 서 있던 · 비켜 간 시간 합쳐 12초 넘어 FAIL)',
+           len(t_fail) == 2 and res and res[-1][1] == core.DONE, (t_fail, res))
 
     print('C. 비켜 가기 계속 BLOCKED (틈 없음) → 2번 시도 뒤 FAIL (obstacle_timeout)')
     io = FakeIO(obs_x=0.8, vision_mode='stuck')

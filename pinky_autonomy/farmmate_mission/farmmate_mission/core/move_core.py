@@ -111,6 +111,17 @@ DEFAULT_CFG = dict(
     avoid_tries=2,
     avoid_timeout=45.0,
     avoid_min_left=0.30,          # 목표까지 이보다 가까우면 비켜 가지 않고 기다림
+    # 비켜 가기 끝은 로봇(오케스트레이터)이 판단 (12-16 044, 025 온보드 주행은 DONE 을 안 보냄). 몸 뒤끝 = footprint · body 의 뒤
+    avoid_pass_margin=0.05,       # 몸 뒤끝이 장애물 점을 이만큼 지나야 '지남'
+    avoid_clear_m=0.30,           # 장애물 위치를 모를 때는 이만큼 가면 '지남'
+    avoid_back_lat=0.05,          # 경로선에서 옆 이 안 (m)
+    avoid_back_deg=15.0,          #   · 방향 이 안 (도) 이어야 경로 다시
+    avoid_go_hold=0.5,            # 비전 상태 GO (앞이 빈 길) 가 이만큼 이어져야
+    avoid_max_m=1.5,              # 경로 따라 이보다 더 가면 비켜 가기 실패
+    avoid_end_left=0.30,          # 지난 뒤 목표까지 이만큼 안이면 비전 끄고 경로로 (12-16 F2: 줄 끝 벽까지 가서 섬)
+    avoid_side_ok=True,           # 지났고 GO · 경로와 나란하면(avoid_side_deg 안) 옆으로 떨어져 있어도 넘김 → 나란히 가다 천천히 합류
+    avoid_side_deg=6.0,
+    avoid_merge_swing=0.01,       # 합류 때 바구니 끝이 벽 쪽으로 쓸리는 양 (m) → 합류 길이 (옆 6.8cm 면 약 73cm)
     footprint=(0.055, -0.177, 0.055),   # 감시 몸 (앞, 뒤, 반폭) m — 바구니 포함
     body=None,                    # 12-16 jiu: 몸 꼭짓점 [[x, y], …] base 기준 하나로 — 주면 footprint(라이다 감시) · path_footprint(경로 지도 검사 ·
                                   #   제자리 회전) 둘 다 이 값. 없으면 예전처럼 따로 (감시 = footprint 네모, 경로 = path_footprint 또는 바구니형 041)
@@ -263,13 +274,30 @@ class Cmd:
         return s + (f' slot={self.slot_id}' if self.slot_id else '')
 
 
+def _avoid_keys(cfg):
+    """비켜 가기 설정 (nav · path 공통). avoid_rear = 몸 뒤끝 (footprint (앞, 뒤, 반폭) 또는 body 꼭짓점)"""
+    fp = cfg.get('footprint') or (0.055, -0.177, 0.055)
+    if fp and isinstance(fp[0], (list, tuple)):
+        rear = -min(float(q[0]) for q in fp)
+    else:
+        rear = abs(float(fp[1]))
+    d = dict(avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
+             avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'], avoid_rear=round(rear, 3))
+    for k in ('avoid_pass_margin', 'avoid_clear_m', 'avoid_back_lat', 'avoid_back_deg', 'avoid_go_hold', 'avoid_max_m',
+              'avoid_end_left', 'avoid_side_deg', 'avoid_merge_swing'):
+        if cfg.get(k) is not None:
+            d[k] = float(cfg[k])
+    if cfg.get('avoid_side_ok') is not None:
+        d['avoid_side_ok'] = bool(cfg['avoid_side_ok'])
+    return d
+
+
 def _nav(name, x, y, yaw_rad, cfg, clear):
     d = dict(type='nav', name=name, x=round(x, 4), y=round(y, 4), yaw=round(math.degrees(yaw_rad), 2),
              timeout=cfg['nav_timeout'], clear_costmaps=clear)
     if cfg.get('obstacle_stop'):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
-                 avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
-                 avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])
+                 **_avoid_keys(cfg))
     if cfg.get('nav_through'):
         d['through'] = True
     return d
@@ -292,8 +320,7 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              graph_adj={k: sorted(v) for k, v in (cfg.get('graph_adj') or {}).items()} or None)
     if cfg.get('obstacle_stop') or (cfg.get('path_obstacle_stop') and cfg.get('map_path')):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
-                 avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
-                 avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])
+                 **_avoid_keys(cfg))
     return d
 
 

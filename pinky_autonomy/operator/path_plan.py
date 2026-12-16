@@ -269,6 +269,61 @@ def plan(pts, fit=None, arc_fit=True):
     return with_yaw(dense_path(pts)), 'old', corners
 
 
+def side_merge(ref, pose, lat0, rear, swing, step=0.02, min_merge=0.30):
+    """비켜 간 뒤 경로선에서 옆으로 lat0(m, +왼쪽) 떨어져 나란히 선 로봇 → 남은 경로 (12-16 044).
+    ref = 경로선 [(x, y, yaw)]. 로봇 자리에서부터 ref 를 lat 만큼 옆으로 옮긴 길: 처음엔 lat0 그대로, 합류 구간에서 코사인으로 0 까지.
+    합류 길이 Lm = (π·rear/2)·√(|lat0|/swing) — 그만큼 천천히 돌면 바퀴 뒤 rear 바구니 끝이 벽 쪽으로 쓸리는 양이 swing 안.
+    남은 길이가 Lm 보다 짧으면 끝까지 나란히 (끝점도 옆으로). 반환 (경로, 설명) 또는 None (ref 가 짧음)"""
+    if len(ref) < 2 or pose is None:
+        return None
+    cum = [0.0]
+    for a_, b_ in zip(ref, ref[1:]):
+        cum.append(cum[-1] + math.dist(a_[:2], b_[:2]))
+    k = min(range(len(ref)), key=lambda i: math.dist(ref[i][:2], pose[:2]))
+    s0, total = cum[k], cum[-1]
+    if total - s0 < 2 * step:
+        return None
+    Lm = max(min_merge, (math.pi * rear / 2.0) * math.sqrt(abs(lat0) / max(swing, 1e-4)))
+    stay = total - s0 < Lm                          # 합류할 길이가 없음 → 끝까지 나란히
+    pts, i = [], k
+    s = s0
+    while True:
+        while i + 1 < len(cum) - 1 and cum[i + 1] < s:
+            i += 1
+        L = cum[i + 1] - cum[i] if i + 1 < len(cum) else 0.0
+        f = 0.0 if L < 1e-9 else min(1.0, max(0.0, (s - cum[i]) / L))
+        (x0, y0, a0), (x1, y1, a1) = ref[i], ref[min(i + 1, len(ref) - 1)]
+        x, y = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
+        yaw = math.atan2(y1 - y0, x1 - x0) if L > 1e-9 else a0
+        u = (s - s0) / Lm
+        lat = lat0 if stay else (lat0 * 0.5 * (1.0 + math.cos(math.pi * u)) if u < 1.0 else 0.0)
+        pts.append((x - math.sin(yaw) * lat, y + math.cos(yaw) * lat))
+        if s >= total - 1e-9:
+            break
+        s = min(total, s + step)
+    pts[0] = (float(pose[0]), float(pose[1]))
+    poses = with_yaw(pts)
+    note = (f'옆 {lat0 * 100:+.1f}cm 끝까지 나란히 (합류 {Lm * 100:.0f}cm 필요, 남은 {(total - s0) * 100:.0f}cm)' if stay
+            else f'옆 {lat0 * 100:+.1f}cm 나란히 → {Lm * 100:.0f}cm 동안 합류')
+    return poses, note
+
+
+def creep_spot(fit, pose, target, max_d=0.12, step=0.01, need=0.02):
+    """지금 자리에서 제자리 회전이 지도상 안 될 때: 보는 방향 그대로 앞으로 max_d 안에서 돌 수 있는 가장 가까운 거리 (m) 또는 None.
+    그 자리와 need 더 간 자리 둘 다 돌 수 있어야 함 (AMCL 몇 cm 오차). (12-16 mate4 F2W: 줄 끝 6cm 앞 · 옆 6.5cm 에 서서 못 돌았음)"""
+    if fit is None or pose is None:
+        return None
+    x, y, h = pose
+    c, s_ = math.cos(h), math.sin(h)
+    ok = lambda d: sweep_ok(fit, x + c * d, y + s_ * d, h, target)
+    n = int(round(max_d / step))
+    for k in range(1, n + 1):
+        d = k * step
+        if d + need <= max_d + 1e-9 and ok(d) and ok(d + need):
+            return d + need / 2.0
+    return None
+
+
 def sweep_ok(fit, x, y, a, b, step_deg=2.0):
     """제자리에서 a → b (짧은 쪽) 로 돌 때 몸이 지도에 다 들어가나. 지도 없으면 True"""
     if fit is None:

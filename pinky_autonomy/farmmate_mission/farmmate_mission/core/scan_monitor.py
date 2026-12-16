@@ -171,6 +171,7 @@ class ScanPathMonitor:
         self.reason: str | None = "라이다 데이터 대기"
         self.trigger: str | None = None
         self.last_hit: str | None = None
+        self.last_hit_xy = None   # 12-16 044: 마지막 장애물 점 (지도 x, y) — 비켜 가기 끝 판단용
         self.last_body_yaw: float | None = None
         self.map_match: tuple[int, int, float, int] | None = None
         self.latest_pose: PoseSample | None = None
@@ -295,6 +296,7 @@ class ScanPathMonitor:
         if np.any(near_box):
             i = int(np.flatnonzero(near_box)[np.argmin(x[near_box] ** 2 + y[near_box] ** 2)])
             self.last_hit = f"차체 주변 · 앞 {x[i] * 100:+.1f}cm 옆 {y[i] * 100:+.1f}cm (지도 {mx[i]:.3f}, {my[i]:.3f})"
+            self.last_hit_xy = (float(mx[i]), float(my[i]))
             return True
 
         look_poses = self.cursor.lookahead_poses(self.lookahead) if self.cursor else []
@@ -325,6 +327,7 @@ class ScanPathMonitor:
             if np.any(swept):
                 i = int(np.flatnonzero(swept)[np.argmin(x[swept] ** 2 + y[swept] ** 2)])
                 self.last_hit = f"진행 경로 · 앞 {x[i] * 100:+.1f}cm 옆 {y[i] * 100:+.1f}cm (지도 {mx[i]:.3f}, {my[i]:.3f})"
+                self.last_hit_xy = (float(mx[i]), float(my[i]))
                 return True
         return False
 
@@ -362,7 +365,7 @@ class ScanPathMonitor:
                     inside = (col >= 0) & (col < grown.shape[1]) & (row >= 0) & (row < grown.shape[0])
                     hits = int(grown[row[inside], col[inside]].sum())
                     self.map_match = (hits, int(mx.size), self.scan_rx_mono, self.scan_seq)
-                self.last_hit = None
+                self.last_hit = self.last_hit_xy = None
                 cur = (self.latest_pose.xy[0], self.latest_pose.xy[1], self.latest_pose.yaw)
                 blocked = self._in_swept_path(mx, my, cur)
                 self.reason = "진행 경로의 장애물 감지" if blocked else None

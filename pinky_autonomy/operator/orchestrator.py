@@ -416,6 +416,13 @@ class RosIO(Node):
         with self.lock:
             return getattr(self, 'mon_last', None) == '진행 경로의 장애물 감지'
 
+    def obstacle_hit_xy(self):
+        """마지막으로 막은 장애물 점 (지도 x, y) — 진행 경로에서 본 것만. 없으면 None (12-16 044, 비켜 가기 끝 판단)"""
+        with self.lock:
+            if getattr(self, 'mon_last', None) != '진행 경로의 장애물 감지':
+                return None
+            return getattr(self.mon, 'last_hit_xy', None)
+
     def log(self, text):
         self.get_logger().info(text)
 
