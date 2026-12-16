@@ -135,4 +135,6 @@
 - 2026-12-16: 사용자 요청 — README 1번(`FM_SKIP_CORNER=0`)을 AI가 꼭 보게.
   - 저장소 맨 위 `AGENTS.md`(Codex 등이 먼저 읽음) + `CLAUDE.md`(`@AGENTS.md`, Claude Code가 읽음)를 새로 만들고, `Servers/FM/README.md` 맨 위에 한 줄 경고를 넣었다.
   - 로봇 안전장치: `move_core.fill_skipped` — path 모드에서 이어진 두 노드가 로봇 그래프에서 이웃이 아니면 사이 노드(최대 2개)를 채우고 PASSED도 보냄. 로그에 관제 설정 안내. `path_test.py` 17)(CA2 → [R4] → N3 채움, 모퉁이 9.9cm 안쪽으로 돎) 추가, 네 시험 모두 통과.
+- 2026-12-16: 5단계(R9). `farmmate_mission/launch/mission.launch.py`에서 도킹 노드 두 개(`mission_dock` · `mission_cdock`)와 `mission_move`에만 `OPENBLAS_NUM_THREADS=1` · `OMP_NUM_THREADS=1` · `MKL_NUM_THREADS=1`(`additional_env`). 사용자 확인: 실행 파일 전체가 아니라 이 셋만, 비전 노드(onnxruntime 추론)는 뺌. launch 파일을 읽어 셋에만 붙고 `path_follow`에는 없는 것 확인. 로봇 빌드 · 실행은 아직.
+  - 로봇 쪽 계획(R1–R9) 끝. 남은 것: 7단계 실주행 (먼저 mate4 `farmmate_mission` 다시 빌드 — 주행팀과 맞춤).
 
