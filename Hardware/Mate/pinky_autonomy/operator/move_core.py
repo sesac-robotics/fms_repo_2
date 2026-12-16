@@ -324,6 +324,57 @@ def merge_through(raw, marks):
     return out, om
 
 
+def fill_skipped(cmd, cfg, last_node):
+    """path 모드: 이어진 두 노드가 그래프에서 이웃이 아니면 사이 노드(최대 2개)를 로봇 그래프로 채움 (12-16).
+    관제가 모퉁이 노드를 빼고 보내면(FM_SKIP_CORNER, 기본 켜짐) 앞뒤 노드를 곧게 이어 모퉁이를 질러가게 됨
+    (예: CA2 → R4 가 N3 를 건너 대각선). 채운 노드도 PASSED 를 보냄 — 관제 node_passed 는 그 노드가 구간 안이면 받음.
+    반환: 새 Cmd (채운 게 없으면 그대로). 채운 노드는 cmd.filled 에 이름으로"""
+    nodes, adj = cfg.get('graph_nodes') or {}, cfg.get('graph_adj') or {}
+    if not nodes or not adj:
+        return cmd
+    out_n, out_x, out_y, out_w, filled = [], [], [], [], []
+    prev = last_node
+    for i, n in enumerate(cmd.nodes):
+        if prev in nodes and n in nodes and prev != n and n not in adj.get(prev, ()):
+            # 너비 우선으로 prev → n (3간선까지)
+            seen, layer, found = {prev: None}, [prev], None
+            for _ in range(3):
+                nxt = []
+                for u in layer:
+                    for v in adj.get(u, ()):
+                        if v in nodes and v not in seen:
+                            seen[v] = u
+                            nxt.append(v)
+                if n in seen:
+                    found = n
+                    break
+                layer = nxt
+            if found:
+                mid, u = [], seen[n]
+                while u is not None and u != prev:
+                    mid.append(u)
+                    u = seen[u]
+                for m in reversed(mid):
+                    k = len(out_n)
+                    px, py = (out_x[-1], out_y[-1]) if out_n else (nodes[prev][0], nodes[prev][1])
+                    mx, my = nodes[m]
+                    out_n.append(m)
+                    out_x.append(float(mx))
+                    out_y.append(float(my))
+                    out_w.append(math.atan2(my - py, mx - px))
+                    filled.append(m)
+        out_n.append(n)
+        out_x.append(cmd.x[i])
+        out_y.append(cmd.y[i])
+        out_w.append(cmd.yaw[i])
+        prev = n
+    if not filled:
+        return cmd
+    c = Cmd(cmd.cmd_no, cmd.type, out_n, out_x, out_y, out_w, cmd.slot_id, cmd.robot_id)
+    c.filled = filled
+    return c
+
+
 def undock_heading(cfg, approach, came_from=None):
     """칸에서 나와 볼 지도 방향(도) — 접근 노드에서 이웃 노드 쪽. came_from(들어올 때 접근 노드 앞 노드)이 이웃이면 그쪽,
     아니면 그래프 aisles 의 입구 쪽 (통로 노드 → 입구까지 가는 이웃), 그래도 모르면 None (도킹 노드 기본)"""
@@ -359,6 +410,8 @@ def undock_heading(cfg, approach, came_from=None):
 def plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
     """MoveCommand → (구간 목록(raw), 보고 표시). 보고 표시[i] = 그 구간이 DONE 일 때 보낼 (state, node, message) 또는 None.
     nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through). came_from = DOCK_OUT 칸에 들어올 때 접근 노드 앞 노드"""
+    if cfg.get('drive_mode') == 'path' and cmd.type in (MOVE, DOCK_IN):
+        cmd = fill_skipped(cmd, cfg, last_node)
     raw, marks = _plan(cmd, cfg, bays, last_node, came_from, flip)
     if cfg.get('drive_mode') == 'path':
         raw, marks = merge_path(raw, marks)
@@ -617,6 +670,11 @@ class MoveRunner:
             if len(path) >= 2:
                 self.came_from[slot] = path[-2]
         self.mission, self.marks = core.Mission(segs), marks
+        if self.cfg.get('drive_mode') == 'path' and cmd.type in (MOVE, DOCK_IN):
+            f = getattr(fill_skipped(cmd, self.cfg, self.last_node), 'filled', None)
+            if f:
+                io.log(f'move_cmd {cmd.describe()}: 그래프에서 이웃이 아닌 노드 사이를 {", ".join(f)} 로 채움 '
+                       f'(관제가 모퉁이 노드를 뺐음 — 관제 FM_SKIP_CORNER=0 권장, Servers/FM/README_followpath.md 1-1)')
         io.log(f'move_cmd {cmd.describe()} → ' + ' → '.join(f'{s.kind}:{s.name}' for s in segs))
         self._emit(ACCEPTED)
         return True

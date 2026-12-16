@@ -132,4 +132,7 @@
   - 꼭 맞출 것: path 로봇에는 `FM_SKIP_CORNER=0`. 지금 관제는 바구니가 닿는 모퉁이 노드를 빼고 보내는데, path 로봇은 받은 노드를 곧게 이어 모퉁이를 질러가게 된다.
   - 041 규칙 F1(칸 옆 대기) · F2(순서 대기 줄이기) · F4(모퉁이에서 MOVE 안 끊기) · F5(교착 풀기 · 60초 알림)의 위치 · 기본값 · 실주행 결과. F3(출발 꺾임 제한)은 충전 칸 앞을 로봇이 처리하므로 줄여도 된다고 적음.
   - 로봇 쪽 6절 1번은 구현함: 라이다로 서면(비켜 가는 중 포함) `ACCEPTED` + `OBSTACLE <이유>`, 다시 가면 `ACCEPTED` + `RESUME` (`MoveRunner._obstacle_report`). 지금 관제는 `ACCEPTED`를 다시 받아도 `acked`만 다시 켜서 영향 없음(`manager._accepted`). `path_test.py` 6)에 검사 추가, 네 시험 모두 통과.
+- 2026-12-16: 사용자 요청 — README 1번(`FM_SKIP_CORNER=0`)을 AI가 꼭 보게.
+  - 저장소 맨 위 `AGENTS.md`(Codex 등이 먼저 읽음) + `CLAUDE.md`(`@AGENTS.md`, Claude Code가 읽음)를 새로 만들고, `Servers/FM/README.md` 맨 위에 한 줄 경고를 넣었다.
+  - 로봇 안전장치: `move_core.fill_skipped` — path 모드에서 이어진 두 노드가 로봇 그래프에서 이웃이 아니면 사이 노드(최대 2개)를 채우고 PASSED도 보냄. 로그에 관제 설정 안내. `path_test.py` 17)(CA2 → [R4] → N3 채움, 모퉁이 9.9cm 안쪽으로 돎) 추가, 네 시험 모두 통과.
 

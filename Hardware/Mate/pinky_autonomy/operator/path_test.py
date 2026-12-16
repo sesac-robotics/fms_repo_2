@@ -163,6 +163,7 @@ cfg, bays = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 cfg['drive_mode'] = 'path'
 G = cfg['graph_nodes']
 FIT = pp.load_map(cfg['map_path'])
+cfg_n, _ = mc.load_config(os.path.join(HERE, 'move_config.yaml'))   # drive_mode nav (기본)
 
 
 def C(no, typ, names, slot=''):
@@ -356,8 +357,19 @@ raw2, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'CA4')
 expect('R5 출발 False · CA4 출발 True (묶어도 유지)', raw[0]['rev_exit'] is False and raw2[0]['rev_exit'] is True and len(raw2) == 1,
        (raw[0]['rev_exit'], raw2[0]['rev_exit'], len(raw2)))
 
+print('17) 관제가 모퉁이 노드를 빼고 보냄 (FM_SKIP_CORNER): CA2 에서 MOVE [R4] (N3 빠짐) → 로봇이 그래프로 N3 를 채움')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA2'], -90)
+r.last_node = 'CA2'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R4']))])
+expect('보고 (채운 N3 도 PASSED)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N3'), ('ARRIVED', 1, 'R4')], short(ev))
+p0 = io.sends[0][1]
+expect('경로가 N3 모퉁이를 돎 (대각선 아님) · 몸이 지도에 들어감', min(math.dist(q[:2], G['N3']) for q in p0) < 0.10 and FIT.fits_path(p0),
+       round(min(math.dist(q[:2], G['N3']) for q in p0), 3))
+expect('로그에 관제 설정 안내', any('FM_SKIP_CORNER=0' in l for l in io.logs))
+raw, _ = mc.plan(C(1, mc.MOVE, ['R4']), cfg_n, bays, 'CA2')
+expect('nav 모드는 채우지 않음 (예전 그대로)', [s_['name'] for s_ in raw] == ['R4'], [s_['name'] for s_ in raw])
+
 print('12) drive_mode 기본은 nav (예전 그대로)')
-cfg_n, _ = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 raw, _ = mc.plan(C(1, mc.MOVE, ['R5', 'R6']), cfg_n, bays, 'R4')
 expect('nav', [s['type'] for s in raw] == ['nav'], [s['type'] for s in raw])
 import tempfile
