@@ -19,11 +19,15 @@ import graph_path       # 촘촘한 경로 (FM_NAV=follow)
 
 FM_NAV = os.environ.get("FM_NAV", "poses")   # (FM_LINK=nav2 일 때) poses (기본) | follow
 FM_LINK = os.environ.get("FM_LINK", "cmd")   # cmd (기본) = 노드 순서만 move_cmd 로, 주행 · 도킹은 로봇이 · nav2 = FM 이 Nav2 · Dock 액션을 직접 (옛 방식, 시뮬)
+# TEST-DOCK-SKIP (12-15): 로봇에 도킹 서버가 아직 없을 때 (배포판 시험). FM_LINK=nav2 FM_DOCK=skip 이면
+#   도킹 OUT = 칸 앞 길 노드까지 Nav2 로 · 도킹 IN = 접근 노드까지만 Nav2 로 (칸 안에는 안 들어감) → 도킹 성공으로 처리. 미션 노드가 합쳐지면 지움
+FM_DOCK = os.environ.get("FM_DOCK", "")
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
+from std_msgs.msg import String
 from std_srvs.srv import SetBool
 
 from farmmate_msgs.action import Dock
@@ -144,6 +148,8 @@ class RosDriver(Node):
             if b.A:
                 self.get_logger().info(f"mate{b.id}: 로봇 지도가 달라 좌표를 바꿔 주고받음 (robot_tf.json {(TF.get(str(b.id)) or TF['all']).get('map', '')})")
             self.create_subscription(MoveStatus, f"{ns}/move_status", lambda m, b=b: self._on_move(b, m), RELIABLE)
+            # 추종 상태 (로봇 파트 12-16 제안, 아직 명세 밖): std_msgs/String JSON, 바뀔 때만
+            self.create_subscription(String, f"{ns}/follow_status", lambda m, b=b: self._on_follow_status(b, m), RELIABLE)
         # RViz: 노드 그래프 (/fm/graph) · MAPF 과정 (/fm/mapf). 늦게 켠 RViz 도 받게 transient local
         from rclpy.qos import DurabilityPolicy
         from visualization_msgs.msg import MarkerArray
@@ -265,6 +271,18 @@ class RosDriver(Node):
             b.pose = (x, y, yaw)
         self._first(b, "MP", localized=m.localized, x=round(m.x, 3), y=round(m.y, 3))
         self.m.on_pose(b.id, m.localized, x, y, yaw)
+
+    def _on_follow_status(self, b, m):
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return self.get_logger().warn(f"/mate{b.id}/follow_status 가 JSON 이 아님: {m.data[:80]}")
+        if not isinstance(d, dict):
+            return
+        if d.get("robot_id") != b.id:
+            return self.get_logger().warn(f"/mate{b.id}/follow_status 의 robot_id 가 {d.get('robot_id')} (무시)", throttle_duration_sec=10)
+        self._first(b, "FS", state=d.get("state"), wait=d.get("wait"))
+        self.m.on_follow_status(b.id, d)
 
     def _on_event(self, b, m):
         if m.robot_id != b.id:
