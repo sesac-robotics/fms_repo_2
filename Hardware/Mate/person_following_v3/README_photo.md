@@ -46,6 +46,31 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    - 카메라·YOLO는 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (FM 쪽 담당).
    - `farmmate_msgs`를 빌드해 둬야 한다 (`Hardware/Mate/farmmate`).
    - 팀 bringup처럼 토픽에 이름이 붙어 있으면 `--ns /mate2`를 준다.
+8. **[Pinky] 팀 Nav2로 FMS 연동 (실제 운용 방식, 로봇 미확인):**
+   ```bash
+   ./run.sh photo --fms 12 --ns /mate2 --team-nav2 1
+   ```
+   - 5번(`nav_map.launch.py`)은 띄우지 않는다. 팀 `start_mate`가 띄운 팀 Nav2(맵·AMCL 포함)를 같이 쓴다.
+   - 흐름: 작업자 호출 → FM이 팀 Nav2로 노드까지 이동 → 추종 모드 → FM START → 이 프로그램이 따라감.
+   - **바퀴 명령은 이 프로그램이 거의 안 낸다.** 따라가기·찾으러 가기·돌며 찾기는 팀 Nav2에 목표(`/mate2/navigate_to_pose`, `/mate2/spin`)만 보낸다.
+     이 프로그램이 `/mate2/cmd_vel`을 내는 때는 카드 가까이서 제자리 회전할 때와 그 뒤 정지 5번뿐이다. START 전, Nav2가 움직이는 동안, STOP 뒤에는 안 낸다.
+   - Nav2가 움직이는 동안의 안전(장애물 회피, 충돌 예측)은 팀 Nav2에 맡긴다. 이 프로그램의 정면 정지 검사는 Nav2 출력에 걸리지 않는다.
+   - 추종용 Nav2 값은 `nav2_follow.yaml` (아래)을 오케스트레이터가 추종 모드에 들어갈 때 적용하고, 나올 때 팀 값으로 되돌린다 (팀에 요청).
+
+### 추종용 Nav2 값 (`nav2_follow.yaml`)
+
+팀 `nav2_no_basket.yaml`은 건드리지 않고, 추종 때만 아래 4개를 바꾼다. 나머지(맵, 차체 크기, 벽 여유, 경로계획, AMCL)는 팀 값 그대로다.
+
+| 항목 | 팀 값 | 추종 값 | 이유 |
+|---|---|---|---|
+| `FollowPath.desired_linear_vel` | 0.12 | 0.05 | 우리 속도 규칙 (직진 0.10 이하), 카드 22cm 앞 정지 |
+| `velocity_smoother.max_velocity` | [0.14, 0, 0.55] | [0.05, 0, 0.4] | 바퀴 직전 최종 상한 |
+| `velocity_smoother.min_velocity` | [-0.08, 0, -0.55] | [0.0, 0, -0.4] | 추종 중 후진 금지 (팀 설정은 후진·뒤로 빼기 복구 허용) |
+| `general_goal_checker.yaw_goal_tolerance` | 0.15 | 3.14 | 0.5초마다 새 목표라 도착 방향은 안 맞춘다 |
+
+- 적용 예: `ros2 param load /mate2/controller_server nav2_follow.yaml`, `ros2 param load /mate2/velocity_smoother nav2_follow.yaml`
+- ⚠️ 4개 모두 실행 중에 바뀌는 값인지 로봇에서 확인해야 한다 (적용 뒤 `ros2 param get`).
+- ⚠️ 목표 좌표는 `odom` 기준으로 보낸다. 팀 Nav2(`map` 기준)가 TF로 바꿔 쓰는지 로봇에서 확인해야 한다.
 - **비상 정지:** `ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {}`
   - bringup에는 `cmd_vel` 타임아웃이 없어서, 프로그램이 강제로 죽으면 마지막 속도가 남는다.
 
@@ -68,6 +93,7 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 |---|---|---|
 | `--drive` | 혼자: 꺼짐 / `--fms N`: 켜짐 | `/cmd_vel`을 낸다. 혼자 실행은 붙여야 움직이고, FMS 연동은 붙이지 않아도 움직인다 |
 | `--dry-run` | 꺼짐 | 켜면 어떤 경우에도 안 움직인다 (FMS 연동 시험용) |
+| `--team-nav2` | 0 | 1이면 팀 Nav2(`--ns` 아래)에 목표를 보내고, 바퀴 명령은 가까이서 제자리 회전할 때만 낸다. 0이면 `nav_map.launch.py` |
 | `--view` | 0 | 브라우저 화면 포트 (예: 8080) |
 | `--max-lin` | 0.05 m/s | 전진 속도 상한 |
 | `--stop-height` | 0.55 | 정지 거리 22 cm ⚠️ 임시값 (후보 0.48 = 25 cm) |
@@ -98,6 +124,8 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 | 노트북 가짜 세계 (사진 장면: `photo_wall`, `photo_nav`, `photo_lane`, `photo_search`, `fuzz` 홀수 15개) | ✅ 통과 |
 | 가짜 FM 서버 연동 (`fms+photo_wall`, `fms+photo_lane`, `fms+photo_search`, `fms+fuzz:1`, 0.5초 지연 포함) | ✅ 통과 |
 | `fms_link` 단위 시험 15개 / 예외 옵션 시험 20개 | ✅ 통과 |
+| 팀 Nav2 모드 단위 시험 7개 (`test_team_nav2.py`: 언제 바퀴 명령을 내는지, 옵션) | ✅ 통과 |
+| 팀 Nav2 모드 실제 실행 (팀 Nav2에 목표, 값 4개 적용) | ❌ 미실시 (가짜 세계 장면 없음) |
 | 이 폴더 코드 로봇 dry run / Nav2 실주행 | ❌ 미실시 |
 | 실제 FM 서버 연동 | ❌ 미실시 (FM 쪽 변경 협의 중) |
 

@@ -51,7 +51,8 @@ Hardware/Mate/person_following_v3/
 ├── recorder.py, viewer.py, ncnn_adapter.py              # 공통 (출력, 브라우저 화면, YOLO)
 ├── run.sh                        # [Pinky] ./run.sh photo|person [--drive] ...
 ├── setup.sh                      # [Pinky] 최초 1회: venv + ncnn
-├── nav_map.launch.py, nav_map.yaml          # 맵 + AMCL + Nav2 (사진 모드)
+├── nav_map.launch.py, nav_map.yaml          # 맵 + AMCL + Nav2 (사진 모드, 혼자 시험용)
+├── nav2_follow.yaml                         # 팀 Nav2에 추종 때만 덮어쓸 값 4개 (--team-nav2 1)
 ├── SPEC.md                       # 명세 목차 → SPEC_photo / SPEC_person / SPEC_common / SPEC_exceptions
 ├── FMS_follow_proposal.md        # FM 담당자 협의 문서
 ├── extras/                       # 지금 안 쓰는 것 (SLAM·맵 없는 Nav2 실험, 부하 측정, 지난 설계 메모) → extras/README.md
@@ -61,6 +62,7 @@ Hardware/Mate/person_following_v3/
     ├── golden.sha256             # 기준 결과 45장면
     ├── test_fms_link.py          # FMS 연결 단위 시험 (ROS 없이)
     ├── test_follow_options.py    # 예외 옵션 시험
+    ├── test_team_nav2.py         # 팀 Nav2 모드: 언제 바퀴 명령을 내는지
     └── make_code_md.py           # 코드 전체를 CODE.md 한 파일로
 ```
 

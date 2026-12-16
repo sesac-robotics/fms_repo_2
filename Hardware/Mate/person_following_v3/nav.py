@@ -6,13 +6,14 @@ from threading import Lock
 
 
 class Nav:
-    def __init__(self, node, live):
+    def __init__(self, node, live, prefix=''):
         from rclpy.action import ActionClient
         from nav2_msgs.action import NavigateToPose, Spin
         self.NTP, self.Spin, self.live, self.status, self.handle, self.seq = NavigateToPose, Spin, live, 'idle', None, 0
         self._lock = Lock()      # goal callbacks run on the executor; reset/send on the main loop
-        self.client = ActionClient(node, NavigateToPose, 'navigate_to_pose')
-        self.spin_client = ActionClient(node, Spin, 'spin')
+        p = prefix.rstrip('/') + '/' if prefix else ''         # '/mate2/' = team Nav2, '' = own nav_map.launch.py
+        self.client = ActionClient(node, NavigateToPose, p + 'navigate_to_pose')
+        self.spin_client = ActionClient(node, Spin, p + 'spin')
 
     def go(self, x, y, yaw):
         g = self.NTP.Goal()

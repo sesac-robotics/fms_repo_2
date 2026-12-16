@@ -29,6 +29,8 @@ OPTIONS = dict(
                   # no camera / YOLO on the robot; 0 = off, run alone with our own camera
     fms_period=0.05,   # --fms loop period s (no camera frames to pace it)  [Claude 임시값]
     ns='',        # topic prefix for scan/odom/cmd_vel, e.g. /mate2 when the robot runs the team bringup
+    team_nav2=0,  # 1: photo goals go to the team Nav2 (<ns>/navigate_to_pose, <ns>/spin), which drives cmd_vel itself;
+                  # we publish only our own in-place turn and the zeros after it (main.TeamGate). 0: own nav_map.launch.py
     seconds=0., frame_timeout=0.3, scan_topic='/scan', odom_topic='/odom', cmd_topic='/cmd_vel', view=0,
     model_dir=str(MODEL if MODEL.exists() else Path.home() / 'yolo26n_ncnn_model'))
 
@@ -68,6 +70,8 @@ def parse(argv=None):
         p.error('--pursue-hold and --yield-wait: 0 (off) or 1')
     if a.depth_reason and not (5 < a.depth_reason <= 255):
         p.error('--depth-reason: 0 (off) or an agreed uint8 reason outside reserved 0..5')
+    if a.team_nav2 not in (0, 1) or (a.team_nav2 and a.mode != 'photo'):
+        p.error('--team-nav2: 0 (off) or 1, photo mode only')
     if (a.pursue_hold or a.yield_wait or a.depth_reason) and (a.mode != 'photo' or a.fms <= 0):
         p.error('--pursue-hold, --yield-wait and --depth-reason require --mode photo --fms N')
     return a
