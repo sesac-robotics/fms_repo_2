@@ -40,7 +40,7 @@ Picamera2 → YOLO26n(NCNN) → fsm.step → /cmd_vel → pinky_bringup
 
 | 옵션 | 기본값 | 뜻 |
 |---|---|---|
-| `--drive` | 꺼짐 | 켜야 `/cmd_vel`을 낸다 (없으면 dry run) |
+| `--drive` | 꺼짐 | 켜야 `/cmd_vel`을 낸다 (없으면 dry run). FMS 연동(`--fms N`)은 사진 모드만 쓴다 |
 | `--view` | 0 | 브라우저 화면 포트 (예: 8080) |
 | `--max-lin` / `--max-ang` | 0.08 m/s / 0.3 rad/s | 속도 상한. 0.10 m/s, 0.5 rad/s를 넘으면 실행 거부 |
 | `--stop-height` | 0.75 | 박스 높이가 화면의 이 비율이면 멈춤 (정지 거리) |

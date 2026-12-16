@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Entry point: options -> YOLO, ROS, camera -> every frame: detect -> fsm.step -> /cmd_vel -> record.
-  ./run.sh person|photo [--drive] [--view 8080] [--fms N] [options]      dry run unless --drive
+  ./run.sh person|photo [--drive] [--view 8080] [--fms N] [options]
+  alone: dry run unless --drive.  --fms N: drives (FM START is the go signal) unless --dry-run
   --fms N: no camera / YOLO here; the FM AI server's sightings (follow_cmd) drive fsm.step every fms_period s
   photo: start nav_map.launch.py first (saved map + AMCL + Nav2); every move goes through Nav2
 Pinky bringup has NO cmd_vel timeout; if this is killed hard: ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {}

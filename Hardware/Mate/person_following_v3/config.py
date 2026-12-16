@@ -43,15 +43,21 @@ PHOTO = dict(
 
 
 def parse(argv=None):
-    p = argparse.ArgumentParser(description='Pinky person / photo follower (dry run unless --drive)')
+    p = argparse.ArgumentParser(description='Pinky person / photo follower (alone: dry run unless --drive; '
+                                            '--fms N: drives unless --dry-run)')
     p.add_argument('--mode', choices=['person', 'photo'], default='person')
-    p.add_argument('--drive', action='store_true', help='publish /cmd_vel (default: dry run)')
+    p.add_argument('--drive', action='store_true', help='publish /cmd_vel (default alone; --fms N drives anyway)')
+    p.add_argument('--dry-run', action='store_true', help='never publish, even with --fms N')
     p.add_argument('--distance-mode', choices=['auto', 'camera'], default='auto', help='camera: box height only')
     for k, v in OPTIONS.items():
         p.add_argument('--' + k.replace('_', '-'), type=type(v), default=v)
     if p.parse_known_args(argv)[0].mode == 'photo':
         p.set_defaults(**PHOTO)
     a = p.parse_args(argv)
+    if a.drive and a.dry_run:
+        p.error('--drive and --dry-run together')
+    # With the FM the program waits for START, so it drives by default (FM START is the go signal).
+    a.drive = (a.drive or a.fms > 0) and not a.dry_run
     if a.ns:
         a.scan_topic, a.odom_topic, a.cmd_topic = (a.ns.rstrip('/') + t for t in (a.scan_topic, a.odom_topic, a.cmd_topic))
     if not (0 < a.max_lin <= 0.10 and 0 <= a.max_ang <= 0.5 and 0 < a.search_ang <= 0.5):

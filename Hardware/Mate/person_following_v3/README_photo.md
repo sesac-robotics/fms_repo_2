@@ -40,7 +40,8 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    ```
 7. **[Pinky] FMS 연동:**
    ```bash
-   ./run.sh photo --drive --fms 12       # mate2 = 12, START 전에는 안 움직임
+   ./run.sh photo --fms 12               # mate2 = 12, 기본 주행. START 전에는 안 움직임
+   ./run.sh photo --fms 12 --dry-run     # 안 움직이고 판단만 확인
    ```
    - 카메라·YOLO는 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (FM 쪽 담당).
    - `farmmate_msgs`를 빌드해 둬야 한다 (`Hardware/Mate/farmmate`).
@@ -65,7 +66,8 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 
 | 옵션 | 기본값 | 뜻 |
 |---|---|---|
-| `--drive` | 꺼짐 | 켜야 `/cmd_vel`을 낸다 (없으면 dry run) |
+| `--drive` | 혼자: 꺼짐 / `--fms N`: 켜짐 | `/cmd_vel`을 낸다. 혼자 실행은 붙여야 움직이고, FMS 연동은 붙이지 않아도 움직인다 |
+| `--dry-run` | 꺼짐 | 켜면 어떤 경우에도 안 움직인다 (FMS 연동 시험용) |
 | `--view` | 0 | 브라우저 화면 포트 (예: 8080) |
 | `--max-lin` | 0.05 m/s | 전진 속도 상한 |
 | `--stop-height` | 0.55 | 정지 거리 22 cm ⚠️ 임시값 (후보 0.48 = 25 cm) |

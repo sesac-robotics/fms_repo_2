@@ -275,7 +275,7 @@ mod('ncnn_adapter', DirectNCNN=Model)
 sys.path.insert(0, CODE)
 args = ['x', '--drive', '--seconds', str(STEPS * 0.1 - 0.05)]
 if (SC.startswith('fuzz') and SEED % 7 == 0) or SC == 'photo_nav':
-    args = ['x', '--seconds', str(STEPS * 0.1 - 0.05)]          # dry run
+    args = ['x', '--dry-run', '--seconds', str(STEPS * 0.1 - 0.05)]   # dry run
 args += os.environ.get('SIM_ARGS', '').split()     # extra options for experiments (not used by run_tests.sh)
 sys.argv = args
 sys.modules['run_log'] = None        # no CSV/snapshot files from tests
