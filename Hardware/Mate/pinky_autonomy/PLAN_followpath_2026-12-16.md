@@ -65,18 +65,22 @@
 
 041의 관제 직접 주행 코드(`scan_follow.py`, `charger_in.py`, `charger_out.py`, `ros_driver`의 follow 부분)는 가져오지 않는다.
 
-## 6. 정할 것 (구현 전에 확인)
+## 6. 정한 것 (12-16 결정)
 
-1. **로봇이 '장애물 정지 중'을 관제에 알리는 방법.** F5와 화면 표시에 필요하다.
-   - (가) MoveStatus `message`에 `OBSTACLE ...`을 넣어 ACCEPTED를 다시 보낸다. 메시지 변경이 없다. **추천**
-   - (나) farmmate_msgs에 상태를 추가한다. 관제 · 로봇 둘 다 다시 빌드해야 한다.
-2. **MOVE 한 번의 노드 수.** 지금 관제는 2개씩 보낸다(LOOKAHEAD 2).
-   - 로봇은 새 MOVE가 오면 주행을 끊지 않고 이어 보낸다(`move_core` `keep_nav`).
-   - `PathSeg`도 같게 한다. 다만 경로를 바꿔 보낼 때 RPP가 잠깐 느려지는지 실차로 확인해야 한다.
-3. **로봇 Nav2 설정.** 041은 039 시험 실행기가 Nav2 설정을 덮어썼다.
-   - 덮어쓴 값: `FollowPath` RPP `use_rotate_to_heading: false` · `use_collision_detection: true`, `FollowPathReverse`, `reverse_goal_checker`
-   - 팀 `farmmate_navigation` 설정에 넣을지, `move_node`가 켤 때 파라미터로 바꿀지 정해야 한다.
-4. **mate4 `farmmate_mission` 다시 빌드.** 12-10 설치본이라 cdock 옵션이 없다. 로봇 작업은 담당과 맞춘다.
+1. **장애물 정지를 관제에 알리기 → 기존 메시지 글자로.**
+   - 로봇이 장애물로 서면 MoveStatus를 `ACCEPTED`(같은 cmd_no)로 다시 보낸다. `message`는 `OBSTACLE <이유>`다.
+   - 다시 가면 `message`가 `RESUME`이다.
+   - farmmate_msgs는 바꾸지 않는다. 관제는 이 글자로 F5(교착 풀기 · 60초 알림)와 화면 표시를 한다.
+2. **MOVE 단위 → 지금처럼 2노드 + 모퉁이에서 안 끊기.**
+   - 관제는 평소 2노드씩 보낸다.
+   - 마지막 노드가 모퉁이(꺾임 45° 넘음)면 그 다음 노드까지 예약해 붙여 보낸다. 예약이 안 되면 모퉁이 앞에서 기다린다 (041 `CORNER_PASS`, F4).
+   - 로봇은 새 MOVE가 오면 멈추지 않고 이어 간다.
+3. **Nav2 설정 → 팀 Nav2 설정 파일에.**
+   - 대상은 `Hardware/Mate/farmmate/config/param/nav2_basket.yaml`(바구니용 Nav2 설정)이다.
+   - `FollowPath`(RPP) `use_rotate_to_heading: false` · `allow_reversing: false` · `use_collision_detection: true`를 넣는다.
+   - `FollowPathReverse`(RPP `allow_reversing: true`)와 `reverse_goal_checker`를 추가한다.
+   - 기존 Nav2 주행(`drive_mode: nav`)도 같은 `FollowPath` 값을 쓰게 되므로 실물에서 같이 확인한다.
+4. **mate4 `farmmate_mission` 다시 빌드** → 운전팀 담당과 맞춘다 (결정 사항 아님).
 
 ## 7. 순서
 
@@ -101,3 +105,4 @@
 - 2026-12-16: 계획 작성. 처음엔 `1216_jiu_testbranch` 기준으로 썼다.
 - 2026-12-16: 사용자 결정으로 작업 브랜치를 `feat/vision_avoid`(`018bbdc`)로 바꿨다. 이 브랜치는 jiu 브랜치에서 추종 부분을 뺀 것이다(`move_core` −171줄 · `move_node` −135줄). `CHANGES_2026-12-16.md`를 읽고 3절 · R6에 반영했다. 구현 전 6절 확인 대기.
 - 2026-12-16: 작업 브랜치 `feat/orchestrator-followpath`를 만들고 이 문서를 넣었다. 시작 전 PC 시험 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py` 모두 통과. 구현과 함께 올린다.
+- 2026-12-16: 6절 결정. 장애물 알림 = MoveStatus message 글자, MOVE = 2노드 + 모퉁이에서 안 끊기, Nav2 = 팀 설정 파일.
