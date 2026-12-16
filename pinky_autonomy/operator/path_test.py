@@ -806,5 +806,22 @@ ev = run(r, io, [(0, C(1, mc.MOVE, ['F3W', 'F3M']))], until=90.0)
 expect('ARRIVED F3M', short(ev)[-1][:3] == ('ARRIVED', 1, 'F3M'), short(ev))
 expect('앞으로 가지 않음', not any('가서 돎' in l for l in io.logs), [l for l in io.logs if '회전' in l][:2])
 
+print('36) (12-16 20:25 mate4 F1) 비켜 가는 중에 관제가 다음 MOVE → 비켜 가기를 끊지 않고 이어받음 → F2E')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.72, G['F1M'][1], None), vision=dict(side=-1.0, style='025'))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M'])), (9.0, C(2, mc.MOVE, ['F1E', 'F2E']))], until=90.0)
+expect('보고 끝 ARRIVED F2E', short(ev)[-1][:3] == ('ARRIVED', 2, 'F2E'), short(ev))
+expect('끊지 않고 이어받음', any('끊지 않고 이어서 비켜 감' in l for l in io.logs) and any('비켜 가기를 이어받음' in l for l in io.logs),
+       [l for l in io.logs if 'move_cmd #2' in l][:1])
+expect('비전은 한 번만 켬 (다시 서서 비켜 가기 2 없음)', sum('비전 주행 시작' in l for l in io.logs) == 1 and not any('비켜 가기 2' in l for l in io.logs))
+expect('끝 판단은 장애물을 지나서', any('비켜 가기 끝' in l and '지남' in l for l in io.logs), [l[-80:] for l in io.logs if '비켜 가기 끝' in l])
+expect('F2E 도착', at(io, 'F2E'), (round(io.x, 3), round(io.y, 3)))
+expect('시간이 음수 아님', all('(-' not in l for l in io.logs if 'DONE (' in l), [l for l in io.logs if 'DONE (' in l])
+
+print('37) 물체가 목표 바로 앞 (F1M 18cm 앞) · 다음 명령 없음 → 비켜 가며 목표에 옴 → 옆 4cm 목표로 다시 보내지 않고 도착')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.72, G['F1M'][1], None), vision=dict(side=-1.0, style='025'))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M']))], until=90.0)
+expect('ARRIVED F1M (REROUTE · FAIL 아님)', short(ev)[-1][:3] == ('ARRIVED', 1, 'F1M'), short(ev))
+expect('목표 8cm 안', math.dist((io.x, io.y), G['F1M']) <= 0.08, (round(io.x, 3), round(io.y, 3)))
+
 print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
 sys.exit(1 if fails else 0)

@@ -122,6 +122,7 @@ DEFAULT_CFG = dict(
     avoid_side_ok=True,           # 지났고 GO · 경로와 나란하면(avoid_side_deg 안) 옆으로 떨어져 있어도 넘김 → 나란히 가다 천천히 합류
     avoid_side_deg=6.0,
     avoid_merge_swing=0.01,       # 합류 때 바구니 끝이 벽 쪽으로 쓸리는 양 (m) → 합류 길이 (옆 6.8cm 면 약 73cm)
+    avoid_keep_on_move=True,      # 비켜 가는 중에 새 MOVE 가 오면 끊지 않고 새 구간이 이어받음 (12-16 F1: 끊겨 약 3초 멈칫)
     footprint=(0.055, -0.177, 0.055),   # 감시 몸 (앞, 뒤, 반폭) m — 바구니 포함
     body=None,                    # 12-16 jiu: 몸 꼭짓점 [[x, y], …] base 기준 하나로 — 주면 footprint(라이다 감시) · path_footprint(경로 지도 검사 ·
                                   #   제자리 회전) 둘 다 이 값. 없으면 예전처럼 따로 (감시 = footprint 네모, 경로 = path_footprint 또는 바구니형 041)
@@ -694,8 +695,17 @@ class MoveRunner:
                     and bool(segs[0].p.get('through')) == bool(cur.p.get('through'))
                     and not getattr(cur, 'rev', None))        # 후진(후진 호 · 줄 따라 후진) 중이면 이어받지 않음: 서서 새로 계획
                                                               #   (12-16 mate4: 후진 중 받은 MOVE 를 앞으로 이어 보내 경로를 놓침)
+        # (12-16 20:25 F1) 비켜 가는 중(025 가 몰고 있음)에 새 MOVE (관제가 지나간 노드 다음을 보냄) → 끊지 않고 새 구간이 이어받음
+        adopt = (cmd.type == MOVE and err is None and segs and segs[0].kind == 'path' and cur is not None
+                 and cur.kind == 'path' and getattr(cur, 'phase', '') == 'avoid' and getattr(cur, 'avoid_seg', None) is not None
+                 and not getattr(cur, 'rev', None) and bool(self.cfg.get('avoid_keep_on_move', True)))
+        if adopt:
+            segs[0].adopt = cur
+            keep_nav = True
         if self.mission is not None:
-            if keep_nav:
+            if adopt:
+                io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 비켜 가는 중 → 끊지 않고 이어서 비켜 감')
+            elif keep_nav:
                 if segs[0].kind == 'path':
                     segs[0].p['moving'] = True       # 가는 중에 이어받음 → 제자리 회전 안 함
                 io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 주행 중 → 멈추지 않고 새 목표로')

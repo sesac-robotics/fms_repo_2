@@ -435,6 +435,15 @@ class NavSeg(Segment):
             return RUNNING
         note = self.avoid_seg.note
         if r == DONE:
+            pose = io.pose()
+            tol = float(self.p.get('avoid_arrive_tol', 0.08))
+            if (pose is not None and tol > 0 and math.dist(pose[:2], self.goal[:2]) <= tol
+                    and self.av_ref and self._ref_at(pose[:2])[0] >= self.av_cum[-1] - tol):
+                io.obstacle_watch(None)       # 비켜 가다 목표에 이미 옴 (옆 몇 cm) → 다시 보내지 않고 도착 (다시 보내면 옆 4cm 목표로 크게 돌려 함)
+                self.avoid_seg = None
+                self.passed = len(getattr(self, 'via', []) or [])
+                self.note = f'비켜 가며 목표 도착 (오차 {math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm, {note})'
+                return DONE
             return self._resume(io, now, f'비켜 가기 끝 ({note})')
         io.log(f'{self.label()} 비켜 가기 실패: {note}')
         self.avoid_seg = None
@@ -508,6 +517,38 @@ class PathSeg(NavSeg):
         if p['clear_costmaps']:
             io.clear_costmaps()
             self.phase = 'clear'
+        old, self.adopt = getattr(self, 'adopt', None), None
+        if old is not None:
+            self._adopt_avoid(io, now, old)
+
+    def _adopt_avoid(self, io, now, old):
+        """앞 명령이 비켜 가는 중에 새 MOVE 가 옴 (관제가 노드 10cm 앞에서 다음 명령을 보냄) → 비켜 가기를 끊지 않고 이어받음.
+        (12-16 20:25 mate4 F1: 비켜 가다 F1M 근처에서 #7 이 와서 025 를 끄고 새 경로 → 라이다가 바로 다시 섬 → 2초 뒤 다시 비켜 감, 약 3초 멈칫)
+        기준선 = 앞 구간 기준선 그대로 (장애물 위치 · 지나간 거리 유지) + 그 끝에서 새 노드들까지 이어 붙임"""
+        self.avoid_seg, self.avoids = old.avoid_seg, old.avoids
+        self.block_t, self.block_why = now, old.block_why     # 이 구간은 지금부터 (선 시간을 t0 에서 뺄 때 이 구간 시간만)
+        self.wait_t = getattr(old, 'wait_t', None)
+        ref = list(old.av_ref)
+        cum = list(old.av_cum)
+        self.av_ref, self.av_cum = ref, cum
+        for gx, gy in self._nodes_left():
+            if ref:
+                s_, lat, _ = self._ref_at((gx, gy))
+                if s_ < cum[-1] - 0.03 or math.dist((gx, gy), ref[-1][:2]) < 0.03:
+                    continue                          # 앞 기준선 안의 노드 (이미 들어 있음)
+            px, py = ref[-1][:2] if ref else (gx, gy)
+            d = math.hypot(gx - px, gy - py)
+            if d < 0.02:
+                continue
+            n, yaw = int(d / 0.02) + 1, math.atan2(gy - py, gx - px)
+            for i in range(1, n + 1):
+                q = (px + (gx - px) * i / n, py + (gy - py) * i / n, yaw)
+                cum.append(cum[-1] + math.dist(ref[-1][:2], q[:2]))
+                ref.append(q)
+        self.av_obs, self.av_s0, self.av_go_t = old.av_obs, old.av_s0, old.av_go_t
+        self.phase, self.t_phase = 'avoid', now
+        self.note = old.note
+        io.log(f'{self.label()} 앞 명령의 비켜 가기를 이어받음 (기준선 {cum[-1]:.2f}m 로 늘림, 비전은 그대로)')
 
     def _here(self, pose):
         """지금 자리에 가장 가까운 그래프 노드 (here_r 안일 때만)"""
