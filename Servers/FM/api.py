@@ -2,12 +2,18 @@
 from __future__ import annotations
 
 import asyncio
+from typing import Annotated, Literal
 
-from fastapi import Body, FastAPI, Query
+import httpx
+from fastapi import Body, FastAPI, HTTPException, Path, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response, StreamingResponse
+from starlette.background import BackgroundTask
 
 from manager import FmError, Manager
+
+SessionKey = Annotated[str, Path(pattern=r"^run_(active|[a-fA-F0-9-]{1,64})$")]
+ObservationKey = Annotated[str, Path(pattern=r"^[a-fA-F0-9]{32}$")]
 
 
 def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> FastAPI:
@@ -107,9 +113,9 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
 
     @app.get('/strawberry/sessions')
-    def strawberry_sessions():
+    def strawberry_sessions(task_id: str | None = None):
         if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
-        try: return strawberry.sessions()
+        try: return strawberry.sessions() if task_id is None else strawberry.sessions(task_id)
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
 
     @app.get('/strawberry/sessions/{session}/results')
@@ -117,5 +123,44 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
         if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
         try: return strawberry.results(session,limit,offset)
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+
+    def strawberry_read(path, *, media=False):
+        if strawberry is None:
+            raise HTTPException(503, "딸기 AI 서버 주소가 설정되지 않았습니다")
+        try:
+            return strawberry.open_media(path) if media else strawberry.read(path)
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            if status == 404:
+                raise HTTPException(404, "검사 데이터가 아직 없습니다") from exc
+            raise HTTPException(502, "딸기 AI 조회에 실패했습니다") from exc
+        except (httpx.RequestError, ValueError) as exc:
+            raise HTTPException(503, "딸기 AI 서버에 연결할 수 없습니다") from exc
+
+    def strawberry_media(path):
+        response = strawberry_read(path, media=True)
+        return StreamingResponse(response.iter_raw(), media_type=response.headers.get("content-type"),
+                                 headers={"Cache-Control": response.headers.get("cache-control", "no-store")},
+                                 background=BackgroundTask(response.close))
+
+    @app.get("/strawberry/health")
+    def strawberry_health():
+        return strawberry_read("/health")
+
+    @app.get("/strawberry/sessions/{session}/monitor")
+    def strawberry_monitor(session: SessionKey):
+        return strawberry_read(f"/strawberry/sessions/{session}/monitor")
+
+    @app.get("/strawberry/sessions/{session}/objects/{object_uuid}")
+    def strawberry_object(session: SessionKey, object_uuid: ObservationKey):
+        return strawberry_read(f"/strawberry/sessions/{session}/objects/{object_uuid}")
+
+    @app.get("/strawberry/sessions/{session}/preview.mjpg")
+    def strawberry_video(session: SessionKey):
+        return strawberry_media(f"/strawberry/sessions/{session}/preview.mjpg")
+
+    @app.get("/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
+    def strawberry_crop(session: SessionKey, object_uuid: ObservationKey, observation_id: ObservationKey):
+        return strawberry_media(f"/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
 
     return app

@@ -20,8 +20,22 @@ class StrawberryService:
         response=self.http.post('/strawberry/session/start',json=payload);response.raise_for_status();return response.json()
     def stop_session(self):
         response=self.http.post('/strawberry/session/stop');response.raise_for_status();return response.json()
-    def sessions(self):
-        response=self.http.get('/strawberry/sessions');response.raise_for_status();return response.json()
+    def sessions(self, task_id=None):
+        return self.read('/strawberry/sessions', params={'task_id': task_id} if task_id is not None else None)
     def results(self,session,limit,offset):
         if not session.startswith('run_') or '/' in session or '\\' in session:raise ValueError('invalid session')
-        response=self.http.get('/strawberry/sessions/'+session+'/results',params={'limit':limit,'offset':offset});response.raise_for_status();return response.json()
+        return self.read(f'/strawberry/sessions/{session}/results', params={'limit': limit, 'offset': offset})
+
+    def read(self, path, params=None):
+        response = self.http.get(path, params=params)
+        response.raise_for_status()
+        return response.json()
+
+    def open_media(self, path):
+        response = self.http.send(self.http.build_request('GET', path), stream=True)
+        try:
+            response.raise_for_status()
+        except httpx.HTTPError:
+            response.close()
+            raise
+        return response

@@ -16,7 +16,7 @@ def _session(root: Path, session: str) -> Path:
     return path
 
 
-def sessions(root: Path) -> list[dict]:
+def sessions(root: Path, *, task_id: str | None = None) -> list[dict]:
     root = Path(root)
     if not root.is_dir():
         return []
@@ -28,7 +28,15 @@ def sessions(root: Path) -> list[dict]:
             status = json.loads((path / 'session_status.json').read_text())
         except (OSError, ValueError):
             status = {'status': 'UNKNOWN'}
-        result.append({'session': path.name, **status})
+        if task_id is None or str(status.get('task_id', '')) == task_id:
+            result.append({'session': path.name, **status})
+    if task_id is not None:
+        def modified(row):
+            try:
+                return (root / row['session']).stat().st_mtime_ns
+            except FileNotFoundError:
+                return 0
+        result.sort(key=lambda row: (row.get('status') == 'RUNNING', modified(row)), reverse=True)
     return result
 
 

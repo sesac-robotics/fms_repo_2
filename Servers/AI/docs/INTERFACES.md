@@ -37,3 +37,33 @@ FM UDP 릴레이는 `--receive-buffer`로 소켓 수신 버퍼를 바이트 단�
 ## TCP/MJPEG 비교 시험
 
 AI의 MJPEG URL 입력을 사용한다. [녹화 영상 비교 스크립트](../validation/video_paths_benchmark.py)는 TCP 직접, UDP 직접, UDP 릴레이 경로로 입력을 재생한다. USB 카메라를 사용하는 TCP 시험의 송신기는 [`validation/tcp_usb_sender.py`](../validation/tcp_usb_sender.py)이며 `CAM_DEVICE`로 장치 경로를 지정한다. HTTP 포트는 5001이며 JPEG 스트림은 `/stream`, 송신 통계는 `/stats`로 조회한다.
+
+## 관리자 GUI의 딸기 검사 모니터링
+
+관리자 GUI의 **모니터링** 탭에서 현재 순찰 또는 최근 종료 순찰과 같은 `task_id`의 검사 세션을 확인한다. 기본 선택은 실행 중인 세션을 우선하고, 같은 임무에 여러 세션이 있으면 선택할 수 있다. 브라우저는 로그인한 Web 서버의 `/api/strawberry/…`에 요청하고, Web과 FM이 AI 서버에 중계한다.
+
+| AI 서버의 GET 주소 | 반환 데이터 |
+|---|---|
+| `/health` | 서버 및 딸기 워커 준비 상태. FM은 `/strawberry/health`로 중계 |
+| `/strawberry/sessions?task_id=42` | 기존 세션 목록의 임무별 조회. 쿼리가 없으면 기존 전체 목록 반환 |
+| `/strawberry/sessions/{session}/monitor` | 세션·차량·임무·구역 상태, 영상 제공 여부, 현재 추적 객체 수, 최근 대표 크롭 최대 8개와 검사 상태, 확정 집계 |
+| `/strawberry/sessions/{session}/preview.mjpg` | 기존 `preview.jpg`로 생성한 MJPEG 전체 영상. 새 JPEG가 생성될 때 전달 |
+| `/strawberry/sessions/{session}/results?limit=20&offset=0` | 기존 SQLite 결과의 페이지 조회. 객체 UUID, 확정 결과, 촬영·차량 위치 정보 |
+| `/strawberry/sessions/{session}/objects/{object_uuid}` | 해당 객체의 확정 결과 및 저장된 관측 ID 목록. 대표·예비 관측과 실제 판정에 사용한 관측 ID를 비교할 수 있음 |
+| `/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}` | `selected/`에 저장된 PNG. 세션 키와 두 UUID로 경로를 구성하고, 없는 관측에는 404 반환 |
+
+`{session}`에는 `run_` 접두사가 붙은 디렉터리 이름을 사용한다. 전체 영상에는 BBox와 추적 ID를 표시한다. 구버전에서 저장된 JPEG에 임시 분류 문구가 포함될 수 있어, 추적 전용 표시임이 확인된 프리뷰부터 새 GUI에 제공한다. 이전 세션의 저장된 결과와 크롭은 계속 조회할 수 있다.
+
+객체 진행 상태와 판정 결과를 함께 표시한다.
+
+| 표시 | 기준 |
+|---|---|
+| 검사 대기 | 등록된 작업이 모두 `QUEUED` |
+| 검사 중 | 하나 이상의 `RUNNING` 작업이 있거나 먼저 처리된 작업과 대기 작업이 함께 존재 |
+| 검사 완료 | 객체 UUID의 행이 `final_results`에 존재 |
+| 상태 확인 중 | 대표 크롭은 생성됐고 큐 등록 또는 객체 결과 확정이 조회 시점에 확인되지 않음 |
+| 판정 불확실 · 검사 실패 · 검사 미수행 | 각 숙성도·병해 속성의 `UNKNOWN`, `FAILED`, `inspection_executed=false`를 표시 |
+
+크롭 정렬은 검사 큐와 동일하게 품질 점수와 프레임 순서를 기준으로 한다. 집계와 최근 크롭의 큐 상태는 하나의 읽기 전용 SQLite 스냅샷에서 조회한다. `finalized_count`는 확정 결과가 있는 객체 UUID 수다. 각 속성의 분모는 같은 확정 객체 수이며, 크롭이 없는 판정 미수행도 포함한다. 라이브 추적 객체 수는 현재 프레임의 수치로 표시한다.
+
+상세 화면의 x·y·yaw는 **관측 당시 차량 위치**다. 위치가 유효하지 않으면 위치 없음으로 표시한다. 영상은 MJPEG 연결로 받고, 세션 상태와 집계는 이전 조회가 끝난 뒤 약 1초 간격으로 갱신한다. 탭을 벗어나거나 임무·세션이 바뀌면 기존 조회를 중단한다.

@@ -41,7 +41,8 @@
     UI.$$("#tabs button").forEach(function (b) { b.classList.toggle("on", b.dataset.tab === t); });
     UI.$$("[data-view]").forEach(function (v) { v.hidden = v.dataset.view !== t; });
     if (t === "log") loadLogs(true);
-    if (t === "farm") loadLatestReport(); else monCam(null);
+    if (t === "farm") loadLatestReport();
+    else { monCam(null); StrawberryMonitor.show(null); }
     if (t === "acct") loadUsers();
     if (t === "acct" && API.mode === "mock" && /newuser/.test(location.search))     // 캡처용
       API.post("/users", { nick_name: "박온실", birth: "010923" }).then(function () { loadUsers(); });
@@ -347,9 +348,13 @@
   function loadLatestReport() {
     var run = S && S.tasks.find(function (t) { return t.type === "patrol" && (t.status === "ASSIGNED" || t.status === "IN_PROGRESS"); });
     monCam(run && run.robot_id ? run.robot_id : null);                    // 순찰 중이면 그 로봇 카메라를 같이
-    if (run) { monTid = null; openReport(run.id, $("#mrep"), true); return; }      // 진행 중: 지금까지 찾은 이상
+    if (run) { StrawberryMonitor.show(run.id); monTid = null; openReport(run.id, $("#mrep"), true); return; }
     API.get("/api/logs?event_type=" + encodeURIComponent("순찰 완료")).then(function (r) {
+      if (tab !== "farm" || S.tasks.some(function (t) {
+        return t.type === "patrol" && (t.status === "ASSIGNED" || t.status === "IN_PROGRESS");
+      })) return;
       var last = r.logs.find(function (l) { return l.task_id; });
+      StrawberryMonitor.show(last ? last.task_id : null);
       if (!last) { monTid = null; $("#mrep").replaceChildren(h("div", { class: "empty" }, "아직 끝난 순찰이 없습니다")); return; }
       if (last.task_id === monTid) return;
       monTid = last.task_id;

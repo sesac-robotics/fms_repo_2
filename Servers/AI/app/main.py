@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import json
+import sqlite3
 
 import cv2
 import numpy as np
@@ -14,11 +15,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, StreamingResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from .backend import BackendError, call_backend
 from . import results as strawberry_results
+from . import monitoring
 from .engine_process import EngineProcess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -181,9 +183,9 @@ async def stop_session(request: Request):
 
 
 @app.get("/strawberry/sessions")
-def strawberry_sessions() -> dict:
+def strawberry_sessions(task_id: str | None = None) -> dict:
     root = Path(os.getenv("STRAWBERRY_RUNS_DIR", "runs"))
-    return {"sessions": strawberry_results.sessions(root)}
+    return {"sessions": strawberry_results.sessions(root, task_id=task_id)}
 
 
 @app.get("/strawberry/sessions/{session}/results")
@@ -195,6 +197,46 @@ def strawberry_session_results(session: str, limit: int = 100, offset: int = 0) 
         raise HTTPException(404, "Session not found") from exc
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+def monitor_read(session, reader, *args):
+    try:
+        root = Path(os.getenv("STRAWBERRY_RUNS_DIR", "runs"))
+        return reader(monitoring.session_path(root, session), *args)
+    except FileNotFoundError as exc:
+        raise HTTPException(404, "Inspection data not available") from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "Inspection data temporarily unavailable") from exc
+
+
+@app.get("/strawberry/sessions/{session}/monitor")
+def strawberry_monitor(session: str):
+    return monitor_read(session, monitoring.monitor)
+
+
+@app.get("/strawberry/sessions/{session}/objects/{object_uuid}")
+def strawberry_object(session: str, object_uuid: str):
+    return monitor_read(session, monitoring.object_observations, object_uuid)
+
+
+@app.get("/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
+def strawberry_crop(session: str, object_uuid: str, observation_id: str):
+    path = monitor_read(session, monitoring.crop_path, object_uuid, observation_id)
+    return FileResponse(path, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
+
+
+@app.get("/strawberry/sessions/{session}/preview.mjpg")
+def strawberry_video(session: str):
+    def stream(run):
+        if (monitoring.read_json(run / "preview.json").get("preview_overlay") != "tracking"
+                or not monitoring.file_version(run / "preview.jpg")):
+            raise FileNotFoundError("preview.jpg")
+        return StreamingResponse(monitoring.preview_stream(run), media_type="multipart/x-mixed-replace; boundary=frame",
+                                 headers={"Cache-Control": "no-store"})
+
+    return monitor_read(session, stream)
 
 
 @app.post("/follow/register")
