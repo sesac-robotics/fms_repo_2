@@ -441,6 +441,27 @@ q = min(mid, key=lambda p_: math.dist(p_[:2], G['R4']))
 st = drive_monitor(box=(q[0], q[1]))
 expect('호 가운데 5cm 물체 → 앞에서 섬 (장애물)', len(st) == 1 and '장애물' in st[0][1], st)
 
+print('21) F1W 에서 서쪽을 봄 → MOVE [F1M, F1E] (12-16 mate4 실주행: 줄 안에서 못 돌아 2.5초마다 FAILED) → 줄 따라 후진')
+for nm in ('F1W', 'F1M', 'F1E'):
+    expect(f'{nm} 에서 제자리 180° 는 지도상 안 됨 (바구니형)', not pp.sweep_ok(FIT, *G[nm], math.pi, 0.0))
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['F1W'], 180)
+r.last_node = 'F1W'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))])
+expect('보고 (F1M 지나 F1E 도착)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
+expect('FollowPathReverse 하나로 끝까지 (줄 안에 돌 노드 없음)', [x[2] for x in io.sends] == ['FollowPathReverse'], [x[2] for x in io.sends])
+expect('후진 경로 몸이 앞으로 갈 때만큼 지도에 들어감 · 몸은 서쪽을 봄',
+       all(FIT.fits(*q) or not FIT.fits(q[0], q[1], pp.wrap(q[2] + math.pi)) for q in io.sends[0][1])
+       and all(abs(pp.wrap(a - math.pi)) < 0.2 for _, _, a in io.sends[0][1]), io.sends[0][1][:2])
+expect('F1E 도착 (줄 끝 벽에 바구니가 닿기 전 10cm 안에서 섬)', math.dist((io.x, io.y), G['F1E']) <= 0.10, (io.x, io.y))
+
+r, io = mc.MoveRunner(dict(cfg, path_back_out=False), bays, robot_id=4), FakeIO(*G['F1W'], 180)
+r.last_node = 'F1W'
+raw, _ = mc.plan(C(1, mc.MOVE, ['F1M', 'F1E']), dict(cfg, path_back_out=False), bays, 'F1W')
+expect('path_back_out: false 면 예전처럼 (후진 없음)', raw[0].get('back_out') is False, raw[0].get('back_out'))
+raw, _ = mc.plan(C(1, mc.MOVE, ['F1M', 'F1E']), cfg, bays, 'F1W')
+expect('path 구간은 obstacle_stop 이 false 여도 라이다 감시 (path_obstacle_stop)', raw[0].get('obstacle') is True
+       and not cfg.get('obstacle_stop'), (raw[0].get('obstacle'), cfg.get('obstacle_stop')))
+
 print('12) drive_mode 기본은 nav (예전 그대로)')
 raw, _ = mc.plan(C(1, mc.MOVE, ['R5', 'R6']), cfg_n, bays, 'R4')
 expect('nav', [s['type'] for s in raw] == ['nav'], [s['type'] for s in raw])

@@ -132,6 +132,8 @@ drive_mode: nav
 #   C3 → R5 · C4 → R6 은 90° 꺾임 → 몸(path_footprint)으로 CA 에서 제자리 회전이 되는지 지도로 봐서 되면 돌고,
 #   안 되면 (바구니형 mate2 · mate4) 조금 돌고 후진 호로 다음 노드까지 (Nav2 FollowPathReverse, nav2_basket.yaml)
 # path_footprint: [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]   # 바구니 없는 로봇 (기본 = 바구니형)
+# path_back_out: true      # 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽이고 돌 자리가 없으면 줄 따라 후진 (12-16 mate4 F1W → F1E)
+# path_obstacle_stop: true # path 는 obstacle_stop 이 false 여도 라이다로 경로 앞을 보고 섬 (FollowPathGraph 는 Nav2 충돌 검사 끔)
 
 # 라이다 정지 · 비켜 가기 (12-16, won5 026 scan_monitor + aisle_drive). 실물 미시험 → 처음엔 obstacle_stop 만 켜서 확인
 #   obstacle_stop: FM 이동 Nav2 구간마다 경로 앞 25cm(몸 폭 +2cm)에 지도(map)에 없는 라이다 점 → Nav2 취소하고 섬, 0.8초 비면 다시 감

@@ -367,7 +367,9 @@ class PathSeg(NavSeg):
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
                     rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
-                    moving=False, near_node=0.10)
+                    moving=False, near_node=0.10, back_out=True, back_deg=120.0)
+    # back_out (12-16 mate4 F1W): 가야 할 방향이 back_deg 넘게 뒤쪽이고 지도상 돌 자리가 없으면 (좁은 줄 막다른 곳)
+    #   경로를 뒤로 따라가다 돌 수 있는 첫 노드에서 섬 (rev_controller) → 거기서 돌아 앞으로. 끝 노드까지 못 돌면 끝까지 후진
     # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
     #   관제는 노드 10cm 앞(PASS_R)에서 다음 MOVE 를 보내므로, 모퉁이 바로 앞에서는 15cm 앞 방향이 이미 꺾여 있음
     # near_node: 첫 노드에서 이 거리 안이고 거기서 크게 꺾이면 그 노드로 되돌아가지 않고 지금 자리에서 돎 (041 12-16 mate4 R6 134°)
@@ -437,6 +439,18 @@ class PathSeg(NavSeg):
         if abs(math.degrees(err)) <= float(self.p['turn_deg']):
             return None
         if not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target):
+            if self.p['back_out'] and abs(math.degrees(err)) >= float(self.p['back_deg']):
+                ix = path_plan.node_index(self.poses, pts[1:])
+                bk = path_plan.plan_back(self.poses, ix, self.fit)
+                if bk is not None:
+                    j, back = bk
+                    nm = self.via[left[j]].get('name', '?') if left[j] < len(self.via) else self.name
+                    self.rev = dict(path=back, ix=left[j], name=nm, goal_xy=pts[j + 1], back=True)
+                    self.poses = back
+                    self.kind_note = f'줄 따라 후진 {len(back)}점 {path_plan.length(back):.2f}m → {nm}'
+                    io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → {self.kind_note}'
+                           + ('' if left[j] >= len(self.via) else ' (거기서 돌아 앞으로)'))
+                    return None
             if self.p['rev_exit']:
                 ex = path_plan.plan_exit(pose, pts[1], self.fit)
                 nm = self.via[left[0]].get('name', '?') if left[0] < len(self.via) else self.name
@@ -585,7 +599,7 @@ class PathSeg(NavSeg):
                 self.note = (f'후진 호로 도착 (오차 {math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm)' if pose else '후진 호로 도착')
                 return DONE
             self.passed = ix + 1
-            io.log(f'{self.label()} 후진 호로 {nm} 도착 → 남은 경로')
+            io.log(f'{self.label()} 후진으로 {nm} 도착 → 남은 경로')
             self.phase, self.t_phase = 'connect', now
             return RUNNING
         if self.phase == 'driving':
