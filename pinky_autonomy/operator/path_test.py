@@ -30,7 +30,7 @@ def expect(name, cond, info=''):
 
 
 class FakeIO:
-    def __init__(self, x, y, yawd, obstacle=None, slip=1.0, check=False, lost_at=None):
+    def __init__(self, x, y, yawd, obstacle=None, slip=1.0, check=False, lost_at=None, blink=None, vision=None):
         self.t = 0.0
         self.x, self.y, self.yaw = x, y, math.radians(yawd)
         self.path, self.s, self.nav_state, self.end_t = None, 0.0, None, None
@@ -44,6 +44,16 @@ class FakeIO:
         self.slip, self.true_yaw = slip, self.yaw       # 제자리 회전 때 실제로는 slip 배만 돎 (pose 는 명령대로 돈 줄 앎)
         self.lost_at = lost_at                          # 이 시각부터 라이다 감시 '현재 경로상의 위치 미확인'
         self.stop_t, self.set_yaws = 0.0, []
+        self.blink = blink                              # (t0, t1, 주기): 그 사이 물체가 주기마다 나타났다 사라짐 (장애물 가장자리 깜빡임)
+        self.sweep_calls, self.turn_ang_t = 0, []       # 제자리 회전 명령이 나간 시각들
+        # 비전 비켜 가기 흉내 (--avoid-planner): 하트비트 1초 안이면 0.05 m/s 로 앞으로, 물체 옆을 지날 때 side 쪽으로 4cm 비킴.
+        #   물체를 past m 지나면 DONE (스스로 섬). 경로 주행 중 비전이 켜지면 vision_while_path 증가
+        self.vision = vision
+        self.enable_t, self.v_start, self.v_done, self.v_runs, self.v_text, self.v_t = -10.0, 0.0, None, 0, None, 0.0
+        self.offset, self.vision_while_path = 0.0, 0
+        if vision is not None:
+            self.vision_enable = self._vision_enable
+            self.vision_status = self._vision_status
         if check:
             self.heading_check = self._heading_check
             self.set_heading = self._set_heading
@@ -53,6 +63,41 @@ class FakeIO:
             return 'wait'
         err = core.wrap(self.true_yaw - self.yaw)
         return (err if abs(math.degrees(err)) >= 8 else None), f'가짜 {math.degrees(err):+.0f}°'
+
+    def _vision_driving(self):
+        return self.t - self.enable_t < 1.0 and self.v_done is None
+
+    def _vision_enable(self, on):
+        if on and self.nav_state == 'ACTIVE':
+            self.vision_while_path += 1
+        if on:
+            if self.t - self.enable_t >= 1.0:
+                self.v_start, self.v_done, self.offset = self.t, None, 0.0
+                self.v_runs += 1
+            self.enable_t = self.t
+        else:
+            self.enable_t, self.v_done = -10.0, None
+
+    def _vision_status(self):
+        return (self.v_text, self.t - self.v_t) if self.v_text else (None, math.inf)
+
+    def _obstacle_now(self):
+        o = self.obstacle
+        if not o or (o[2] is not None and self.t >= o[2]):
+            return None
+        if self.blink is not None:
+            t0, t1, per = self.blink
+            if t0 <= self.t < t1 and int((self.t - t0) / per) % 2 == 1:
+                return None
+        return o
+
+    def sweep_check(self, yaw_from, yaw_to, foot=None):
+        self.sweep_calls += 1
+        o = self._obstacle_now()
+        if o is None:
+            return None
+        hit = pp.sweep_hits([o[0]], [o[1]], (self.x, self.y), yaw_from, yaw_to, foot)
+        return None if hit is None else f'회전 자리의 장애물 감지 ({hit})'
 
     def _set_heading(self, yaw):
         self.set_yaws.append(round(math.degrees(yaw)))
@@ -95,6 +140,8 @@ class FakeIO:
     def cmd(self, lin, ang):
         self.lin, self.ang = lin, ang
         self.max_ang = max(self.max_ang, abs(ang))
+        if ang:
+            self.turn_ang_t.append(round(self.t, 1))
         if ang and self.nav_state == 'ACTIVE':
             self.turn_while_path += 1
 
@@ -105,8 +152,8 @@ class FakeIO:
     def _reason(self):
         if self.lost_at is not None and self.t >= self.lost_at:
             return '현재 경로상의 위치 미확인'
-        o = self.obstacle
-        if not o or (o[2] is not None and self.t >= o[2]):
+        o = self._obstacle_now()
+        if o is None:
             return None
         ahead = (o[0] - self.x) * math.cos(self.yaw) + (o[1] - self.y) * math.sin(self.yaw)
         side = abs(-(o[0] - self.x) * math.sin(self.yaw) + (o[1] - self.y) * math.cos(self.yaw))
@@ -152,7 +199,27 @@ class FakeIO:
                 self.end_t = self.end_t if self.end_t is not None else self.t
                 if self.t - self.end_t >= 0.3:
                     self.nav_state = 'SUCCEEDED'
+        elif self.vision is not None and self._vision_driving() and self.t - self.v_start > 0.3:
+            o = self.obstacle
+            c, s_ = math.cos(self.yaw), math.sin(self.yaw)
+            ahead = ((o[0] - self.x) * c + (o[1] - self.y) * s_) if o else -1.0
+            side = self.vision.get('side', 1.0)
+            if ahead > -0.05 and self.offset < 0.04:    # 물체 옆을 지나는 동안 옆으로 비킴 (최대 4cm)
+                d = min(0.02 * DT, 0.04 - self.offset)
+                self.offset += d
+                self.x += -s_ * side * d
+                self.y += c * side * d
+            self.x += 0.05 * DT * c
+            self.y += 0.05 * DT * s_
+            if o and ahead < -float(self.vision.get('past', 0.15)):
+                self.v_done = 'DONE'
+            state = 'AVOID' if ahead > 0 else 'PASS'
+            mode = self.v_done or 'DRIVING'
+            self.v_text, self.v_t = f'{mode} {state} err=+0.00 lin=0.050 ang=+0.00', self.t
         elif self.nav_state != 'ACTIVE':
+            if self.vision is not None:
+                mode = self.v_done or 'PAUSED'
+                self.v_text, self.v_t = f'{mode} {"BLOCKED" if self.v_done else "GO"} err=+0.00 lin=0.000 ang=+0.00', self.t
             self.yaw = core.wrap(self.yaw + self.ang * DT)
             self.true_yaw = core.wrap(self.true_yaw + self.slip * self.ang * DT)
             self.x += self.lin * DT * math.cos(self.yaw)
@@ -457,6 +524,103 @@ except ValueError:
 finally:
     os.unlink(f.name)
 expect('drive_mode 오타는 설정 읽을 때 에러', ok)
+
+# ---------- 12-16 jiu: 2차 검토 수정 (PATH_mode_fixes_2026-12-16.md 1 · 4 · 5 · 6) ----------
+
+def mv_reports(ev):
+    return [(s_, m) for _, s_, _, _, m in ev if m.startswith(('OBSTACLE', 'RESUME'))]
+
+
+print('21) 제자리 회전 자리(꼬리가 쓸고 갈 곳)에 물체 → 돌지 않고 섬 → 치우면 0.8초 뒤 마저 돎 (검토 1)')
+spot = (G['R6'][0] + 0.12 * math.cos(math.radians(225)), G['R6'][1] + 0.12 * math.sin(math.radians(225)))
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 0, obstacle=(spot[0], spot[1], 5.0))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('도착', short(ev)[-1] == ('ARRIVED', 1, 'R5'), short(ev))
+expect('물체가 있는 동안(5초 전) 회전 명령 없음 · 치운 뒤 0.8초 넘어 돎', io.turn_ang_t and io.turn_ang_t[0] >= 5.8, io.turn_ang_t[:3])
+expect('로그: 회전 중 라이다 정지 → 비었음', any('제자리 회전 중 라이다 정지' in l for l in io.logs)
+       and any('회전 자리 비었음' in l for l in io.logs))
+expect('FM 알림 OBSTACLE → RESUME', [m.split(' (')[0] for _, m in mv_reports(ev)] == ['OBSTACLE 회전 자리의 장애물 감지', 'RESUME'],
+       mv_reports(ev))
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 0, obstacle=(G['R6'][0] + 0.5, G['R6'][1] + 0.5, None))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('쓸고 갈 자리 밖(70cm) 물체는 무시하고 바로 돎', io.turn_ang_t and io.turn_ang_t[0] < 1.0 and short(ev)[-1][0] == 'ARRIVED',
+       (io.turn_ang_t[:1], short(ev)[-1]))
+r, io = mc.MoveRunner(dict(cfg, path_turn_guard=False), bays, robot_id=4), FakeIO(*G['R6'], 0, obstacle=(spot[0], spot[1], None))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('path_turn_guard: false 면 예전처럼 지도만 보고 돎', io.sweep_calls == 0 and short(ev)[-1][0] == 'ARRIVED', io.sweep_calls)
+
+print('22) 회전 자리가 계속 막힘 → obstacle_timeout 뒤 FAILED')
+r, io = mc.MoveRunner(dict(cfg, obstacle_stop=True, obstacle_timeout=5.0), bays, robot_id=4), \
+    FakeIO(*G['R6'], 0, obstacle=(spot[0], spot[1], None))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))], until=30.0)
+expect('FAILED (회전 자리 막힘)', short(ev)[-1][0] == 'FAILED' and '회전 자리' in ev[-1][4], ev[-1])
+expect('약 5초 뒤 · 회전 명령 0번', 5.0 < ev[-1][0] < 7.0 and not io.turn_ang_t, (ev[-1][0], io.turn_ang_t[:2]))
+
+print('23) sweep_hits 계산 (실제 몸 모양): 꼬리 쪽 · 앞쪽 · 먼 점')
+expect('0° → 90° 돌 때 225° 방향 12cm 점에 닿음', pp.sweep_hits([spot[0]], [spot[1]], G['R6'], 0.0, math.pi / 2) is not None)
+expect('0° → -90° (반대로) 돌면 그 점은 안 지나감',
+       pp.sweep_hits([spot[0]], [spot[1]], G['R6'], 0.0, -math.pi / 2) is None)
+expect('30cm 밖 점은 안 닿음', pp.sweep_hits([G['R6'][0] - 0.30], [G['R6'][1]], G['R6'], 0.0, math.pi) is None)
+
+print('24) 장애물 가장자리 깜빡임: 섰다 · 갔다 반복해도 FM 알림은 OBSTACLE 1번 · RESUME 1번 (검토 6)')
+cfg_o = dict(cfg, obstacle_stop=True)
+r, io = mc.MoveRunner(cfg_o, bays, robot_id=4), FakeIO(*G['R4'], -90, obstacle=(2.04, 0.85, 9.0), blink=(3.0, 9.0, 1.3))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
+mv = mv_reports(ev)
+expect('도착', short(ev)[-1] == ('ARRIVED', 1, 'CA4'), short(ev)[-1])
+expect('실제로 2번 넘게 섰음 (깜빡임 재현)', io.cancels >= 2, io.cancels)
+expect('알림 OBSTACLE 1번 · RESUME 1번', [m.split(' ')[0] for _, m in mv] == ['OBSTACLE', 'RESUME'], mv)
+r, io = mc.MoveRunner(dict(cfg_o, obstacle_resume_hold=0.0), bays, robot_id=4), \
+    FakeIO(*G['R4'], -90, obstacle=(2.04, 0.85, 9.0), blink=(3.0, 9.0, 1.3))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
+expect('obstacle_resume_hold: 0 이면 예전처럼 설 때마다 알림', len(mv_reports(ev)) >= 4, len(mv_reports(ev)))
+
+print('25) body (몸 꼭짓점 하나로): 라이다 감시 · 경로 검사가 같은 값 (검토 4)')
+import tempfile
+with open(os.path.join(HERE, 'move_config.yaml'), encoding='utf-8') as f:
+    text = f.read()
+body = [[0.045, 0.057], [0.045, -0.057], [-0.075, -0.057], [-0.177, -0.042], [-0.177, 0.042], [-0.075, 0.057]]
+with tempfile.NamedTemporaryFile('w', suffix='.yaml', dir=HERE, delete=False, encoding='utf-8') as f:
+    f.write(text + f'\nbody: {body}\n')
+try:
+    cb, _ = mc.load_config(f.name)
+finally:
+    os.unlink(f.name)
+expect('footprint = path_footprint = body', cb['footprint'] == body and cb['path_footprint'] == body)
+seg = mc._drive('R5', *G['R5'], 0.0, dict(cb, drive_mode='path'), False)
+expect('path 구간 foot = body', seg['foot'] == body, seg.get('foot'))
+expect('감시기 꼭짓점 = body (6점)', pp.body_corners(cb['footprint']) == [tuple(q) for q in body])
+expect('body 없으면 예전 그대로 (감시 네모 · 경로 기본 바구니형)',
+       pp.body_corners(cfg['footprint']) == [(0.055, 0.055), (0.055, -0.055), (-0.177, -0.055), (-0.177, 0.055)]
+       and cfg['path_footprint'] is None)
+
+print('26) path 모드 비켜 가기: 재배지 F1 고랑(28cm)에 물체(가장자리가 가운데에서 6cm) → 서서 2초 → 비전으로 반대쪽 4cm 비켜 지나감 '
+      '→ 지금 자리에서 경로 다시 → F1E (검토 5)')
+cfg_a = dict(cfg, obstacle_stop=True, obstacle_avoid=True)
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.55, G['F1W'][1] + 0.06, None),
+                                                     vision=dict(side=-1.0))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('보고', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'F1M'), ('ARRIVED', 1, 'F1E')], short(ev))
+expect('비전 1번 · 경로 주행 중 비전 켜짐 없음', io.v_runs == 1 and io.vision_while_path == 0, (io.v_runs, io.vision_while_path))
+expect('경로 2번 (처음 · 비켜 간 뒤)', len(io.sends) == 2, len(io.sends))
+p2 = io.sends[1][1]
+expect('다시 보낸 경로는 물체 뒤에서 시작 · 되돌아가지 않음', p2[0][0] > 0.55 and all(b[0] >= a[0] - 1e-6 for a, b in zip(p2, p2[1:])),
+       (round(p2[0][0], 3),))
+kind_logs = [l for l in io.logs if '비켜 가기 끝' in l or 'FollowPath 전송' in l]
+fits = FIT.fits_path(p2)
+expect('다시 만든 경로 몸이 지도에 들어감 (28cm 고랑, 4cm 비킨 자리)', fits, kind_logs[-1][-80:] if kind_logs else '')
+expect('FM 알림 OBSTACLE → RESUME', [m.split(' ')[0] for _, m in mv_reports(ev)] == ['OBSTACLE', 'RESUME'], mv_reports(ev))
+expect('F1E 도착', at(io, 'F1E'), (round(io.x, 3), round(io.y, 3)))
+
+print('27) path 모드 비켜 가기: 모퉁이(R4, 4cm 호) 25cm 앞 물체(안쪽 5cm) → 바깥쪽으로 비켜 지나감 → R4 를 거쳐 R5')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['R3'], 0, obstacle=(G['R4'][0] - 0.25, G['R4'][1] - 0.05, None),
+                                                     vision=dict(side=1.0, past=0.10))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R4', 'R5']))], until=90.0)
+expect('보고', [e for e in short(ev) if e[0] != 'ACCEPTED'] == [('PASSED', 1, 'R4'), ('ARRIVED', 1, 'R5')], short(ev))
+expect('비전 1번 · 경로 2번', io.v_runs == 1 and len(io.sends) == 2, (io.v_runs, len(io.sends)))
+p2 = io.sends[1][1]
+expect('다시 만든 경로 몸이 지도에 들어감', FIT.fits_path(p2), [l for l in io.logs if 'FollowPath 전송' in l][-1][-60:])
+expect('R5 도착', at(io, 'R5'), (round(io.x, 3), round(io.y, 3)))
 
 print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
 sys.exit(1 if fails else 0)

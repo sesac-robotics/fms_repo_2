@@ -85,6 +85,7 @@ DEFAULT_CFG = dict(
     path_footprint=None,          # path: 몸 꼭짓점 [[x, y], …] base 기준 (지도 검사 · 제자리 회전 가능 판단). 없으면 바구니형
                                   #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
     path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
+    path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
     path_track_giveup=8.0,        # path: 라이다 감시가 '경로 위치 미확인' 으로 이만큼 세우면 FAILED (FM 이 다시 보냄)
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
@@ -105,6 +106,9 @@ DEFAULT_CFG = dict(
     avoid_timeout=45.0,
     avoid_min_left=0.30,          # 목표까지 이보다 가까우면 비켜 가지 않고 기다림
     footprint=(0.055, -0.177, 0.055),   # 감시 몸 (앞, 뒤, 반폭) m — 바구니 포함
+    body=None,                    # 12-16 jiu: 몸 꼭짓점 [[x, y], …] base 기준 하나로 — 주면 footprint(라이다 감시) · path_footprint(경로 지도 검사 ·
+                                  #   제자리 회전) 둘 다 이 값. 없으면 예전처럼 따로 (감시 = footprint 네모, 경로 = path_footprint 또는 바구니형 041)
+    obstacle_resume_hold=1.5,     # 12-16 jiu: 라이다로 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (0.8초 비면 다시 가므로 깜빡임 방지)
     obstacle_fixtures='chargers',       # 지도에 없는 고정 설비 [[x, y, r], …] (원 안 차체 뒤쪽 점 무시).
                                         #   chargers = 그래프 충전 칸 노드마다 r 0.25 (V 팔, won5 026 현장)
     undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
@@ -163,6 +167,12 @@ def load_config(path):
     cfg['map_path'] = None
     if cfg.get('map'):
         cfg['map_path'] = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['map'])))
+    if cfg.get('body'):
+        from path_plan import body_corners
+        body = [list(q) for q in body_corners(cfg['body'])]
+        if len(body) == 3 and all(isinstance(v, (int, float)) for v in cfg['body']):
+            raise ValueError('body 는 꼭짓점 [[x, y], …] 로 (네모 (앞, 뒤, 반폭) 는 footprint)')
+        cfg['footprint'], cfg['path_footprint'] = body, body
     if cfg.get('drive_mode') not in ('nav', 'path'):
         raise ValueError(f"drive_mode {cfg.get('drive_mode')!r}: nav 또는 path")
     if cfg.get('obstacle_stop') and not cfg['map_path']:
@@ -269,7 +279,8 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              turn_check=bool(cfg['path_turn_check']), track_giveup=float(cfg['path_track_giveup']),
              controller=str(cfg['path_controller']),
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
-             rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg))
+             rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
+             turn_guard=bool(cfg['path_turn_guard']))
     if cfg.get('obstacle_stop'):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
                  avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
@@ -656,7 +667,7 @@ class MoveRunner:
                 io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 멈춤')
             self.history.append((self.cmd.cmd_no, '바뀜'))
         self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
-        self.obst = None
+        self.obst = self.obst_clear_t = None
         if cmd.type == STOP:
             io.cmd(0.0, 0.0)
             io.log(f'move_cmd {cmd.describe()}: 정지')
@@ -705,23 +716,35 @@ class MoveRunner:
         cur = self.mission.cur
         if cur is not None and cur.kind in ('nav', 'path'):
             self._via(cur, getattr(cur, 'passed', 0))
-        self._obstacle_report(cur if r == core.RUNNING else None)
+        self._obstacle_report(cur if r == core.RUNNING else None, now)
         if r != core.RUNNING:
             self.history.append((self.cmd.cmd_no, r))
             self.mission = None
         return r
 
-    def _obstacle_report(self, cur):
+    def _obstacle_report(self, cur, now):
         """라이다로 서면 FM 에 ACCEPTED(같은 cmd_no) + 'OBSTACLE <이유>', 다시 가면 'RESUME' (12-16 계획 6절 1).
-        비켜 가는 중(avoid)도 선 것으로 봄 (FM 예약 경로를 벗어나 있음). 구간이 끝나면 RESUME 없이 끝 보고가 대신함"""
-        blocked = cur is not None and cur.kind in ('nav', 'path') and getattr(cur, 'phase', '') in ('blocked', 'avoid')
-        if blocked and self.obst is None:
-            self.obst = cur.block_why or '장애물'
-            self._emit(ACCEPTED, self.last_node or '', f'OBSTACLE {self.obst}')
-        elif not blocked and self.obst is not None:
-            self.obst = None
-            if cur is not None:
-                self._emit(ACCEPTED, self.last_node or '', 'RESUME')
+        비켜 가는 중(avoid) · 제자리 회전 자리가 막혀 선 것(path turn_guard)도 선 것으로 봄. 구간이 끝나면 RESUME 없이 끝 보고가 대신함.
+        RESUME 은 다시 간 뒤 obstacle_resume_hold 초 동안 다시 안 섰을 때만 (12-16 jiu: 장애물 가장자리에서 섰다 · 갔다 깜빡이면
+        OBSTACLE · RESUME 이 계속 나가 FM 교착 풀기가 흔들림) — 그 사이 다시 서면 아무것도 안 보냄 (OBSTACLE 그대로)"""
+        blocked = (cur is not None and cur.kind in ('nav', 'path')
+                   and (getattr(cur, 'phase', '') in ('blocked', 'avoid') or getattr(cur, 'turn_block_t', None) is not None))
+        if blocked:
+            self.obst_clear_t = None
+            if self.obst is None:
+                self.obst = cur.block_why or '장애물'
+                self._emit(ACCEPTED, self.last_node or '', f'OBSTACLE {self.obst}')
+            return
+        if self.obst is None:
+            return
+        if cur is None:
+            self.obst = self.obst_clear_t = None
+            return
+        if self.obst_clear_t is None:
+            self.obst_clear_t = now
+        if now - self.obst_clear_t >= float(self.cfg.get('obstacle_resume_hold', 0.0)):
+            self.obst = self.obst_clear_t = None
+            self._emit(ACCEPTED, self.last_node or '', 'RESUME')
 
     def _remember_block(self, io, now):
         """칸 앞에서 못 돈 방향 = 그 칸 통로 방향(axis 두 쪽) 중 지금 로봇 방향에 가까운 쪽"""

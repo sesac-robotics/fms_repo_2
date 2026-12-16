@@ -21,6 +21,18 @@ TIE = 0.005           # 여유가 이만큼 안에서 같으면 큰 반지름 (�
 OLD_RADIUS = 0.18
 
 
+def body_corners(footprint):
+    """몸 모양 → 꼭짓점 [(x, y)] (base 기준). (앞, 뒤(음수), 반폭) 3개 값이면 네모, [[x, y], …] 면 그대로 (12-16 jiu, move_config body)"""
+    fp = list(footprint)
+    if len(fp) == 3 and all(isinstance(v, (int, float)) for v in fp):
+        f_, r_, w_ = map(float, fp)
+        return [(f_, w_), (f_, -w_), (r_, -w_), (r_, w_)]
+    pts = [(float(q[0]), float(q[1])) for q in fp]
+    if len(pts) < 3:
+        raise ValueError(f'몸 꼭짓점이 3개 미만: {footprint!r}')
+    return pts
+
+
 def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
@@ -264,6 +276,39 @@ def sweep_ok(fit, x, y, a, b, step_deg=2.0):
     d = wrap(b - a)
     n = max(1, int(abs(math.degrees(d)) / step_deg))
     return all(fit.fits(x, y, a + d * k / n) for k in range(n + 1))
+
+
+def sweep_hits(mx, my, pose, a, b, foot=None, pad=0.015, step_deg=3.0):
+    """제자리에서 a → b (짧은 쪽) 로 돌 때 몸(foot, pad 만큼 키움)이 쓸고 가는 자리에 점(mx, my: 지도 좌표,
+    지도에 없는 라이다 점만 넘길 것)이 있나 (12-16 jiu). 지도(sweep_ok)는 벽만 보므로 사람 · 다른 로봇 · 바닥 물건용.
+    반환: None = 비어 있음 / 설명 문자열 (처음 닿는 각도 · 몸 기준 위치)"""
+    poly = _grow([tuple(map(float, q)) for q in (foot or FOOT)], pad)
+    dx = np.asarray(mx, dtype=float) - float(pose[0])
+    dy = np.asarray(my, dtype=float) - float(pose[1])
+    R = max(math.hypot(px, py) for px, py in poly)
+    near = dx * dx + dy * dy <= R * R
+    if not np.any(near):
+        return None
+    dx, dy = dx[near], dy[near]
+    xs = np.array([p[0] for p in poly])
+    ys = np.array([p[1] for p in poly])
+    xs1, ys1 = np.roll(xs, -1), np.roll(ys, -1)
+    d = wrap(b - a)
+    n = max(1, int(math.ceil(abs(math.degrees(d)) / step_deg)))
+    for k in range(1, n + 1):                                          # 지금 각도(k=0)는 빼고: 이미 몸 옆에 붙은 점은 멀어지는 쪽으로 돌면 안 닿음
+        t = a + d * k / n
+        c, s = math.cos(t), math.sin(t)
+        bx, by = dx * c + dy * s, -dx * s + dy * c                   # 그 각도의 몸 기준
+        inside = np.zeros(bx.shape, dtype=bool)
+        for x0, y0, x1, y1 in zip(xs, ys, xs1, ys1):                   # 짝홀 규칙 (_inside 와 같음)
+            if y0 == y1:
+                continue
+            cross = ((y0 > by) != (y1 > by)) & (bx < x0 + (by - y0) * (x1 - x0) / (y1 - y0))
+            inside ^= cross
+        if np.any(inside):
+            i = int(np.flatnonzero(inside)[0])
+            return f'{math.degrees(t - a):+.0f}° 돌 때 몸 앞 {bx[i] * 100:+.1f} 옆 {by[i] * 100:+.1f}cm'
+    return None
 
 
 def start_heading(poses, ahead=0.15):

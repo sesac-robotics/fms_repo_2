@@ -260,7 +260,7 @@ class RosIO(Node):
     def setup_obstacle(self, map_yaml, footprint=(0.055, -0.177, 0.055), lookahead=0.25, fixtures=(),
                        sensor=(-0.017, 0.0, math.pi)):
         """nav 구간 obstacle: true 를 쓰기 전에 한 번. map_yaml = 지도 (예: map_farm_1cm.yaml),
-        footprint = (앞, 뒤(음수), 반폭) m base 기준 (바구니 포함 기본), fixtures = [(x, y, r)] 지도에 없는 고정 설비
+        footprint = (앞, 뒤(음수), 반폭) m base 기준 (바구니 포함 기본) 또는 꼭짓점 [[x, y], …] (12-16 move_config body), fixtures = [(x, y, r)] 지도에 없는 고정 설비
         (충전 스테이션 V 팔 — 이 원 안 차체 뒤쪽 점은 무시), sensor = base 에서 라이다 (x, y, yaw), 뒤 보고 달림 = π"""
         from nav_msgs.msg import Path as NavPath
         from rclpy.qos import qos_profile_sensor_data
@@ -271,14 +271,15 @@ class RosIO(Node):
         with open(map_yaml, encoding='utf-8') as f:
             image = _yaml.safe_load(f)['image']
         occ = OccupancyMap1cm(os.path.join(os.path.dirname(os.path.abspath(map_yaml)), image), map_yaml)
-        f_, r_, w_ = footprint
-        self.mon = ScanPathMonitor(0, [(f_, w_), (f_, -w_), (r_, -w_), (r_, w_)], occ_map=occ,
-                                   lookahead=lookahead, fixtures=list(fixtures))
+        from path_plan import body_corners
+        corners = body_corners(footprint)
+        self.mon = ScanPathMonitor(0, corners, occ_map=occ, lookahead=lookahead, fixtures=list(fixtures))
         self.mon_sensor, self.mon_watch, self.mon_goal, self.mon_plan_t = sensor, False, None, None
         self.create_subscription(LaserScan, f'{self.pre}/scan', self._on_mon_scan, qos_profile_sensor_data)
         self.create_subscription(NavPath, f'{self.pre}/plan', self._on_mon_plan, 10)
-        self.log(f'라이다 정지 감시 준비: 지도 {os.path.basename(map_yaml)}, 몸 앞 {f_ * 100:.1f} 뒤 {r_ * 100:.1f} '
-                 f'반폭 {w_ * 100:.1f}cm, 앞 {lookahead * 100:.0f}cm, 고정 설비 {len(fixtures)}개')
+        xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+        self.log(f'라이다 정지 감시 준비: 지도 {os.path.basename(map_yaml)}, 몸 앞 {max(xs) * 100:.1f} 뒤 {min(xs) * 100:.1f} '
+                 f'반폭 {max(ys) * 100:.1f}cm ({len(corners)}점), 앞 {lookahead * 100:.0f}cm, 고정 설비 {len(fixtures)}개')
 
     def _on_mon_scan(self, msg):
         pose = self.pose()
@@ -366,6 +367,29 @@ class RosIO(Node):
         from turn_check import heading_error
         fix, now_s, best_s, best_d = heading_error(sd, self.mon.bounds, self.mon.known)
         return fix, f'점수 {now_s} → {best_d:+d}° 에서 {best_s}' if now_s is not None else '점 부족'
+
+    def sweep_check(self, yaw_from, yaw_to, foot=None):
+        """제자리 회전 중 라이다 감시 (12-16 jiu). 몸(foot)이 yaw_from → yaw_to 로 돌며 쓸고 가는 자리에
+        지도에 없는 라이다 점이 있으면 이유, 비었으면 None. 감시기가 없으면 None (예전처럼 지도만 봄)"""
+        if not hasattr(self, 'mon'):
+            return None
+        pose = self.pose()
+        if pose is None:
+            return None
+        with self.lock:
+            sd, rx = self.mon.scan_data, self.mon.scan_rx_mono
+        if sd is None or time.monotonic() - rx > 0.6:
+            return '라이다 수신 지연'
+        from path_plan import sweep_hits
+        try:
+            mx, my = self.mon._project_scan(sd)
+        except RuntimeError as e:
+            return str(e)
+        if self.mon.known is not None and mx.size:
+            keep = self.mon._unknown_mask(mx, my)
+            mx, my = mx[keep], my[keep]
+        hit = sweep_hits(mx, my, pose, yaw_from, yaw_to, foot)
+        return None if hit is None else f'회전 자리의 장애물 감지 ({hit})'
 
     def set_heading(self, yaw):
         """AMCL 에 지금 자리 · 고친 방향을 알려 줌 (/initialpose)"""

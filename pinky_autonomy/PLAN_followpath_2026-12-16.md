@@ -148,4 +148,10 @@
   - 5번(몸 크기 제각각): 041 몸(앞 4 · 뒤 17), 감시기 사각형(5.5 · 17.7, 여유 포함), 팀 Nav2(5.5 · 15.5). 실물 바구니를 재서 `path_footprint`와 Nav2 footprint를 맞추기로 남김.
   - 7번(관제 F4 · F5): 사용자 결정대로 관제 코드는 고치지 않고 `Servers/FM/README_followpath.md`에만.
   - 알려 둘 것: 감시기는 후진 중(`active_reverse`)에는 검사하지 않는다(041도 같음). 충전 칸 앞 후진 호(약 30cm, 0.04m/s) 동안은 Nav2 RPP 충돌 검사(`use_collision_detection`)에만 기댐.
+- 2026-12-16 (jiu): 2차 검토(`PATH_mode_fixes_2026-12-16.md`) 반영.
+  - 제자리 회전 중 라이다 감시(`path_turn_guard`, `RosIO.sweep_check`, `path_plan.sweep_hits`): 몸이 쓸고 갈 자리에 지도에 없는 점이 있으면 서서 기다림, 0.8초 비면 마저 돎, `obstacle_timeout` 넘으면 FAILED. FM 알림도 OBSTACLE/RESUME.
+  - `RESUME`은 다시 간 뒤 `obstacle_resume_hold`(1.5초) 동안 안 서야 보냄(깜빡임 방지).
+  - `body`(몸 꼭짓점 하나): 주면 라이다 감시 · 경로 검사 둘 다 이 값. 없으면 예전 그대로.
+  - `nav2_no_basket.yaml`에 `FollowPathGraph` 추가(제자리 회전 끔, 후진 없음).
+  - `path_test.py` 21–27: 회전 자리 물체 · 계속 막힘 · sweep 계산 · 알림 깜빡임 · body · path 모드 비켜 가기(F1 고랑, 모퉁이 앞).
 

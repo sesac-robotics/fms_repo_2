@@ -28,6 +28,7 @@ io 객체(ROS 노드 또는 시험용 가짜)가 가져야 할 메서드:
                                              돈 뒤 라이다로 실제 방향 확인 · AMCL 방향 고치기 (turn_check)
   path_ready() / path_send([(x, y, yaw_rad), ...], controller)   (path 구간만) FollowPath 액션. 결과 · 취소는 nav_result / nav_cancel 그대로
   obstacle_watch(goal, path=[(x, y, yaw), ...])  (path 구간) 감시 경로를 Nav2 /plan 대신 이 경로로
+  sweep_check(yaw_from, yaw_to, foot) -> None | 이유   (path 구간 제자리 회전, 없으면 지도만 봄) 몸이 쓸고 갈 자리의 라이다 점
   nav_ready(through=True) / nav_send_through([(x, y, yaw_rad), ...]) / nav_remaining() -> int | None
                                              NavigateThroughPoses (through 구간만. 남은 지점 수 = Nav2 피드백 number_of_poses_remaining)
   clear_costmaps()
@@ -367,7 +368,10 @@ class PathSeg(NavSeg):
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
                     rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
-                    moving=False, near_node=0.10)
+                    moving=False, near_node=0.10, turn_guard=True)
+    # turn_guard (12-16 jiu): 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄 (io.sweep_check). 지도에 없는 점이 있으면 서서 기다리고,
+    #   0.8초 비면 마저 돎. obstacle_timeout 초 넘게 막히면 FAIL. 기다린 시간은 turn_timeout · timeout 에서 뺌.
+    #   감시기가 없으면(io 에 mon 없음) 예전처럼 지도(sweep_ok)만 봄
     # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
     #   관제는 노드 10cm 앞(PASS_R)에서 다음 MOVE 를 보내므로, 모퉁이 바로 앞에서는 15cm 앞 방향이 이미 꺾여 있음
     # near_node: 첫 노드에서 이 거리 안이고 거기서 크게 꺾이면 그 노드로 되돌아가지 않고 지금 자리에서 돎 (041 12-16 mate4 R6 134°)
@@ -384,6 +388,7 @@ class PathSeg(NavSeg):
         self.via_base, self.via_idx = 0, []
         self.checks, self.expect_yaw = 0, None
         self.rev, self.rev_note = None, ''
+        self.turn_block_t = self.turn_clear_t = None
         self.fit = None
         if p['map']:
             import path_plan
@@ -481,8 +486,15 @@ class PathSeg(NavSeg):
             err = wrap(self.turn_to - pose[2])
             if abs(math.degrees(err)) <= float(p['turn_tol']):
                 io.cmd(0.0, 0.0)
+                self.turn_block_t = self.turn_clear_t = None
                 self.phase, self.t_phase = 'settle', now
                 return RUNNING
+            if p['turn_guard'] and hasattr(io, 'sweep_check'):
+                why = io.sweep_check(pose[2], self.turn_to, p['foot'])
+                if why or self.turn_block_t is not None:
+                    r = self._turn_wait(io, now, why)
+                    if r is not None:
+                        return r
             if now - self.t_phase > float(p['turn_timeout']):
                 io.cmd(0.0, 0.0)
                 self.note = f'제자리 회전 {p["turn_timeout"]:.0f}s 안에 못 함 (남은 {math.degrees(err):+.0f}°)'
@@ -607,6 +619,32 @@ class PathSeg(NavSeg):
             if pose:
                 self.note = f'도착 오차 {math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm · {self.kind_note}'
         return r
+
+    def _turn_wait(self, io, now, why):
+        """제자리 회전 자리가 막힘 → 서서 기다림 (12-16 jiu). 반환 None = 비었으니 마저 돎, 아니면 RUNNING · FAIL"""
+        if why:
+            io.cmd(0.0, 0.0)
+            self.turn_clear_t = None
+            if self.turn_block_t is None:
+                self.turn_block_t = now
+                io.log(f'{self.label()} 제자리 회전 중 라이다 정지: {why} → 섬')
+            self.block_why = why
+            if now - self.turn_block_t > float(self.p['obstacle_timeout']):
+                self.note = f'제자리 회전 자리가 {now - self.turn_block_t:.0f}s 막힘 — {why}'
+                self.turn_block_t = None
+                return FAIL
+            return RUNNING
+        if self.turn_clear_t is None:
+            self.turn_clear_t = now
+        if now - self.turn_clear_t < 0.8:
+            io.cmd(0.0, 0.0)
+            return RUNNING
+        waited = now - self.turn_block_t
+        self.t_phase += waited                       # 기다린 시간은 회전 시간 · 전체 시간에서 뺌
+        self.t0 += waited
+        io.log(f'{self.label()} 회전 자리 비었음 ({waited:.1f}s 섬) → 마저 돎')
+        self.turn_block_t = self.turn_clear_t = None
+        return None
 
     def _after_turn(self, io, now):
         if self.rev is not None:                     # 후진 호 앞 작은 회전을 마침 → 다시 찾지 않고 (반대쪽으로 또 돌게 됨) 지금 자리에서 호만 다시
