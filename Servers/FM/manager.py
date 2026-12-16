@@ -22,6 +22,8 @@ HOME_R = 0.20         # 켤 때 충전소에서 이 거리(m) 안이어야 준�
 HOME_ANY = os.environ.get("FM_HOME_ANY") == "1"   # 시험용: 충전소가 아니어도 준비됨. 충전소에서 멀면 지금 자리에서 가장 가까운 노드에서 시작 (12-09)
 LOOKAHEAD = int(os.environ.get("FM_LOOKAHEAD", "2"))   # 한 번에 예약 · 주행할 노드 수
 DOCK_SIDE = os.environ.get("FM_DOCK_SIDE", "1") != "0"   # 통로 규칙 2 (도킹 방향: 옆 칸 로봇 반대쪽에서 들어옴, aisle.entry_bans). 0 = 끔 (12-15 실험)
+UTURN_BAN = os.environ.get("FM_UTURN_BAN", "1") != "0"   # (044 시험 패치 12-16) 제자리 U턴이 지도상 안 되는 노드에서 로봇 뒤쪽 간선으로 길을 내지 않음
+TURN_OK_DEG = 100.0   # 첫 간선이 로봇 방향과 이보다 크게 다르고 그 노드에서 그만큼 돌 자리가 없으면 금지 (90° 모퉁이는 허용)
 SLOW_NEAR_DOCK = os.environ.get("FM_SLOW_NEAR_DOCK", "0") == "1"   # 1 = 예전처럼 칸 5 노드 앞부터 다 서서 다음 명령 (12-15 전)
 OFFLINE_S = 3.0       # MB · MP 가 이 시간 넘게 없으면 끊김
 RETRY_S = 2.0         # 실패한 구간을 다시 보내기까지
@@ -1199,12 +1201,52 @@ class Manager:
         return p or self.g.astar(start, r.goal, blocked=blocked)
 
     def _bans(self, r):
+        turn = self._turn_bans(r)
         if not DOCK_SIDE:                               # FM_DOCK_SIDE=0: 옆 칸에 로봇이 있어도 들어오는 방향을 안 정함 (최단 길)
-            return set()
+            return turn
         if not r.goal or r.goal not in self.nbrs:
-            return set()
+            return turn
         taken = {n for n, h in self.tm.node_holder.items() if h != r.id}
-        return aisle.entry_bans(self.g, r.goal, taken, self.nbrs)
+        return set(aisle.entry_bans(self.g, r.goal, taken, self.nbrs)) | turn
+
+    def _turn_bans(self, r):
+        """(044 시험 패치, README_followpath 7-3 의 2번) 로봇이 선 노드에서 제자리로 돌 수 없는 방향의 첫 간선 금지.
+        12-16 mate4: F2 줄 끝 F2W 에 서쪽 보고 섬 → 관제가 F2M → F2E (되돌아가기) 를 줌 → 줄 1.5m 후진하다 상자에 막힘.
+        금지하면 F2W → F3W (90° 왼쪽, 지도상 돎) → F3 줄로 앞으로 나감. 길이 없으면 _astar 가 금지 없이 다시 찾음 (예전처럼)"""
+        if not UTURN_BAN or self.g.fit is None or r.yaw is None or r.x is None or r.node not in self.g.nodes:
+            return set()
+        n = self.g.nodes[r.node]
+        if math.hypot(r.x - n.x, r.y - n.y) > 0.25:     # 노드에서 먼 곳 (가는 중) → 안 봄
+            return set()
+        out = set()
+        for v in self.g.adj.get(r.node, {}):
+            q = self.g.nodes[v]
+            d = math.atan2(q.y - n.y, q.x - n.x)
+            t = math.atan2(math.sin(d - r.yaw), math.cos(d - r.yaw))
+            if abs(math.degrees(t)) <= TURN_OK_DEG:
+                continue
+            if self._can_turn(n.x, n.y, r.yaw, t):
+                continue
+            out.add((r.node, v))
+        if out and len(out) >= len(self.g.adj.get(r.node, {})):   # 나갈 간선이 다 막힘 (칸 · 막다른 곳) → 금지 안 함 (예전처럼, MAPF 가 길을 못 찾지 않게)
+            return set()
+        if out:
+            self._trace("UTURN_BAN", robot=r.id, node=r.node, yaw_deg=round(math.degrees(r.yaw)), ban=sorted(out))
+        return out
+
+    def _can_turn(self, x, y, yaw, t, step_deg=3.0):
+        """노드 (x, y) 에서 yaw 부터 t (rad) 만큼 (짧은 쪽, 안 되면 반대쪽) 제자리로 도는 동안 몸이 지도에 다 들어가나"""
+        key = (round(x, 2), round(y, 2), round(math.degrees(yaw) / 5), round(math.degrees(t) / 5))
+        cache = self.__dict__.setdefault("_turn_cache", {})
+        if key not in cache:
+            ok = False
+            for tt in (t, t - math.copysign(2 * math.pi, t)):
+                k = max(1, int(abs(math.degrees(tt)) / step_deg))
+                if all(self.g.fit.fits(x, y, yaw + tt * i / k) for i in range(k + 1)):
+                    ok = True
+                    break
+            cache[key] = ok
+        return cache[key]
 
     def _slot_robots(self, r, x0):
         """선반 칸에 서 있는(도킹한) 다른 로봇 자세 — 통로 노드 x0 근처만"""
