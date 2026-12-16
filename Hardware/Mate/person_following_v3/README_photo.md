@@ -1,0 +1,114 @@
+# 사진 모드 (`./run.sh photo`) · FMS 연동
+
+맵 위의 농부 사진 카드(9.1 cm)를 따라간다. 모든 이동은 사용자가 만든 맵 + AMCL + Nav2로 한다.
+**FMS 연동은 이 모드만 쓴다.**
+
+전체 안내는 [README.md](README.md), 동작 명세는 [`SPEC_photo.md`](SPEC_photo.md), 예외 상황은 [`SPEC_exceptions.md`](SPEC_exceptions.md), FM 담당자 협의 문서는 [`FMS_follow_proposal.md`](FMS_follow_proposal.md).
+
+## 동작 흐름
+
+```text
+혼자 실행
+Picamera2 → YOLO26n(NCNN) → fsm.step ─(Nav2 목표)→ Nav2 → /cmd_vel_nav_out → fsm.guard → /cmd_vel
+            /scan, /odom ↗
+
+FMS 연동 (--fms N)
+cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─▶ fsm.step → (Nav2) → /cmd_vel
+                                                     ◀─/mateN/follow_status─┘
+```
+- WAIT → FOLLOW(카드 쪽으로 Nav2 목표) → PURSUE(사라진 지점까지 Nav2) → SEARCH(Nav2 Spin)
+- `/cmd_vel`은 이 프로그램만 발행한다. Nav2 출력은 `/cmd_vel_nav_out`으로 받아 안전 검사 뒤에 내보낸다.
+- 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`nav.py`, `fms_link.py`, `nav_map.launch.py`/`nav_map.yaml`(사진 모드 전용)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`(혼자 실행 때만)
+
+## 실행 방법
+
+1. **[노트북] 회귀 시험:** `bash tests/run_tests.sh` (전부 ok여야 함)
+2. **[노트북 → Pinky] 복사:** 이 폴더, 모델 폴더 `yolo26n_ncnn_model/`(혼자 실행 때), 맵 `mate2_aligned_swapped.yaml/.pgm`을 Pinky에 복사한다. 맵은 저장소에 없다.
+3. **[Pinky] 최초 1회:** `bash setup.sh`
+4. **[Pinky] bringup** (터미널 하나에서만):
+   ```bash
+   export ROS_DOMAIN_ID=12
+   ros2 launch pinky_bringup bringup_robot.launch.xml
+   ```
+5. **[Pinky] 맵 + AMCL + Nav2:**
+   - `ros2 launch ./nav_map.launch.py` (다른 맵: `map:=/경로/맵.yaml`)
+   - RViz에서 2D Pose Estimate로 시작 위치를 준다.
+6. **[Pinky] 무주행 → 주행 (혼자 실행):**
+   ```bash
+   ./run.sh photo --view 8080            # dry run (안 움직임)
+   ./run.sh photo --drive --view 8080    # 주행
+   ```
+7. **[Pinky] FMS 연동:**
+   ```bash
+   ./run.sh photo --drive --fms 12       # mate2 = 12, START 전에는 안 움직임
+   ```
+   - 카메라·YOLO는 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (FM 쪽 담당).
+   - `farmmate_msgs`를 빌드해 둬야 한다 (`Hardware/Mate/farmmate`).
+   - 팀 bringup처럼 토픽에 이름이 붙어 있으면 `--ns /mate2`를 준다.
+- **비상 정지:** `ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {}`
+  - bringup에는 `cmd_vel` 타임아웃이 없어서, 프로그램이 강제로 죽으면 마지막 속도가 남는다.
+
+## FMS 연동: 주고받는 것
+
+- **받는 것:** `/mate{N}/follow_cmd` (`farmmate_msgs/FollowCommand`)
+  - START / UPDATE(NONE): 따라감
+  - UPDATE(LOST): 찾기를 계속함 (명세에 없는 제안)
+  - PAUSE / STOP: 정지
+  - 0.6초 넘게 아무것도 안 오면 정지
+- **보내는 것:** `/mate{N}/follow_status` JSON, 바뀔 때만 (명세에 없는 제안)
+  - `wait` 값: `idle` / `paused` / `lost_fm` / `stopped` / `stale` / `no_target` / `lost`(로봇이 찾다가 실패), 옵션을 켜면 `blocked` / `depth` / `yield`
+- 자세한 내용: `SPEC_common.md` J, `FMS_follow_proposal.md`
+
+## 주요 옵션 (사진 모드 기본값)
+
+사람 모드 기본값에서 아래만 바뀐다 (`config.py` `PHOTO`). 전체 목록과 뜻: `SPEC_common.md` H.
+
+| 옵션 | 기본값 | 뜻 |
+|---|---|---|
+| `--drive` | 꺼짐 | 켜야 `/cmd_vel`을 낸다 (없으면 dry run) |
+| `--view` | 0 | 브라우저 화면 포트 (예: 8080) |
+| `--max-lin` | 0.05 m/s | 전진 속도 상한 |
+| `--stop-height` | 0.55 | 정지 거리 22 cm ⚠️ 임시값 (후보 0.48 = 25 cm) |
+| `--person-height` | 0.091 m | 카드 높이 |
+| `--goal-tol` | 0.06 m | 목표 도착 허용 오차 |
+| `--stop-dist` | 0.12 m | 정면 장애물이 이 안이면 전진 멈춤 |
+| `--max-goal` | 1.0 m | Nav2 목표 최대 거리 |
+| `--fms` | 0 | 로봇 번호 N이면 FMS 연동 (0 = 혼자 실행) |
+| `--fms-period` | 0.05 s | FMS 연동 루프 주기 ⚠️ 임시값 |
+| `--ns` | 없음 | 센서·`cmd_vel` 토픽 앞 이름 (예: `/mate2`) |
+
+### 예외 옵션 (전부 기본 꺼짐)
+
+| 옵션 | 뜻 | 조건 |
+|---|---|---|
+| `--pursue-max-lin V` | PURSUE 전진만 V로 제한. 값은 미정 | 사진 모드, `--max-lin`보다 작게 |
+| `--pursue-hold 1` | Nav2 실패·거절·시간 초과·진전 없음 → `WAIT(blocked)`, 작업자 재개 대기 | `--fms N` 필요 |
+| `--yield-wait 1` | FM `PAUSE + YIELD(5)` → 제자리 정지, `START + YIELD` 뒤 같은 카드 확인으로 해제 | `--fms N` 필요 |
+| `--depth-reason R` | FM `PAUSE(R)` → `WAIT(depth)`. 모델·FM 송신·번호는 미정 | `--fms N` 필요, R은 6~255 |
+
+- 작업자 재개는 `START + RESUMED` 뒤 같은 카드 ID의 새 `UPDATE`가 와야 움직인다. YIELD 해제나 평소 UPDATE로는 작업자 재개 대기가 풀리지 않는다.
+- 상세: `SPEC_exceptions.md` 첫 절, `FMS_follow_proposal.md` "12-16 사진 추종 연동 조건"
+
+## 검증 상태
+
+| 항목 | 결과 |
+|---|---|
+| 노트북 가짜 세계 (사진 장면: `photo_wall`, `photo_nav`, `photo_lane`, `photo_search`, `fuzz` 홀수 15개) | ✅ 통과 |
+| 가짜 FM 서버 연동 (`fms+photo_wall`, `fms+photo_lane`, `fms+photo_search`, `fms+fuzz:1`, 0.5초 지연 포함) | ✅ 통과 |
+| `fms_link` 단위 시험 15개 / 예외 옵션 시험 20개 | ✅ 통과 |
+| 이 폴더 코드 로봇 dry run / Nav2 실주행 | ❌ 미실시 |
+| 실제 FM 서버 연동 | ❌ 미실시 (FM 쪽 변경 협의 중) |
+
+## 알려진 문제와 제한사항
+
+- **사진 정지 거리 22 cm는 임시값이다.** 실측에서 카드가 다 보이는 최소 거리 20 cm에 2 cm 여유를 더했다. 비교 후보는 25 cm다.
+- **LiDAR에 안 보이는 것은 못 피한다.** LiDAR는 바닥에서 12.5 cm 높이만 본다. 낭떠러지, 낮은 턱, 카드 자체는 안 보이고 다른 Pinky는 실제보다 작게 보인다. 대책 검토: `SPEC_exceptions.md`
+- **가까운 거리 회전:** 대상이 가까워서 카드가 옆으로 빨리 움직이면 회전이 못 따라갈 수 있다 (`SPEC_photo.md` F-3).
+- **Nav2 정지 위치:** 목표 허용 오차 6 cm 때문에 목표보다 조금 멀리 서고, `nav2 succeeded`가 반복될 수 있다.
+- **가짜 세계의 한계:** 시험용 가짜 Nav2는 벽을 무시하고 곧장 간다. 그래서 `photo_lane` 장면의 충돌 기록은 실제 Nav2 동작과 다르다.
+- **FMS:**
+  - `UPDATE(LOST)`와 `follow_status`는 명세에 없는 제안이다.
+  - FM이 지금처럼 `PAUSE(LOST)`를 보내면 로봇은 바로 서고, PURSUE(사라진 지점으로 이동)를 하지 않는다.
+  - FM은 [다시 따라오기]를 `wait_reason == paused`일 때만 받는다. `--pursue-hold`, `--depth-reason`을 켜면 FM 쪽 변경이 필요하다.
+  - 팀 Nav2와 하나로 합치는 건 나중 일이다 (`FMS_follow_proposal.md` 10장).
+- **보정값:** 카메라 위치 `camera_x` 3.5 cm와 카메라 높이 6.5 cm는 위키 값이고, 실측하지 않았다.
