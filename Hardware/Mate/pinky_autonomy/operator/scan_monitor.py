@@ -3,12 +3,13 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass
+import os
 import math
 import numpy as np
 
 from rpp_replay import OccupancyMap1cm
 
-SCAN_TIMEOUT_S = 0.40
+SCAN_TIMEOUT_S = float(os.environ.get("SCAN_TIMEOUT", os.environ.get("FM_SCAN_TIMEOUT", "0.40")))   # 041 12-16: mate4 CPU 과부하 때 스캔이 0.4s 넘게 늦게 와서 멈칫 반복 → 필요하면 0.6
 CLEAR_TIME_S = 0.80
 LOOKAHEAD_M = 0.25
 LATERAL_MARGIN_M = 0.02
@@ -34,7 +35,10 @@ class RouteCursor:
         self.distance = [0.0]
         for a, b in zip(self.points, self.points[1:]):
             self.distance.append(self.distance[-1] + math.dist(a, b))
+        self.progress = 0.0
         self.index = 0
+        self.nearest_point: tuple[float, float] | None = None
+        self.distance_to_path: float | None = None
         self.previous: tuple[float, float] | None = None
         self.sample: PoseSample | None = None
         self.matched = False
@@ -46,13 +50,36 @@ class RouteCursor:
             self.lost = True
         self.previous = point
         if self.lost or not self.points:
+            self.nearest_point = self.distance_to_path = None
             return False
-        here = self.distance[self.index]
-        stop = max(self.index + 1, bisect_right(self.distance, here + window))
-        nearest = min(range(self.index, min(len(self.points), stop)), key=lambda i: math.dist(point, self.points[i]))
-        if math.dist(point, self.points[nearest]) > TRACK_WINDOW_M:
+        # Project onto the local polyline, not just its sampled vertices. A small
+        # backward correction can match the occupied edge without rewinding the route.
+        lo = max(0.0, self.progress - TRACK_WINDOW_M)
+        hi = min(self.distance[-1], self.progress + window)
+        first = max(0, bisect_right(self.distance, lo) - 1)
+        stop = min(len(self.points) - 1, bisect_right(self.distance, hi))
+        nearest_s, nearest_xy, nearest_d = self.distance[first], self.points[first], math.inf
+        for i in range(first, stop):
+            a, b = self.points[i], self.points[i + 1]
+            start = self.distance[i]
+            length = self.distance[i + 1] - start
+            if length == 0.0:
+                continue
+            dx, dy = b[0] - a[0], b[1] - a[1]
+            projection = ((point[0] - a[0]) * dx + (point[1] - a[1]) * dy) / length
+            s = max(lo, start, min(hi, start + length, start + projection))
+            fraction = (s - start) / length
+            xy = a[0] + dx * fraction, a[1] + dy * fraction
+            distance = math.dist(point, xy)
+            if (distance, abs(s - self.progress)) < (nearest_d, abs(nearest_s - self.progress)):
+                nearest_s, nearest_xy, nearest_d = s, xy, distance
+        if not math.isfinite(nearest_d):
+            nearest_d = math.dist(point, nearest_xy)
+        self.nearest_point, self.distance_to_path = nearest_xy, nearest_d
+        if nearest_d > TRACK_WINDOW_M:
             return False
-        self.index = nearest
+        self.progress = max(self.progress, nearest_s)
+        self.index = bisect_right(self.distance, self.progress) - 1
         return True
 
     def observe(self, sample: PoseSample, *, max_speed: float | None = 0.12) -> bool:
@@ -94,11 +121,19 @@ class RouteCursor:
         return self.matched
 
     def lookahead_poses(self, dist: float = LOOKAHEAD_M) -> list[tuple[float, float, float]]:
-        end = bisect_right(self.distance, self.distance[self.index] + dist)
+        end = bisect_right(self.distance, self.progress + dist)
         return self.poses[self.index:end]
 
     def remaining_poses(self) -> list[tuple[float, float, float]]:
-        return self.poses[self.index:]
+        i = self.index
+        rest = self.poses[i:]
+        if len(rest) < 2 or self.progress == self.distance[i]:
+            return rest
+        a, b = rest[:2]
+        fraction = (self.progress - self.distance[i]) / (self.distance[i + 1] - self.distance[i])
+        yaw = a[2] + fraction * math.remainder(b[2] - a[2], math.tau)
+        start = (a[0] + fraction * (b[0] - a[0]), a[1] + fraction * (b[1] - a[1]), yaw)
+        return [start, *rest[1:]]
 
 
 class ScanPathMonitor:
@@ -134,6 +169,7 @@ class ScanPathMonitor:
         self.last_eval_seq: int = -1
         self.clear_since_mono: float | None = None
         self.reason: str | None = "라이다 데이터 대기"
+        self.trigger: str | None = None
         self.last_hit: str | None = None
         self.last_body_yaw: float | None = None
         self.map_match: tuple[int, int, float, int] | None = None
@@ -298,19 +334,23 @@ class ScanPathMonitor:
             return None
         if self.cursor.lost:
             self.clear_since_mono = None
+            self.trigger, self.last_hit = "path_tracking", None
             return f"지도 위치 급변({self.cursor.lost_detail})"
-        if self.latest_pose is None or not self.cursor.matched:
-            self.clear_since_mono = None
-            return "현재 경로상의 위치 미확인"
         if self.scan_data is None or (now_mono - self.scan_rx_mono) > SCAN_TIMEOUT_S:
             self.clear_since_mono = None
-            self.last_hit = None
+            self.last_eval_seq = -1
+            self.trigger, self.last_hit = "sensor", None
             return "라이다 수신 지연"
         if abs(clock_now_ns - self.scan_data["stamp_ns"]) > int(SCAN_TIMEOUT_S * 1e9):
             self.clear_since_mono = None
             self.last_eval_seq = -1
-            self.last_hit = None
+            self.trigger, self.last_hit = "sensor", None
             return "라이다 타임스탬프 지연"
+        if self.latest_pose is None or not self.cursor.matched:
+            self.clear_since_mono = None
+            self.last_eval_seq = -1
+            self.trigger, self.last_hit = "path_tracking", None
+            return "현재 경로상의 위치 미확인"
 
         if self.last_eval_seq != self.scan_seq:
             try:
@@ -326,9 +366,10 @@ class ScanPathMonitor:
                 cur = (self.latest_pose.xy[0], self.latest_pose.xy[1], self.latest_pose.yaw)
                 blocked = self._in_swept_path(mx, my, cur)
                 self.reason = "진행 경로의 장애물 감지" if blocked else None
+                self.trigger = "obstacle" if blocked else None
             except RuntimeError as exc:
                 self.reason = str(exc)
-                self.last_hit = None
+                self.trigger, self.last_hit = "sensor", None
             self.last_eval_seq = self.scan_seq
             if self.reason:
                 self.clear_since_mono = None

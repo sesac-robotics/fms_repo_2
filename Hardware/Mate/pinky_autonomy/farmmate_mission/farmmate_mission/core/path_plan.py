@@ -90,9 +90,14 @@ class MapFit:
 
     @property
     def dt(self):
-        if self._dt is None:
-            from scipy.ndimage import distance_transform_edt
-            self._dt = distance_transform_edt(~self.wall) * self.res     # 벽까지 거리 (m)
+        if self._dt is None:      # 벽까지 거리 (m). 로봇에 이미 있는 OpenCV 먼저 (도킹 노드가 씀), 없으면 scipy
+            try:
+                import cv2
+                free = (~self.wall).astype(np.uint8)
+                self._dt = cv2.distanceTransform(free, cv2.DIST_L2, cv2.DIST_MASK_PRECISE).astype(float) * self.res
+            except ImportError:
+                from scipy.ndimage import distance_transform_edt
+                self._dt = distance_transform_edt(~self.wall) * self.res
         return self._dt
 
     def clearance(self, poses):

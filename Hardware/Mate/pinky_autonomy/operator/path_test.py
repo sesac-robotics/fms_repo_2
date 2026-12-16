@@ -369,6 +369,78 @@ expect('로그에 관제 설정 안내', any('FM_SKIP_CORNER=0' in l for l in io
 raw, _ = mc.plan(C(1, mc.MOVE, ['R4']), cfg_n, bays, 'CA2')
 expect('nav 모드는 채우지 않음 (예전 그대로)', [s_['name'] for s_ in raw] == ['R4'], [s_['name'] for s_ in raw])
 
+print('18) 관제가 노드 10cm 앞(PASS_R)에서 다음 MOVE → R4 를 거쳐 모퉁이를 돎, 제자리 회전 · 취소 없이 이어 감 (검토 3번)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R3'], 0)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R4', 'R5'])), (3.45, C(2, mc.MOVE, ['R5', 'R6']))])
+p1 = io.sends[1][1]
+d0 = math.dist((io.sends[1][1][0][0], io.sends[1][1][0][1]), G['R4'])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('ACCEPTED', 2, ''), ('PASSED', 2, 'R4'), ('PASSED', 2, 'R5'), ('ARRIVED', 2, 'R6')], short(ev))
+expect('바로 이어 보냄 · 취소 0 · 회전 0', io.sends[1][0] <= 3.6 and io.cancels == 0 and io.max_ang == 0,
+       (io.sends[1][0], io.cancels, io.max_ang))
+expect('새 경로가 R4 모퉁이를 돎 (대각선 아님, 몸이 지도에 들어감)', min(math.dist(q[:2], G['R4']) for q in p1) < 0.10 and FIT.fits_path(p1),
+       (round(d0, 3), round(min(math.dist(q[:2], G['R4']) for q in p1), 3)))
+
+print('19) 노드 8cm 앞에 섰고 거기서 크게 꺾임 → 노드로 되돌아가지 않고 지금 자리에서 돎 (041 mate4 R6 134°)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(G['R6'][0], G['R6'][1] + 0.08, -90)
+r.last_node = 'R5'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
+r2, io2 = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(G['R6'][0] + 0.06, G['R6'][1] + 0.06, 180)
+r2.last_node = 'R5'
+ev2 = run(r2, io2, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
+expect('곧게 가는 경우는 R6 를 그대로 거쳐 감', not any('뺌' in l for l in io.logs) and short(ev)[-1] == ('ARRIVED', 1, 'R7'), short(ev))
+expect('R6 옆 8cm 에서 서쪽을 보고 섬 → R6 빼고 지금 자리에서 남쪽으로 돎', any('R6 를 경로에서 뺌' in l for l in io2.logs) and io2.max_ang > 0
+       and short(ev2)[-1] == ('ARRIVED', 1, 'R7'), ([l[7:] for l in io2.logs if '뺌' in l or '회전' in l][:2], short(ev2)))
+
+print('20) 라이다 감시기 실제 계산 (041 판 scan_monitor, 실제 지도): 모퉁이 호를 따라가며 헛정지 없음 · 호 위 물체에는 섬')
+from scan_monitor import PoseSample
+
+
+def drive_monitor(box=None):
+    """R3 → R4 → R5 경로(호)를 0.15 m/s 로 따라가며 0.1초마다 지도로 만든 스캔 → 감시. box = (x, y) 5cm 물체"""
+    poses, _, _ = pp.plan([G['R3'], G['R4'], G['R5']], FIT)
+    m = ScanPathMonitor(0, [(f_, w_), (f_, -w_), (r_, -w_), (r_, w_)], occ_map=occ)
+    m.track_path(poses)
+    stops, L, t = [], pp.length(poses), 0.0
+    wall = FIT.wall.copy()
+    if box:
+        i, j = FIT._ij(np.array([box[0] - 0.025, box[0] + 0.025]), np.array([box[1] - 0.025, box[1] + 0.025]))
+        FIT.wall[min(j):max(j) + 1, min(i):max(i) + 1] = True
+    try:
+        s_ = 0.0
+        while s_ < L - 0.05:
+            k = pp.progress(poses, *poses[0][:2]) if s_ == 0 else k
+            acc = 0.0
+            for (x0, y0, a0), (x1, y1, _) in zip(poses, poses[1:]):
+                d = math.hypot(x1 - x0, y1 - y0)
+                if acc + d >= s_:
+                    f = (s_ - acc) / d if d else 0.0
+                    x, y, yaw = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f, math.atan2(y1 - y0, x1 - x0)
+                    break
+                acc += d
+            ns = int(t * 1e9) + 1
+            m.update_pose(PoseSample(ns, (x, y), yaw))
+            sd = fake_scan(x, y, yaw, n=240)
+            m.receive_scan(stamp_ns=ns, rx_mono=t, angle_min=sd['angle_min'], angle_increment=sd['angle_increment'],
+                           range_min=sd['range_min'], range_max=sd['range_max'], ranges=sd['ranges'],
+                           capture_map_pose=(x, y, yaw), sensor_offset_xy_yaw=sensor)
+            why = m.evaluate(t, ns)
+            if why:
+                stops.append((round(s_, 2), why))
+                break
+            s_ += 0.015
+            t += 0.1
+    finally:
+        FIT.wall[:] = wall
+    return stops
+
+
+st = drive_monitor()
+expect('물체 없음 → 끝까지 정지 없음 (호 위 위치 추적 · 스캔 지연 없음)', st == [], st[:2])
+mid = pp.plan([G['R3'], G['R4'], G['R5']], FIT)[0]
+q = min(mid, key=lambda p_: math.dist(p_[:2], G['R4']))
+st = drive_monitor(box=(q[0], q[1]))
+expect('호 가운데 5cm 물체 → 앞에서 섬 (장애물)', len(st) == 1 and '장애물' in st[0][1], st)
+
 print('12) drive_mode 기본은 nav (예전 그대로)')
 raw, _ = mc.plan(C(1, mc.MOVE, ['R5', 'R6']), cfg_n, bays, 'R4')
 expect('nav', [s['type'] for s in raw] == ['nav'], [s['type'] for s in raw])

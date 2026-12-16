@@ -137,4 +137,15 @@
   - 로봇 안전장치: `move_core.fill_skipped` — path 모드에서 이어진 두 노드가 로봇 그래프에서 이웃이 아니면 사이 노드(최대 2개)를 채우고 PASSED도 보냄. 로그에 관제 설정 안내. `path_test.py` 17)(CA2 → [R4] → N3 채움, 모퉁이 9.9cm 안쪽으로 돎) 추가, 네 시험 모두 통과.
 - 2026-12-16: 5단계(R9). `farmmate_mission/launch/mission.launch.py`에서 도킹 노드 두 개(`mission_dock` · `mission_cdock`)와 `mission_move`에만 `OPENBLAS_NUM_THREADS=1` · `OMP_NUM_THREADS=1` · `MKL_NUM_THREADS=1`(`additional_env`). 사용자 확인: 실행 파일 전체가 아니라 이 셋만, 비전 노드(onnxruntime 추론)는 뺌. launch 파일을 읽어 셋에만 붙고 `path_follow`에는 없는 것 확인. 로봇 빌드 · 실행은 아직.
   - 로봇 쪽 계획(R1–R9) 끝. 남은 것: 7단계 실주행 (먼저 mate4 `farmmate_mission` 다시 빌드 — 주행팀과 맞춤).
+- 2026-12-16: jiu 쪽 검토 문서(`PLAN_followpath_review_2026-12-16.md`, 계획 `cc67492` 기준) 반영.
+  - 1번(FollowPath 후진 끄면 nav 깨짐) · 2번(`/plan` 없어 감시기가 직선) · 6번(`AlignSeg` 그대로): 이미 구현에서 그렇게 했음(`FollowPathGraph` 따로, `obstacle_watch(path=)`, PathSeg 안 회전).
+  - 3번(이어받을 때 지나친 노드): 재현해 보니 노드는 `fill_skipped`로 다시 들어갔지만, **가는 중인데 모퉁이 10cm 앞에서 15cm 앞 방향이 꺾여 제자리 회전을 하려 함**(앞 경로가 살아 있는 채로). 고침:
+    - 가는 중 이어받은 구간(`moving`)은 제자리 회전 안 함(섰다가 다시 가면 다시 허용). 회전을 시작할 때는 앞 경로를 먼저 취소.
+    - 첫 노드보다 다음 노드에 더 가까우면 이미 지난 것으로 빼고(041 prev 규칙), 첫 노드 10cm 안 + 거기서 크게 꺾이면 되돌아가지 않고 지금 자리에서 돎(041 R6 134°).
+    - 시험 18)(관제 PASS_R 10cm 앞에서 다음 MOVE → 취소 · 회전 없이 R4 모퉁이를 돎) · 19) 추가.
+  - 4번(scipy): 미리 계산 json 대신, 로봇에 이미 있는 OpenCV `distanceTransform`(정확 L2)을 먼저 씀 → scipy와 값 차이 0, 반지름 같음. `package.xml`에서 scipy 뺌(없으면 scipy로 대신).
+  - 2번 덧붙임(041 `scan_monitor`가 더 새 판): 041 판으로 바꿈(경로 선 위 투영 추적, 스캔 지연을 추적보다 먼저, `trigger`). 지도 클래스는 로봇 `rpp_replay.OccupancyMap1cm`, `SCAN_TIMEOUT` 환경값(없으면 `FM_SCAN_TIMEOUT`, 기본 0.40). 시험 20)(실제 지도로 만든 스캔으로 호를 따라가며 헛정지 없음 · 호 위 물체에는 섬) 추가 — 이 이상적 시험은 옛 판도 통과하므로 차이는 실물에서 확인.
+  - 5번(몸 크기 제각각): 041 몸(앞 4 · 뒤 17), 감시기 사각형(5.5 · 17.7, 여유 포함), 팀 Nav2(5.5 · 15.5). 실물 바구니를 재서 `path_footprint`와 Nav2 footprint를 맞추기로 남김.
+  - 7번(관제 F4 · F5): 사용자 결정대로 관제 코드는 고치지 않고 `Servers/FM/README_followpath.md`에만.
+  - 알려 둘 것: 감시기는 후진 중(`active_reverse`)에는 검사하지 않는다(041도 같음). 충전 칸 앞 후진 호(약 30cm, 0.04m/s) 동안은 Nav2 RPP 충돌 검사(`use_collision_detection`)에만 기댐.
 

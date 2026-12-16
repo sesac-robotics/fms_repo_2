@@ -647,6 +647,8 @@ class MoveRunner:
                     and bool(segs[0].p.get('through')) == bool(cur.p.get('through')))
         if self.mission is not None:
             if keep_nav:
+                if segs[0].kind == 'path':
+                    segs[0].p['moving'] = True       # 가는 중에 이어받음 → 제자리 회전 안 함
                 io.log(f'move_cmd {cmd.describe()}: 앞 명령 #{self.cmd.cmd_no} 주행 중 → 멈추지 않고 새 목표로')
             else:
                 self.mission.abort(io)

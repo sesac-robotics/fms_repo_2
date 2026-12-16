@@ -366,7 +366,11 @@ class PathSeg(NavSeg):
     DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPathGraph', checker='general_goal_checker', arc_fit=True,
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
-                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='reverse_goal_checker')
+                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='reverse_goal_checker',
+                    moving=False, near_node=0.10)
+    # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
+    #   관제는 노드 10cm 앞(PASS_R)에서 다음 MOVE 를 보내므로, 모퉁이 바로 앞에서는 15cm 앞 방향이 이미 꺾여 있음
+    # near_node: 첫 노드에서 이 거리 안이고 거기서 크게 꺾이면 그 노드로 되돌아가지 않고 지금 자리에서 돎 (041 12-16 mate4 R6 134°)
 
     def start(self, io, now):
         Segment.start(self, io, now)
@@ -400,8 +404,22 @@ class PathSeg(NavSeg):
         left = list(range(self.passed, len(self.via) + 1))          # 남은 노드 번호 (len(via) = 목표)
         pts = self._nodes_left()
         if pose is not None:
-            if math.dist(pose[:2], pts[0]) < 0.03 and len(pts) > 1:
-                pts, left = pts[1:], left[1:]        # 바로 앞 노드 위에 있으면 그 노드는 빼고
+            while len(pts) > 1:
+                d0, d01 = math.dist(pose[:2], pts[0]), math.dist(pts[0], pts[1])
+                if d0 < 0.03:
+                    why = None                       # 바로 앞 노드 위
+                elif math.dist(pose[:2], pts[1]) <= d01 - 0.01:
+                    why = '이미 지남'                 # 그 노드보다 다음 노드에 더 가까움 → 되돌아가지 않음 (041 prev 규칙)
+                elif (d0 <= float(self.p['near_node']) and not self.p['moving'] and float(self.p['turn_deg']) > 0
+                      and abs(wrap(math.atan2(pts[1][1] - pose[1], pts[1][0] - pose[0]) - pose[2]))
+                      > math.radians(float(self.p['turn_deg']))):
+                    why = f'{d0 * 100:.0f}cm 앞, 거기서 꺾임 → 지금 자리에서 돎'
+                else:
+                    break
+                if why:
+                    nm = self.via[left[0]].get('name', '?') if left[0] < len(self.via) else self.name
+                    io.log(f'{self.label()} {nm} 를 경로에서 뺌 ({why})')
+                pts, left = pts[1:], left[1:]
             pts = [pose[:2]] + pts
         self.poses, kind, corners = path_plan.plan(pts, self.fit, bool(self.p['arc_fit']))
         self.prog = 0
@@ -412,7 +430,7 @@ class PathSeg(NavSeg):
         names = [v.get('name', '?') for v in self.via[self.passed:]] + [self.name]
         cn = ' '.join(f'{names[i - 1] if 0 < i <= len(names) else "?"}:{r}cm/{m}' for i, r, m in corners)
         self.kind_note = f'경로 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m ({kind}{" " + cn if cn else ""})'
-        if pose is None or len(self.poses) < 2 or float(self.p['turn_deg']) <= 0:
+        if pose is None or len(self.poses) < 2 or float(self.p['turn_deg']) <= 0 or self.p['moving']:
             return None
         target = path_plan.start_heading(self.poses)
         err = wrap(target - pose[2])
@@ -450,6 +468,7 @@ class PathSeg(NavSeg):
                 return FAIL
             if self.turn_to is not None:
                 pose = io.pose()
+                io.nav_cancel()                      # 앞 경로가 아직 살아 있으면 먼저 멈춤 (돌면서 달리지 않게)
                 io.log(f'{self.label()} 먼저 제자리 회전 {math.degrees(pose[2]):.0f}° → {math.degrees(self.turn_to):.0f}°')
                 self.phase, self.t_phase = 'turn', now
                 return RUNNING
@@ -659,6 +678,7 @@ class PathSeg(NavSeg):
     def _resume(self, io, now, why):
         self.t0 += now - self.block_t
         self.block_t, self.retried = None, False
+        self.p['moving'] = False                       # 섰다가 다시 가는 것 → 필요하면 제자리 회전
         pose = io.pose()
         if pose is not None and self.poses:
             import path_plan
