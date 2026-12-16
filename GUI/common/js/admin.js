@@ -222,7 +222,8 @@
       var row = h("div", { class: "qrow" + (turn ? " turn" : "") + ((hover || sel) === t.robot_id ? " hl" : "") }, [
         h("span", { class: "qid num" }, "#" + t.id),
         h("div", { class: "qmain" }, [h("div", { class: "q1" }, [h("b", null, UI.TYPE[t.type]), " " + t.user_name]),
-          h("div", { class: "q2" }, [h("b", null, r ? "mate" + r.id : ""), " " + (r ? UI.STATE[r.state][0] : "") + " · " + where(t)])]),
+          h("div", { class: "q2" }, [h("b", null, r ? "mate" + r.id : ""), " " + (r ? UI.STATE[r.state][0] : "") + " · " + where(t),
+            r && r.scan_wait ? " · 라이다 대기: " + r.scan_wait : ""])]),
         h("div", { class: "qact" }, btns)]);
       row.addEventListener("click", function () { select(sel === t.robot_id ? null : t.robot_id); });
       rows.push(row);

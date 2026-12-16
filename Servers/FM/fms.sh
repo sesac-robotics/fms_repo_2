@@ -103,5 +103,5 @@ echo "(ROS 2 Jazzy 가 없는 PC → Docker 이미지 ${SF_IMAGE:-fms-jazzy} 로
 TTY=(); [ -t 0 ] && TTY=(-it)
 docker run --rm --init "${TTY[@]}" --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE \
   -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_SKIP_CORNER -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_HOME_ANY -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_TASK_FILE -e TRACE -e VENV \
-  -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
+  -e FM_AUTO_DONE_S -e FM_SCAN_GUARD -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
   -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"

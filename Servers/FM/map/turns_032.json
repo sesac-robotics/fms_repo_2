@@ -1,0 +1,6 @@
+{
+ "_comment": "032 check_turns.py 기준: 창고 · 재배지 안에서 바구니형(mate4 RPP, 제자리 회전 없음)이 못 지나는 꺾임. main d60d840 그래프(통로 중앙 맞춤)에서 74개 모두 통과 → 빈 목록. 그래프나 지도가 바뀌면 check_turns.py 로 다시 만들 것. U턴 · 120° · 모퉁이 규칙은 코드(navgraph · mapf · manager)에 있어 이 목록과 별개로 적용됨",
+ "excluded_turns": [],
+ "detail_bad": [],
+ "ok_count": 74
+}

@@ -2,12 +2,19 @@
 from __future__ import annotations
 
 import heapq
+import itertools
 import json
 import math
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
 
+TURN_MAX = math.radians(float(os.environ.get("FM_TURN_MAX_DEG", "120")))   # 032: 창고 · 재배지 안에서 허용하는 꺾임
+# 032: 바구니형 로봇 번호 (= 네임스페이스 /mate2 · /mate4). 이 로봇만 창고 · 재배지 안에서 제자리 회전하지 않게
+# U턴 · 급한 꺾임 · 못 지나는 꺾임(turns_032.json)을 경로에 넣지 않고, 모퉁이 노드에 세우지 않는다. 다른 로봇은 main 그대로.
+# 바구니형이 바뀌면 FM_NO_ROTATE=2,4,5 처럼, 끄려면 FM_NO_ROTATE= (빈 값)
+START_TURN = math.radians(float(os.environ.get("FM_START_TURN_DEG", "30")))   # 041: 선 자리에서 이 각도 넘게 꺾는 출발은 제자리 회전이 될 때만
+NO_ROTATE = {int(x) for x in os.environ.get("FM_NO_ROTATE", "2,4").replace(" ", "").split(",") if x}
 DEFAULT_GRAPH = Path(os.environ.get("FM_GRAPH") or Path(__file__).resolve().parent / "map/course_graph.json")   # FM_GRAPH = 다른 지도의 그래프 (예: 실제 코스)
 
 
@@ -33,7 +40,42 @@ class NavGraph:
 
     near: dict = field(default_factory=dict)                         # 노드 → 가까운 노드들 (동시에 못 섬)
     across: dict = field(default_factory=dict)                       # 선반 칸 → 맞은편 칸들 (같은 접근 노드, 통로 반대쪽). 한쪽에 로봇이 있으면 다른 쪽 도킹은 기다림 (12-12 사용자 규칙 A)
+    bad_turns: set = field(default_factory=set)                      # 032: (p, n, m) 못 지나는 꺾임 (map/turns_032.json)
     fit: object = None                                                # footprint.MapFit: 지나가는 노드 방향이 지도에 들어가는지 (없으면 검사 안 함)
+
+    def turn_ok(self, p: str | None, n: str, m: str, yaw: float | None = None) -> bool:
+        """032 (026 꺾임 제한): 회전 못 하는 바구니형은 창고 · 재배지(area) 안 노드에서 U턴 · 급한 꺾임(120° 넘게) 금지.
+        중앙통로(area 밖) 노드에서는 제자리 회전 허용. 칸(dock)에 들고 나는 회전은 로봇 dock.py 가 함.
+        p = 직전 노드 (없으면 yaw = 로봇이 보는 방향으로 판단)."""
+        if n not in self.area or self.nodes[n].kind == "dock" or self.nodes[m].kind == "dock":
+            return True
+        if (p, n, m) in self.bad_turns:
+            return False                                # 1cm 지도에서 바구니형이 못 지나는 꺾임 (check_turns.py)
+        if p is not None:
+            if m == p:
+                return False
+            if self.nodes[p].kind == "dock":
+                return True
+            came = math.atan2(self.nodes[n].y - self.nodes[p].y, self.nodes[n].x - self.nodes[p].x)
+        elif yaw is not None:
+            came = yaw
+        else:
+            return True
+        go = math.atan2(self.nodes[m].y - self.nodes[n].y, self.nodes[m].x - self.nodes[n].x)
+        return abs(math.remainder(go - came, math.tau)) <= TURN_MAX
+
+    def start_turn_ok(self, n: str, m: str, yaw: float) -> bool:
+        """041: 로봇이 n 에 서서 yaw 를 보고 있을 때 m 으로 출발할 수 있나.
+        START_TURN 안이면 호로 출발 · 더 크면 n 에서 제자리 회전이 지도에 들어가야 함 (fit 없으면 허용)"""
+        go = math.atan2(self.nodes[m].y - self.nodes[n].y, self.nodes[m].x - self.nodes[n].x)
+        d = math.remainder(go - yaw, math.tau)
+        if abs(d) <= START_TURN or self.fit is None or self.nodes[n].kind == "dock" or self.nodes[m].kind == "dock":
+            return True
+        if any(self.nodes[k].kind == "dock" for k in self.adj[n]):
+            return True                                     # 충전 칸 · 선반 칸 접근 노드: 출차 3단계 · dock.py 가 방향을 잡음
+        x, y = self.nodes[n].x, self.nodes[n].y
+        k = max(1, int(abs(math.degrees(d)) / 3))
+        return all(self.fit.fits(x, y, yaw + d * i / k) for i in range(k + 1))
 
     def is_free(self, nid: str) -> bool:
         return self.nodes[nid].zone in self.free_zones
@@ -65,7 +107,7 @@ class NavGraph:
 
     # ---------- 최단 경로 ----------
     def astar(self, start: str, goal: str, blocked: set[str] | None = None, penalty: dict[str, float] | None = None,
-              ban: set | None = None) -> list[str]:
+              ban: set | None = None, yaw: float | None = None, prev: str | None = None, no_rotate: bool = False) -> list[str]:
         """A*: 거리 + (선택) 막힌 노드 · 벌점. 휴리스틱 = 직선 거리라 항상 최단을 준다.
 
         blocked: 지나가면 안 되는 노드 (교착을 풀 때 다른 로봇이 잡은 노드)
@@ -78,26 +120,35 @@ class NavGraph:
         penalty = penalty or {}
         ok_area = {self.area.get(start), self.area.get(goal)}          # 재배지 · 창고: 목적지거나 지금 안에 있을 때만
         h = lambda n: self.dist(n, goal)
-        openq = [(h(start), 0.0, start)]
-        g = {start: 0.0}
-        came: dict[str, str] = {}
+        s0 = (start, prev)                                              # 032: 상태 = (노드, 직전 노드) — 꺾임 제한용
+        tie = itertools.count()
+        openq = [(h(start), 0.0, 0, s0)]
+        g = {s0: 0.0}
+        came: dict = {}
         while openq:
-            _, gc, u = heapq.heappop(openq)
+            _, gc, _, s = heapq.heappop(openq)
+            u, pu = s
             if u == goal:
                 path = [u]
-                while path[-1] != start:
-                    path.append(came[path[-1]])
+                while s != s0:
+                    s = came[s]
+                    path.append(s[0])
                 return path[::-1]
-            if gc > g.get(u, math.inf):
+            if gc > g.get(s, math.inf):
                 continue
             for v, w in self.adj[u].items():
                 if v in blocked or (v in self.area and self.area[v] not in ok_area) or (ban and (u, v) in ban):
                     continue
+                if no_rotate and not self.turn_ok(pu, u, v, yaw if s == s0 else None):
+                    continue
+                if no_rotate and s == s0 and pu is None and yaw is not None and not self.start_turn_ok(u, v, yaw):
+                    continue                                # 041: 선 자리에서 크게 꺾어야 하는데 제자리 회전도 안 됨 (12-16 mate2 MB → M1)
+                sv = (v, u)
                 ng = gc + w + penalty.get(v, 0.0)
-                if ng < g.get(v, math.inf):
-                    g[v] = ng
-                    came[v] = u
-                    heapq.heappush(openq, (ng + h(v), ng, v))
+                if ng < g.get(sv, math.inf):
+                    g[sv] = ng
+                    came[sv] = s
+                    heapq.heappush(openq, (ng + h(v), ng, next(tie) + 1, sv))
         return []
 
     def path_length(self, path: list[str]) -> float:
@@ -175,6 +226,11 @@ def load_testbed(path: str | Path = DEFAULT_GRAPH) -> tuple[NavGraph, dict]:
         g.near.setdefault(a, set()).add(b)
         g.near.setdefault(b, set()).add(a)
     g.area = {n: a for a, ns in data.get("areas", {}).items() for n in ns}
+    try:                                                # 032: check_turns.py 결과 (그래프 JSON 옆)
+        tf = Path(path).with_name("turns_032.json")
+        g.bad_turns = {tuple(x) for x in json.loads(tf.read_text()).get("excluded_turns", [])}
+    except (OSError, ValueError, NameError):
+        g.bad_turns = set()
     g.across = across_slots(g)
     return g, data
 

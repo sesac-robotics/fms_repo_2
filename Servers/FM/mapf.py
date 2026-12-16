@@ -19,6 +19,8 @@ class Agent:
     prefix: list[str] = field(default_factory=list)   # 이미 보낸 노드 (바꿀 수 없음)
     fixed: bool = False                                # 서 있는 로봇 (상하차 대기 · 충전 등): 그 자리에 계속
     ban: frozenset = frozenset()                       # 가면 안 되는 방향 간선 (u, v) (창고 도킹 방향, aisle.entry_bans)
+    yaw: float | None = None                           # 032: 로봇이 지금 보는 방향 (꺾임 제한)
+    no_rotate: bool = False                            # 032: 제자리 회전 못 함 → 창고 · 재배지 안 꺾임 제한 (navgraph.NO_ROTATE)
     w: float = 1.0                                     # 우선순위 무게: 계획 비용 = Σ 무게 × 걸음 수 → 무게 큰 로봇이 덜 기다리게 (12-14 우선순위 통일)
 
 
@@ -131,12 +133,14 @@ class CBS:
         ok_area = {g.area.get(a.start), g.area.get(a.goal)}
         last_goal = max([c[2] for c in cons if c[0] == 'v' and c[1] == a.goal] +
                         [c[2] for c in cons if c[0] == 'z' and c[1] == g.nodes[a.goal].zone] + [-1])
-        openq = [(t0 + h.get(s, 99), t0, s)]
-        came = {(s, t0): None}
+        p0 = pre[-2] if len(pre) > 1 and pre[-2] != s else None        # 032: 상태에 직전 노드 (제자리 대기는 그대로 둠)
+        tie = itertools.count()
+        openq = [(t0 + h.get(s, 99), t0, next(tie), s, p0)]
+        came = {(s, p0, t0): None}
         while openq:
-            _, t, u = heapq.heappop(openq)
+            _, t, _, u, pu = heapq.heappop(openq)
             if u == a.goal and t > last_goal:
-                path, k = [], (u, t)
+                path, k = [], (u, pu, t)
                 while k:
                     path.append(k[0])
                     k = came[k]
@@ -146,13 +150,19 @@ class CBS:
             for v in list(g.adj[u]) + [u]:
                 if v != u and v in g.area and g.area[v] not in ok_area:
                     continue                           # 재배지 · 창고 안: 일 있을 때만
-                if (v, t + 1) in came or ('v', v, t + 1) in cons or ('e', u, v, t) in cons or (u, v) in a.ban:
+                pv = pu if v == u else u
+                if v != u and a.no_rotate and not g.turn_ok(pu, u, v, a.yaw if (pu is None and u == s) else None):
+                    continue
+                if (v != u and a.no_rotate and pu is None and u == s and a.yaw is not None
+                        and hasattr(g, "start_turn_ok") and not g.start_turn_ok(u, v, a.yaw)):
+                    continue                           # 041: 선 자리에서 크게 꺾는데 제자리 회전도 안 되는 출발 (12-16 MB → M1)
+                if (v, pv, t + 1) in came or ('v', v, t + 1) in cons or ('e', u, v, t) in cons or (u, v) in a.ban:
                     continue
                 zt = {g.nodes[u].zone, g.zone_of_edge(u, v) if v != u else None} - {None}
                 if any(('z', z, t) in cons for z in zt) or ('z', g.nodes[v].zone, t + 1) in cons:
                     continue
-                came[(v, t + 1)] = (u, t)
-                heapq.heappush(openq, (t + 1 + h.get(v, 99), t + 1, v))
+                came[(v, pv, t + 1)] = (u, pu, t)
+                heapq.heappush(openq, (t + 1 + h.get(v, 99), t + 1, next(tie), v, pv))
         return None
 
     @staticmethod

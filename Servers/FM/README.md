@@ -40,6 +40,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `FM_PLANNER` | `mapf` | 교통 방식: `mapf` CBS 로 미리 계획 (기본) · `reserve` 노드 예약만 |
 | `CAM_PORT` | `5000` | 카메라 영상 받는 UDP 포트 |
 | `FM_NAV` | `poses` | 로봇에 보내는 방식: `poses` 노드 순서 (navigate_through_poses) · `follow` 촘촘한 경로 (FollowPath) |
+| `FM_AUTO_DONE_S` | `0` | 시험용 상하차 자동 완료 대기 시간(초). `FM_AUTO_DONE_S=2`면 작업 칸 도킹 성공 2초 후 완료 처리 |
 
 ## 구현
 

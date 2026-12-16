@@ -139,9 +139,11 @@ def dense_path_modes(pts, modes, radius=0.18, step=0.02):
     return out, om
 
 
-def dense_path(pts, radius=0.18, step=0.02, radii=None):
+def dense_path(pts, radius=0.18, step=0.02, radii=None, long_arc=False):
     """노드 점들 → 2 cm 간격 점들. 꺾이는 노드는 반지름 radius 원호로 (노드 바로 위는 안 지나고 안쪽으로 살짝 돈다)
-    radii: 점마다 반지름 (좁은 길 모퉁이는 작게 — 크게 돌면 안쪽 벽에 붙음)"""
+    radii: 점마다 반지름 (좁은 길 모퉁이는 작게 — 크게 돌면 안쪽 벽에 붙음)
+    long_arc (041): 옆 노드가 꺾이는 곳이 아니면 호가 그 구간을 0.95 까지 써도 됨 (기본 0.45 → T2→E1 19 cm 에서 18 cm 호가 8.5 cm 로 잘려
+    바구니 꼬리가 T2 북서 벽 끝에 닿음, 12-16 mate2). 쓰는 쪽(ros_driver)이 지도로 확인하고 안 되면 예전 방식으로."""
     radii = list(radii) if radii else [radius] * len(pts)
     p, rr = [pts[0]], [radii[0]]
     for q, rq in zip(pts[1:], radii[1:]):
@@ -149,6 +151,12 @@ def dense_path(pts, radius=0.18, step=0.02, radii=None):
             p.append(q); rr.append(rq)
     if len(p) < 2:
         return p
+    def _turns(i):
+        a, b, c = p[i - 1], p[i], p[i + 1]
+        u = math.atan2(b[1] - a[1], b[0] - a[0]); v = math.atan2(c[1] - b[1], c[0] - b[0])
+        th = abs(math.remainder(v - u, math.tau))
+        return 0.15 <= th <= 2.95
+    is_corner = {i for i in range(1, len(p) - 1) if _turns(i)}
     corners = {}
     for i in range(1, len(p) - 1):
         a, b, c = p[i - 1], p[i], p[i + 1]
@@ -159,7 +167,9 @@ def dense_path(pts, radius=0.18, step=0.02, radii=None):
         if abs(th) < 0.15 or abs(th) > 2.95:
             continue
         t = math.tan(abs(th) / 2)
-        dd = min(rr[i] * t, 0.45 * l1, 0.45 * l2)
+        f1 = 0.95 if long_arc and (i - 1) not in is_corner else 0.45
+        f2 = 0.95 if long_arc and (i + 1) not in is_corner else 0.45
+        dd = min(rr[i] * t, f1 * l1, f2 * l2)
         r = dd / t
         if r < 0.02:
             continue
