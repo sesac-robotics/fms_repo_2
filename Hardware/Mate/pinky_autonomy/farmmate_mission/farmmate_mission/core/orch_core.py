@@ -27,6 +27,11 @@ io 객체(ROS 노드 또는 시험용 가짜)가 가져야 할 메서드:
   clear_costmaps()
   vision_enable(on: bool)                    /path_follow/enable 발행 (True = 하트비트 한 번)
   vision_status() -> (text | None, age_s)    마지막 /path_follow/status 문자열과 받은 뒤 지난 시간
+  (12-16, nav obstacle: true 일 때만) 라이다 정지 감시 — won5 scan_monitor.ScanPathMonitor
+  obstacle_watch(goal | None)               감시 시작 (Nav2 경로를 따라감, goal = 경로 받기 전 직선 대용) / None = 끝
+  obstacle_check(now) -> str | None         멈출 이유 (None = 안전)
+  obstacle_clear(now) -> bool               0.8초 계속 비었음 → 다시 가도 됨
+  obstacle_is_object() -> bool              마지막 이유가 '진행 경로의 장애물' 인지 (라이다 지연 · 위치 미확인 이 아니라)
   cmd(lin, ang)                              /cmd_vel 직접 발행 (align, 정지용)
   dock_enable(on: bool)                      /dock/enable 발행 (True = 하트비트 한 번)
   dock_bay(name: str)                        /dock/bay 발행 (지정 칸 이름, 12-09)
@@ -95,9 +100,15 @@ class NavSeg(Segment):
     #   반대 방향을 목표로 줘서 Nav2 가 통로 끝까지 가서 돌아오던 것, 12-15 mate2 1-3 재전송 58초)
     # done_xy · done_yaw (12-15): Nav2 가 목표 done_xy(m) · done_yaw(도) 안에 done_hold 초 있으면 취소하고 DONE (뒤 정렬 구간이 마저 맞춤).
     #   제자리 회전이 없는 Nav2 는 도착 각도 허용(12.6°)을 맞추려고 앞뒤로 조금씩 40초 넘게 움직였음 (12-15 mate2 1-3, 72° → 77°)
+    # obstacle (12-16): 라이다로 경로 앞 지도에 없는 물체를 보면 Nav2 를 취소하고 섬 → 0.8초 비면 목표 다시 보냄.
+    #   avoid: obstacle_wait 초 지나도 막혀 있고 목표까지 avoid_min_left 넘게 남으면 비전 비켜 가기
+    #   (path_follow_onboard.py --lidar-guard --avoid-planner) → DONE 이면 목표 다시 보냄. avoid_tries 번까지.
+    #   obstacle_timeout 초 동안 못 가면 FAIL. 서 있던 · 비켜 가던 시간은 timeout 에서 뺌
     DEFAULTS = dict(x=REQ, y=REQ, yaw=None, axis=None, timeout=120.0, clear_costmaps=True, server_wait=5.0,
                     yaw_keep=False, skip_within=0.0, through=False, via=None,
-                    near_keep=0.0, done_xy=0.0, done_yaw=0.0, done_hold=0.5)
+                    near_keep=0.0, done_xy=0.0, done_yaw=0.0, done_hold=0.5,
+                    obstacle=False, obstacle_wait=2.0, obstacle_timeout=30.0,
+                    avoid=False, avoid_tries=2, avoid_timeout=45.0, avoid_min_left=0.30)
 
     def start(self, io, now):
         super().start(io, now)
@@ -127,6 +138,7 @@ class NavSeg(Segment):
             self.p['yaw'] = round(math.degrees(a), 2)
         self.near_t = None
         self.goal = (x, y, math.radians(float(self.p['yaw'])))
+        self.avoid_seg, self.avoids, self.block_t, self.block_why = None, 0, None, ''
         if self.p['clear_costmaps']:
             io.clear_costmaps()            # 앞 구간(비전 등)에서 찍힌 벽·장애물 지우기
             self.phase, self.t_phase = 'clear', now
@@ -147,20 +159,35 @@ class NavSeg(Segment):
                 return FAIL
             if io.nav_ready(True) if p['through'] else io.nav_ready():
                 if p['through']:
-                    poses = [(float(v['x']), float(v['y']), math.radians(float(v['yaw']))) for v in self.via]
+                    left = self.via[self.passed:]          # 장애물로 섰다가 다시 보낼 때는 지난 경유 지점 빼고
+                    poses = [(float(v['x']), float(v['y']), math.radians(float(v['yaw']))) for v in left]
                     io.nav_send_through(poses + [self.goal])
                     io.log(f'{self.label()} 목표 전송 (지나가기) ' + ' → '.join(
-                        [f'{v["name"]}({float(v["x"]):.2f}, {float(v["y"]):.2f})' for v in self.via]
+                        [f'{v["name"]}({float(v["x"]):.2f}, {float(v["y"]):.2f})' for v in left]
                         + [f'{self.name}({self.goal[0]:.2f}, {self.goal[1]:.2f}) yaw={p["yaw"]:.0f}° 섬']))
                 else:
                     io.nav_send(*self.goal)
                     io.log(f'{self.label()} 목표 전송 x={self.goal[0]:.2f} y={self.goal[1]:.2f} yaw={p["yaw"]:.0f}°')
+                if p['obstacle']:
+                    io.obstacle_watch(self._next_target())
                 self.phase, self.t_phase = 'driving', now
             elif now - self.t_phase > p['server_wait']:
                 self.note = f'Nav2 액션 서버({"navigate_through_poses" if p["through"] else "navigate_to_pose"}) 없음'
                 return FAIL
             return RUNNING
+        if self.phase == 'blocked':
+            return self._tick_blocked(io, now)
+        if self.phase == 'avoid':
+            return self._tick_avoid(io, now)
         # driving
+        if p['obstacle'] and self.phase == 'driving':
+            why = io.obstacle_check(now)
+            if why:
+                io.nav_cancel()
+                io.cmd(0.0, 0.0)
+                self.block_t, self.block_why, self.phase = now, why, 'blocked'
+                io.log(f'{self.label()} 라이다 정지: {why} → Nav2 취소하고 섬')
+                return RUNNING
         r = io.nav_result()
         if p['through'] and self.via and r is None:
             rem = io.nav_remaining()
@@ -170,6 +197,8 @@ class NavSeg(Segment):
             if now - self.t0 > p['timeout']:
                 io.nav_cancel()
                 self.note = f'시간 초과 {p["timeout"]:.0f}s → 취소'
+                if p['obstacle']:
+                    io.obstacle_watch(None)
                 return FAIL
             if float(p['done_xy']) > 0 and not p['through']:
                 pose = io.pose()
@@ -195,8 +224,12 @@ class NavSeg(Segment):
             return RUNNING
         if r != 'SUCCEEDED':
             self.note = f'Nav2 결과 {r}'
+            if p['obstacle']:
+                io.obstacle_watch(None)
             return FAIL
         self.passed = len(self.via)
+        if p['obstacle']:
+            io.obstacle_watch(None)
         pose = io.pose()
         if pose:
             dx, dy = pose[0] - self.goal[0], pose[1] - self.goal[1]
@@ -204,9 +237,105 @@ class NavSeg(Segment):
                          f'yaw {math.degrees(wrap(pose[2] - self.goal[2])):+.1f}°')
         return DONE
 
+    def _next_target(self):
+        """다음에 갈 점 (남은 경유 지점 또는 목표)"""
+        if self.p['through'] and self.passed < len(self.via):
+            v = self.via[self.passed]
+            return float(v['x']), float(v['y']), math.radians(float(v['yaw']))
+        return self.goal
+
+    def _left(self, io):
+        """목표까지 남은 직선 거리 (m, 경유 지점 거쳐서). 위치 모르면 None"""
+        pose = io.pose()
+        if pose is None:
+            return None
+        pts = [(float(v['x']), float(v['y'])) for v in (self.via[self.passed:] if self.p['through'] else [])]
+        pts.append(self.goal[:2])
+        d, (px, py) = 0.0, pose[:2]
+        for x, y in pts:
+            d += math.hypot(x - px, y - py)
+            px, py = x, y
+        return d
+
+    def _skip_passed_via(self, io):
+        """비켜 가다 지나친 경유 지점은 지난 것으로 (다시 보내면 Nav2 가 장애물 쪽으로 되돌아감, 12-16 시험 E).
+        경유 지점 → 다음 점 방향으로 로봇이 그 점보다 앞에 있으면 지남"""
+        pose = io.pose()
+        if pose is None or not self.p['through']:
+            return
+        while self.passed < len(self.via):
+            v = self.via[self.passed]
+            vx, vy = float(v['x']), float(v['y'])
+            nxt = self.via[self.passed + 1] if self.passed + 1 < len(self.via) else None
+            nx, ny = (float(nxt['x']), float(nxt['y'])) if nxt else self.goal[:2]
+            dx, dy = nx - vx, ny - vy
+            n = math.hypot(dx, dy)
+            if n < 1e-6 or ((pose[0] - vx) * dx + (pose[1] - vy) * dy) / n <= 0.0:
+                break
+            io.log(f'{self.label()} 경유 지점 {v.get("name", "?")} 은 비켜 가며 지남')
+            self.passed += 1
+
+    def _resume(self, io, now, why):
+        self.t0 += now - self.block_t          # 서 있던 시간은 timeout 에서 뺌
+        self.block_t, self.retried = None, False
+        self._skip_passed_via(io)
+        io.log(f'{self.label()} {why} → 목표 다시 보냄')
+        if self.p['clear_costmaps'] or self.avoid_seg is not None:
+            io.clear_costmaps()                # 비켜 간 장애물·비전 구간 흔적 지우기
+            self.phase, self.t_phase = 'clear', now
+        else:
+            self.phase, self.t_phase = 'connect', now
+        self.avoid_seg = None
+        return RUNNING
+
+    def _tick_blocked(self, io, now):
+        p = self.p
+        io.cmd(0.0, 0.0)
+        if io.obstacle_clear(now):
+            return self._resume(io, now, f'장애물 없어짐 ({now - self.block_t:.1f}s 섬)')
+        waited = now - self.block_t
+        left = self._left(io)
+        if (p['avoid'] and self.avoids < int(p['avoid_tries']) and waited >= float(p['obstacle_wait'])
+                and io.obstacle_is_object() and left is not None and left >= float(p['avoid_min_left'])):
+            self.avoids += 1
+            io.obstacle_watch(None)           # 비켜 가는 동안은 비전 노드의 lidar_guard 가 지킴
+            spec = dict(VisionSeg.DEFAULTS, exit=None, end_on_no_path=False, timeout=float(p['avoid_timeout']),
+                        name=f'{self.name} 비켜 가기 {self.avoids}')
+            self.avoid_seg = VisionSeg(spec, self.idx)
+            self.avoid_seg.start(io, now)
+            self.phase = 'avoid'
+            self.note = f'비켜 가기 {self.avoids}/{int(p["avoid_tries"])} (남은 {left * 100:.0f}cm)'
+            return RUNNING
+        if waited > float(p['obstacle_timeout']):
+            self.note = (f'라이다 정지 {waited:.0f}s — {self.block_why}'
+                         + (f' (비켜 가기 {self.avoids}번 실패)' if self.avoids else '')
+                         + ('' if left is None or left >= float(p['avoid_min_left']) or not p['avoid']
+                            else f' (목표까지 {left * 100:.0f}cm 라 비켜 가기 안 함)'))
+            io.obstacle_watch(None)
+            return FAIL
+        return RUNNING
+
+    def _tick_avoid(self, io, now):
+        r = self.avoid_seg.tick(io, now)
+        if r == RUNNING:
+            return RUNNING
+        note = self.avoid_seg.note
+        if r == DONE:
+            return self._resume(io, now, f'비켜 가기 끝 ({note})')
+        io.log(f'{self.label()} 비켜 가기 실패: {note}')
+        self.avoid_seg = None
+        io.obstacle_watch(self._next_target())   # 다시 섬 → 비면 가고, 남은 횟수 있으면 또 비켜 감
+        self.block_why, self.phase = f'비켜 가기 실패 ({note})', 'blocked'
+        return RUNNING
+
     def abort(self, io):
-        if getattr(self, 'phase', '') == 'driving':
+        ph = getattr(self, 'phase', '')
+        if ph == 'driving':
             io.nav_cancel()
+        if ph == 'avoid' and self.avoid_seg is not None:
+            self.avoid_seg.abort(io)
+        if self.p.get('obstacle') and ph in ('driving', 'blocked', 'avoid', 'clear', 'connect'):
+            io.obstacle_watch(None)
 
 
 class AlignSeg(Segment):
@@ -392,6 +521,10 @@ class VisionSeg(Segment):
 
         if mode == 'TIMEOUT':
             return self._finish(io, now, FAIL, '비전 노드 --max-time 으로 정지 (오케스트레이터에선 --max-time 쓰지 말 것)')
+        if mode == 'DONE':          # 12-16 --avoid-planner: 장애물 지나 가운데로 옴 (노드가 스스로 섬)
+            return self._finish(io, now, DONE, '비켜 가기 끝 (비전 노드 DONE)')
+        if mode == 'LIMIT':
+            return self._finish(io, now, FAIL, '비켜 가기 최대 거리 (비전 노드 LIMIT, --avoid-max-m)')
         if mode not in ('DRIVING', 'STALE') and elapsed > p['start_grace']:
             self.not_driving_t = self.not_driving_t or now
             if now - self.not_driving_t > 1.0:

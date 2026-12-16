@@ -15,7 +15,7 @@ mkdir -p "$LIB" "$HERE/config"
 touch "$LIB/__init__.py"
 for f in bay_map dock dock_ctrl dock_draw dock_search dock_targets lane_plan park_core scan_geom sdock_core vdock_core; do
   cp "$SRC/dock/$f.py" "$LIB/"; done
-for f in orch_core orchestrator move_core move_node pose_set fm_sim; do cp "$SRC/operator/$f.py" "$LIB/"; done
+for f in orch_core orchestrator move_core move_node pose_set fm_sim scan_monitor rpp_replay; do cp "$SRC/operator/$f.py" "$LIB/"; done   # scan_monitor · rpp_replay: 라이다 정지 감시 (12-16, won5 026)
 cp "$SRC/dock/bays.yaml" "$SRC/dock/bays_mate2.yaml" "$HERE/config/"
 cp "$SRC"/operator/robot_graph_*.json "$HERE/config/"
 cp "$SRC"/operator/mate2_clean.yaml "$SRC"/operator/mate2_clean.pgm "$HERE/config/"   # 옛 지도 (12-14)

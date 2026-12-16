@@ -168,6 +168,8 @@ def main():
 
     rclpy.init()
     io = MoveIO(args.map_frame, args.base_frame, f'/{args.ns}/cmd_vel', args.ns, rid)
+    if cfg.get('obstacle_stop'):
+        io.setup_obstacle(cfg['map_path'], tuple(cfg['footprint']), fixtures=cfg['obstacle_fixtures'])
     executor = SingleThreadedExecutor()
     executor.add_node(io)
     spin = threading.Thread(target=executor.spin, daemon=True)
@@ -176,7 +178,7 @@ def main():
     signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
     runner = mc.MoveRunner(cfg, bays, robot_id=rid)
     try:
-        orch.check_needs.update(vision=bool(cfg['vision_edges']), dock=True, bay=True,
+        orch.check_needs.update(vision=bool(cfg['vision_edges']) or bool(cfg.get('obstacle_avoid')), dock=True, bay=True,
                                 cdock=cfg.get('charger_mode') == 'lidar' and bool(cfg.get('chargers')))
         ok = orch.check(io, timeout=5.0 if args.check else 3.0)
         if args.check:

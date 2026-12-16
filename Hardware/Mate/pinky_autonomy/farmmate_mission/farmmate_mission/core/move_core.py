@@ -82,6 +82,19 @@ DEFAULT_CFG = dict(
     bay_nav_done_yaw=20.0,
     bay_flip_on_block=True,       # 도킹이 '옆 칸 로봇 → 이 방향에서는 못 돎' 으로 실패하면 다음 DOCK_IN 은 반대 방향으로 칸 앞에 섬 (12-15)
     bay_block_ttl=600.0,          # 그 기억 유지 (s)
+    # 라이다 정지 · 비켜 가기 (12-16). 모든 FM 이동(MOVE · DOCK_IN 접근 · DOCK_OUT 뒤) Nav2 구간에 적용.
+    #   map(위 항목) 이 있어야 함 — 지도에 없는 라이다 점만 장애물. 비켜 가기는 비전 노드
+    #   (path_follow_onboard.py --lidar-guard --avoid-planner --cmd-topic /<ns>/cmd_vel …) 가 떠 있어야 함
+    obstacle_stop=False,          # 경로 앞(25cm, 몸 폭 +2cm)에 지도에 없는 점 → Nav2 취소하고 섬, 0.8초 비면 다시 감
+    obstacle_avoid=False,         # obstacle_wait 초 지나도 막혀 있으면 비전으로 비켜 가기 → 끝나면 Nav2 다시
+    obstacle_wait=2.0,
+    obstacle_timeout=30.0,        # 이만큼 못 가면 FAILED (FM 이 다시 보냄)
+    avoid_tries=2,
+    avoid_timeout=45.0,
+    avoid_min_left=0.30,          # 목표까지 이보다 가까우면 비켜 가지 않고 기다림
+    footprint=(0.055, -0.177, 0.055),   # 감시 몸 (앞, 뒤, 반폭) m — 바구니 포함
+    obstacle_fixtures='chargers',       # 지도에 없는 고정 설비 [[x, y, r], …] (원 안 차체 뒤쪽 점 무시).
+                                        #   chargers = 그래프 충전 칸 노드마다 r 0.25 (V 팔, won5 026 현장)
     undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
                                   #   came = 들어올 때 접근 노드 바로 앞 노드 쪽 (모르면 그래프 aisles 입구 쪽) / none = 예전 (도킹 노드 기본)
 )
@@ -135,6 +148,15 @@ def load_config(path):
         if not sl or sl.get('approach') not in cfg['graph_nodes']:
             raise ValueError(f'충전 칸 {c}: 그래프 slots 에 approach 가 없음')
         cfg['chargers'][str(c)] = charger_geom(cfg, str(c))
+    cfg['map_path'] = None
+    if cfg.get('map'):
+        cfg['map_path'] = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['map'])))
+    if cfg.get('obstacle_stop') and not cfg['map_path']:
+        raise ValueError('obstacle_stop: true 는 map (지도 yaml) 이 필요')
+    fx = cfg.get('obstacle_fixtures')
+    if fx == 'chargers':     # 충전 칸 노드 (그래프 nodes 에 칸 이름이 있을 때)
+        fx = [(*cfg['graph_nodes'][c], 0.25) for c in cfg['chargers'] if c in cfg['graph_nodes']]
+    cfg['obstacle_fixtures'] = [tuple(float(v) for v in f) for f in (fx or [])]
     bays = None
     if cfg['bays']:
         bp = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['bays'])))
@@ -214,6 +236,10 @@ class Cmd:
 def _nav(name, x, y, yaw_rad, cfg, clear):
     d = dict(type='nav', name=name, x=round(x, 4), y=round(y, 4), yaw=round(math.degrees(yaw_rad), 2),
              timeout=cfg['nav_timeout'], clear_costmaps=clear)
+    if cfg.get('obstacle_stop'):
+        d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
+                 avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
+                 avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])
     if cfg.get('nav_through'):
         d['through'] = True
     return d
