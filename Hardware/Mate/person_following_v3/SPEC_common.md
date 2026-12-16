@@ -15,7 +15,7 @@
 | `sensors.py` | LiDAR·odom, 안전 검사 `block`, 제자리 회전 충돌 검사 `turn_blocked` |
 | `nav.py` | Nav2 목표·제자리 회전(Spin)·취소 (사진 모드) |
 | `fms_link.py` | 서버(FMS) 연결 `--fms N` (J절) |
-| `vfh.py` | LiDAR 장애물 회피 (PURSUE) |
+| `person_mode.py` | 사람 모드 전용: VFH LiDAR 장애물 회피, FOLLOW·PURSUE 조향, SEARCH 회전, PURSUE 정면 정지 완화 |
 | `recorder.py` | 브라우저 화면 글자·터미널 출력 |
 | `run_log.py` | **실험용** CSV·1초 스냅샷 → `logs/`. git에 안 올림 (`.gitignore`), 지우면 기록만 안 함 |
 | `viewer.py` | 브라우저 화면 (`--view`) |
@@ -343,7 +343,7 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 | `fsm.py` | 0.3초 | 검출 끊김 때 직전 명령 유지 / Nav2 명령 끊김 판정 |
 | `sensors.py` | 0.5초 | LiDAR·odom 끊김 → 정지 |
 | `sensors.py` | ±3° | 대상 방향 LiDAR 거리 재는 폭 |
-| `vfh.py` | 5° × 72칸, 비용 5/2/2 | VFH 칸 크기, 목표/정면/직전 가중치 |
+| `person_mode.py` | 5° × 72칸, 비용 5/2/2 | VFH 칸 크기, 목표/정면/직전 가중치 |
 | `config.py` | 0.10 m/s, 0.5 rad/s | 속도 상한 (상한을 두는 건 사용자 규칙, 숫자는 Claude) |
 | `nav_map.yaml` | 속도 0.05, inflation 0.05, 도착 6cm, 진척 5cm/10초 | 사진 모드 Nav2 |
 

@@ -6,7 +6,7 @@ import ast
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-FILES = ['main.py', 'config.py', 'fsm.py', 'vision.py', 'sensors.py', 'nav.py', 'vfh.py',
+FILES = ['main.py', 'config.py', 'fsm.py', 'vision.py', 'sensors.py', 'nav.py', 'person_mode.py',
          'recorder.py', 'viewer.py', 'fms_link.py', 'run_log.py', 'ncnn_adapter.py', 'nav_map.launch.py']
 
 INTRO = '''# 코드 설명 (CODE.md)
@@ -196,10 +196,15 @@ NOTES = {
 - 안쪽 함수 `accepted`: 받으면 `active` 후 결과 대기, 거절이면 `rejected`. `done`: 결과 코드 4/5/6 → `succeeded/canceled/failed`.''',
     'nav.py:Nav.driving': '- 목표를 보냈거나 진행 중이면 True → `guard`가 Nav2 명령을 전달.',
     'nav.py:Nav.cancel': '- 진행 중 목표 취소, `idle`.',
-    # ---------------------------------------------------------------- vfh.py
-    'vfh.py:header': '- VFH+ 요약: 5° 칸, 점마다 ±asin(R/r) 막음, 비용 최소 방향.',
-    'vfh.py:VFH': '''- 360°를 5° × 72칸. `R` = 로봇 반경 + 여유 (사람 0.13+0.07, 사진 0.08+0.02).''',
-    'vfh.py:VFH.choose': '''1. **막힘:** `look` 안의 점마다 그 거리에서 몸 반폭 R이 차지하는 각도 ±asin(R/r)의 칸을 막힘 표시.
+    # ---------------------------------------------------------------- person_mode.py
+    'person_mode.py:header': '- **사람 모드 전용 코드는 전부 여기.** `fsm.py`가 사진 모드면 Nav2를 쓰는 자리에서 이 함수들을 부름. VFH+ 요약: 5° 칸, 점마다 ±asin(R/r) 막음, 비용 최소 방향.',
+    'person_mode.py:VFH': '''- 360°를 5° × 72칸. `R` = 로봇 반경 + 여유 (사람 0.13+0.07).''',
+    'person_mode.py:make_vfh': '- 옵션(`vfh_look`, `robot_radius`, `vfh_margin`)으로 VFH 만들기.',
+    'person_mode.py:follow_steer': '- FOLLOW: 대상보다 가까운 장애물만 보고 VFH로 피함. 대상 쪽 길이 막히면 전진 0, 회전만.',
+    'person_mode.py:pursue_steer': '- PURSUE: 마지막 위치 쪽으로 VFH. 진척 없으면 `wall_until`까지 벽 따라가기(목표 가중치 0.5).',
+    'person_mode.py:search_turn': '- SEARCH: 제자리 회전 속도 = 방향 × `search_ang`.',
+    'person_mode.py:guard_pursue': '- guard: VFH로 PURSUE 중이면 `hard_stop`보다 가까운 정면 장애물만 전진을 막음.',
+    'person_mode.py:VFH.choose': '''1. **막힘:** `look` 안의 점마다 그 거리에서 몸 반폭 R이 차지하는 각도 ±asin(R/r)의 칸을 막힘 표시.
 2. **선택:** 안 막힌 칸 중 `비용 = w_goal×|목표−칸| + 2×|칸| + 2×|직전−칸|` 최소 (`w_goal` 5, 벽 따라가기 0.5).
 3. **빈 거리:** 고른 방향으로 폭 2R 통로를 그었을 때 가장 가까운 점까지 거리 (없으면 무한). 전진 속도 제한에 씀.
 - 다 막혔으면 (None, 0).''',

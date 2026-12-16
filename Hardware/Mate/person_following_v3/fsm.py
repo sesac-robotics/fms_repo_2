@@ -1,12 +1,12 @@
 """State machine WAIT -> FOLLOW -> PURSUE -> SEARCH. step(): one camera frame -> (lin, ang, reason, seen).
 --fms: no camera; each AI-server sighting (follow_cmd) comes in as one box (vision.box_from), frame None.
 Photo mode (nav given): every move goes through Nav2 (FOLLOW goal toward the card, PURSUE goal, SEARCH spin);
-person mode: camera + VFH. Our own safety (guard) stays on in both.
+person mode: camera + VFH, all in person_mode.py. Our own safety (guard) stays on in both.
 Rules: SPEC_person.md / SPEC_photo.md A. Every log text: SPEC_common.md G (keep it in step with this file)."""
 import math
 import time
 
-from vfh import VFH
+import person_mode
 from vision import wrap, clamp, full_view, iou, same_target, command, observe, appearance, appearance_dist
 
 
@@ -19,7 +19,7 @@ class FSM:
         self.srch_flip, self.goal_t, self.sent = False, 0., (0., 0.)          # sent: last FOLLOW Nav2 goal
         self.pursue_speed = a.pursue_max_lin or a.max_lin
         self.pursue_fault = None          # local stop, consumed by FmsLink on the control thread
-        self.vfh = None if nav else VFH(look=a.vfh_look, radius=a.robot_radius, margin=a.vfh_margin)
+        self.vfh = None if nav else person_mode.make_vfh(a)
         self.d_stop = a.person_height * a.fy / (a.stop_height * 480)       # follow distance (photo 0.25 m)
         self.search_limit = a.search_timeout or math.radians(a.search_deg) / a.search_ang + 5
 
@@ -123,15 +123,7 @@ class FSM:
                 self.nav.go(*goal, th)
                 self.goal_t, self.sent = now, goal
             return 0., 0., f'{reason} | nav2 {self.nav.status} {gd:.2f}m'
-        h, clr = self.vfh.choose([p for p in self.sensors.points() if p[1] < d - 0.1], b, self.prev_h)
-        if h is None:
-            return 0., ang, reason + ' | no gap'
-        self.prev_h, dev = h, wrap(h - b)
-        if abs(dev) > math.radians(a.follow_dev):        # the way to the target is blocked: do not drive off
-            return 0., ang, reason + ' | blocked toward target'
-        if abs(dev) > self.vfh.step:                      # steer around, the target stays in view
-            ang, reason = clamp(a.k_ang * h, a.max_ang), reason + f' | avoid {math.degrees(dev):+.0f}deg'
-        return max(0., min(lin, 0.5 * (clr - a.stop_dist))), ang, reason
+        return person_mode.follow_steer(self, lin, ang, reason, b, d)
 
     def check_pursue(self, now):
         """Catch a failed pursuit before a queued START, sighting or Spin can mask it.
@@ -192,15 +184,7 @@ class FSM:
                 return 0., 0., f'nav2 {st} ({dist:.2f}m from point) -> search'
             fresh = time.monotonic() - self.nav_cmd[0] < 0.3
             return 0., 0., reason or f'nav2 {st} -> point {dist:.2f}m' + ('' if fresh else ' (no nav2 cmd)')
-        walling = now < self.wall_until
-        h, clr = self.vfh.choose(self.sensors.points(), err, self.prev_h, 0.5 if walling else 5.)
-        if h is None:
-            return 0., self.side * a.max_ang, reason or 'vfh: no gap, turning'
-        self.prev_h, ang = h, clamp(1.5 * h, a.max_ang)
-        lin = 0. if abs(h) > 0.6 else a.max_lin * (1 - abs(h) / 0.6)
-        lin = max(0., min(lin, 0.5 * (clr - a.stop_dist), 0.5 * dist + 0.03))
-        return lin, ang, reason or (f'{"wall" if walling else "vfh"} {dist:.2f}m to point, goal '
-                                    f'{math.degrees(err):+.0f} -> go {math.degrees(h):+.0f}deg, clear {min(clr, 9):.2f}m')
+        return person_mode.pursue_steer(self, now, err, dist, reason)
 
     def search(self, now, pose, seen, ang, reason):
         """SEARCH: turn toward the side it left, up to search_deg (photo: Nav2 spin); blocked -> back the other way."""
@@ -209,7 +193,7 @@ class FSM:
             return ang, reason
         if pose is None or seen is not None:
             return ang, reason
-        a, nav, full = self.a, self.nav, math.radians(self.a.search_deg)
+        nav, full = self.nav, math.radians(self.a.search_deg)
         if self.srch_yaw is None:
             self.srch_yaw, self.srch_turned, self.srch_flip = pose[2], 0., False
             if nav:
@@ -232,20 +216,19 @@ class FSM:
             self.srch_flip = True
             if nav:
                 nav.spin(self.side * full, self.search_limit)
-            return (0. if nav else self.side * a.search_ang), 'search blocked -> other way'
+            return (0. if nav else person_mode.search_turn(self)), 'search blocked -> other way'
         lr = 'L' if self.side > 0 else 'R'
         if nav:
             return 0., reason or f'search {lr} {deg:.0f}deg (nav2 {nav.status})'
-        return self.side * a.search_ang, reason or f'search {lr} {deg:.0f}deg'
+        return person_mode.search_turn(self), reason or f'search {lr} {deg:.0f}deg'
 
     def guard(self, lin, ang, reason):
         """Safety on every command: stale sensors -> 0; front obstacle -> no forward (PURSUE with VFH: only a
         very close one); in-place turn that would hit something -> no turn; while Nav2 drives, pass its command."""
         a, s = self.a, self.sensors
         blk, nav_driving = s.block(), bool(self.nav) and self.nav.driving()
-        if not self.nav and self.state == 'PURSUE' and blk and blk.startswith('obstacle'):
-            m = s.sector_min(-30, 30)
-            blk = None if m > a.hard_stop else f'hard stop {m:.2f}m'
+        if not self.nav:
+            blk = person_mode.guard_pursue(self, blk)
         if blk and (lin or ang or nav_driving):        # reason shown even when Nav2 is the one driving
             lin, ang = (0., ang) if blk.startswith(('obstacle', 'hard stop')) else (0., 0.)
             reason = f'{reason} | {blk}'

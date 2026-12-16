@@ -47,7 +47,7 @@ Hardware/Mate/person_following_v3/
 ├── .gitignore                    # 실험 기록·venv·모델 제외 (맵 파일은 저장소에 없음, 따로 복사)
 ├── main.py, config.py, fsm.py, vision.py, sensors.py   # 공통
 ├── nav.py, fms_link.py                                  # 사진 모드 (Nav2, FMS 연결)
-├── vfh.py                                               # 사람 모드 (LiDAR 회피)
+├── person_mode.py                                       # 사람 모드 전용 코드 전부 (VFH 회피·조향·회전)
 ├── recorder.py, viewer.py, ncnn_adapter.py              # 공통 (출력, 브라우저 화면, YOLO)
 ├── run.sh                        # [Pinky] ./run.sh photo|person [--drive] ...
 ├── setup.sh                      # [Pinky] 최초 1회: venv + ncnn

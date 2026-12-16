@@ -13,7 +13,7 @@ Picamera2 → YOLO26n(NCNN) → fsm.step → /cmd_vel → pinky_bringup
 ```
 - WAIT → FOLLOW(박스 크기·위치로 전진·회전) → PURSUE(사라진 지점까지 VFH로 이동) → SEARCH(떠난 쪽으로 최대 360° 회전)
 - 다시 찾을 때 옷 색으로 같은 사람인지 확인한다.
-- 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`vfh.py`(사람 모드 전용)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`
+- 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`person_mode.py`(사람 모드 전용 코드 전부)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`
 
 ## 실행 방법
 
