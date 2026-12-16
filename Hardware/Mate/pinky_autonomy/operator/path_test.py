@@ -30,7 +30,7 @@ def expect(name, cond, info=''):
 
 
 class FakeIO:
-    def __init__(self, x, y, yawd, obstacle=None):
+    def __init__(self, x, y, yawd, obstacle=None, slip=1.0, check=False, lost_at=None):
         self.t = 0.0
         self.x, self.y, self.yaw = x, y, math.radians(yawd)
         self.path, self.s, self.nav_state, self.end_t = None, 0.0, None, None
@@ -41,6 +41,23 @@ class FakeIO:
         self.obstacle = obstacle
         self.watch, self.watch_path, self.clear_since, self.last = None, None, None, None
         self.logs = []
+        self.slip, self.true_yaw = slip, self.yaw       # 제자리 회전 때 실제로는 slip 배만 돎 (pose 는 명령대로 돈 줄 앎)
+        self.lost_at = lost_at                          # 이 시각부터 라이다 감시 '현재 경로상의 위치 미확인'
+        self.stop_t, self.set_yaws = 0.0, []
+        if check:
+            self.heading_check = self._heading_check
+            self.set_heading = self._set_heading
+
+    def _heading_check(self, since):
+        if self.t < since + 0.6:
+            return 'wait'
+        err = core.wrap(self.true_yaw - self.yaw)
+        return (err if abs(math.degrees(err)) >= 8 else None), f'가짜 {math.degrees(err):+.0f}°'
+
+    def _set_heading(self, yaw):
+        self.set_yaws.append(round(math.degrees(yaw)))
+        self.yaw = yaw
+        return True
 
     # ---- io ----
     def pose(self):
@@ -58,6 +75,7 @@ class FakeIO:
 
     def path_send(self, poses, controller='FollowPath'):
         self.sends.append((round(self.t, 1), list(poses), controller))
+        self.true_at_send = self.true_yaw
         self.path, self.s, self.nav_state, self.end_t = list(poses), 0.0, 'ACTIVE', None
 
     def nav_result(self):
@@ -82,6 +100,8 @@ class FakeIO:
 
     # 라이다 감시
     def _reason(self):
+        if self.lost_at is not None and self.t >= self.lost_at:
+            return '현재 경로상의 위치 미확인'
         o = self.obstacle
         if not o or (o[2] is not None and self.t >= o[2]):
             return None
@@ -122,7 +142,7 @@ class FakeIO:
                 if acc + d >= self.s - 1e-9:
                     f = (self.s - acc) / d if d > 1e-9 else 1.0
                     self.x, self.y = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
-                    self.yaw = math.atan2(y1 - y0, x1 - x0)
+                    self.yaw = self.true_yaw = math.atan2(y1 - y0, x1 - x0)
                     break
                 acc += d
             if self.s >= L - 1e-9:
@@ -131,6 +151,7 @@ class FakeIO:
                     self.nav_state = 'SUCCEEDED'
         elif self.nav_state != 'ACTIVE':
             self.yaw = core.wrap(self.yaw + self.ang * DT)
+            self.true_yaw = core.wrap(self.true_yaw + self.slip * self.ang * DT)
             self.x += self.lin * DT * math.cos(self.yaw)
             self.y += self.lin * DT * math.sin(self.yaw)
 
@@ -234,7 +255,62 @@ expect('첫 구간 path (via R6 → CA4)', kinds[0] == 'path' and [v['name'] for
        kinds)
 expect('nav 구간 없음', 'nav' not in kinds, kinds)
 
-print('8) drive_mode 기본은 nav (예전 그대로)')
+print('9) 돈 뒤 라이다 방향 확인: 바퀴가 미끄러져 실제로는 2/3 만 돎 → AMCL 방향 고치고 다시 돎 (041 mate4)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 0, slip=2 / 3, check=True)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('도착', short(ev) == [('ACCEPTED', 1, ''), ('ARRIVED', 1, 'R5')], short(ev))
+expect('AMCL 방향 고침 1~2번', 1 <= len(io.set_yaws) <= 2, io.set_yaws)
+expect('경로 보낼 때 실제 방향이 북쪽 ±12° 안 (고치지 않으면 약 -30°)', abs(math.degrees(core.wrap(io.true_at_send - math.pi / 2))) < 12,
+       round(math.degrees(io.true_at_send)))
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 0, slip=1.0, check=True)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('미끄러짐 없으면 고치지 않음', io.set_yaws == [] and any('맞음' in l for l in io.logs), io.set_yaws)
+
+print('10) 라이다 감시가 경로 위치를 못 찾고 세우면 8초 뒤 FAILED (장애물 30초 아님)')
+r, io = mc.MoveRunner(dict(cfg, obstacle_stop=True), bays, robot_id=4), FakeIO(*G['R4'], -90, lost_at=2.0)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6']))])
+expect('FAILED', short(ev)[-1][0] == 'FAILED' and '경로 위치' in ev[-1][4], ev[-1])
+expect('약 8초 뒤', 9.5 < ev[-1][0] < 12.0, ev[-1][0])
+
+print('11) turn_check 계산 (실제 지도 · 로봇 감시기 지도 형식): 지도에서 만든 스캔, AMCL 이 25° 틀렸을 때')
+import numpy as np
+from rpp_replay import OccupancyMap1cm
+from scan_monitor import ScanPathMonitor
+import turn_check
+occ = OccupancyMap1cm(os.path.join(HERE, 'map_farm_1cm.pgm'), os.path.join(HERE, 'map_farm_1cm.yaml'))
+f_, r_, w_ = cfg['footprint']
+mon = ScanPathMonitor(0, [(f_, w_), (f_, -w_), (r_, -w_), (r_, w_)], occ_map=occ)
+sensor = (-0.017, 0.0, math.pi)
+
+
+def fake_scan(x, y, yaw, n=360):
+    """지도 벽까지 광선 (1cm 걸음) → LaserScan 같은 dict. 센서는 뒤를 봄"""
+    sx, sy = x + math.cos(yaw) * sensor[0], y + math.sin(yaw) * sensor[0]
+    rs = []
+    for k in range(n):
+        a = yaw + sensor[2] - math.pi + 2 * math.pi * k / n
+        r = float('inf')
+        for j in range(5, 300):
+            d = j * 0.01
+            if FIT.wall[FIT._ij(sx + d * math.cos(a), sy + d * math.sin(a))[1], FIT._ij(sx + d * math.cos(a), sy + d * math.sin(a))[0]]:
+                r = d
+                break
+        rs.append(r)
+    return dict(stamp_ns=1, angle_min=-math.pi, angle_increment=2 * math.pi / n, range_min=0.05, range_max=8.0,
+                ranges=np.asarray(rs), sensor_offset=sensor)
+
+
+for name, true_d, amcl_d in (('R6', 90, 115), ('R5', -90, -65), ('T2', 90, 90)):
+    x, y = G[name]
+    sd = fake_scan(x, y, math.radians(true_d))
+    sd['capture_map_pose'] = (x, y, math.radians(amcl_d))
+    fix, now_s, best_s, best_d = turn_check.heading_error(sd, mon.bounds, mon.known)
+    want = true_d - amcl_d
+    got = None if fix is None else round(math.degrees(fix))
+    expect(f'{name} 실제 {true_d}° · AMCL {amcl_d}° → 고칠 각 {want if want else "없음"}',
+           (got is None and want == 0) or (got is not None and abs(got - want) <= 3), (got, now_s, best_s, best_d))
+
+print('12) drive_mode 기본은 nav (예전 그대로)')
 cfg_n, _ = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 raw, _ = mc.plan(C(1, mc.MOVE, ['R5', 'R6']), cfg_n, bays, 'R4')
 expect('nav', [s['type'] for s in raw] == ['nav'], [s['type'] for s in raw])

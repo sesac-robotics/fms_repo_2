@@ -114,4 +114,10 @@
   - `move_config.yaml`에 `drive_mode: nav` 추가(바꾸지 않음). `sync.sh`에 `path_plan` 추가, `package.xml`에 `python3-scipy`(mate2 · mate4 모두 scipy 1.11.4 있음 확인).
   - 시험 `operator/path_test.py`(가짜 로봇 FollowPath) 추가, 기존 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py`와 함께 모두 통과.
   - 남은 것: `nav2_basket.yaml`의 FollowPath는 아직 `allow_reversing: true`. 4단계(R8 후진 호)에서 FollowPathReverse와 함께 고친다. turn_check(R4) · C1 앞으로 나오기(R7) · OPENBLAS(R9) · FMS(F1–F5)는 아직.
+- 2026-12-16: 3단계(R3–R6) 마무리. 실물 미시험.
+  - R4: `operator/turn_check.py`(041 그대로) + `PathSeg` 단계 `check` · `amcl`. 돈 뒤 0.5초 서고, 멈춘 뒤 0.6초 넘어 받은 스캔을 지도 벽에 맞춰 봄. 8° 넘게 틀리면 `/<ns>/initialpose`로 AMCL 방향만 고치고 같은 목표 방향까지 다시 돎(최대 2번). 스캔이 3초 안 오거나 계산이 안 되면 고치지 않고 감.
+  - `RosIO.heading_check` · `set_heading`. 감시기(`setup_obstacle`)의 스캔 · 지도를 쓰므로 `drive_mode: path` + `path_turn_check`면 `obstacle_stop: false`여도 감시기를 준비만 함(감시는 안 켬).
+  - R5 추적 포기: 라이다 감시가 '현재 경로상의 위치 미확인' · '지도 위치 급변'으로 세운 뒤 8초(`path_track_giveup`) 지나면 FAILED(장애물 30초를 기다리지 않음).
+  - R3의 `AlignSeg` 돌기와 합치는 일은 하지 않았다. `PathSeg` 회전은 0.2 rad/s 고정 비례 제어로 짧고, 합치면 충전 칸 정렬 시험(move_test 21 · 27)까지 바뀐다.
+  - 시험 `path_test.py`에 9) 미끄러짐(실제 2/3만 돎) → AMCL 고침 2번 → 실제 방향 북쪽 84°, 10) 추적 포기 10.1초, 11) 실제 지도에서 만든 스캔으로 turn_check 계산(AMCL 25° 틀림 → −25 · −24, 맞으면 없음) 추가. 네 시험 모두 통과.
 

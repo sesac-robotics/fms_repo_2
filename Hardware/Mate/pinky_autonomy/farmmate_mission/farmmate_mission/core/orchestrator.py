@@ -353,6 +353,39 @@ class RosIO(Node):
             self.mon_last = self.mon.evaluate(time.monotonic(), t_ns)
             return self.mon.ready_to_resume(time.monotonic(), t_ns)
 
+    def heading_check(self, since):
+        """돈 뒤 라이다로 방향 확인 (12-16 R4, turn_check). since = 멈춘 시각(monotonic).
+        반환: None = 못 함(감시 준비 안 됨) / 'wait' = 멈춘 뒤 새 스캔 아직 / (고칠 각 rad 또는 None, 정보 문자열)"""
+        if not hasattr(self, 'mon') or self.mon.known is None:
+            return None
+        with self.lock:
+            sd, rx = self.mon.scan_data, self.mon.scan_rx_mono
+            if sd is None or rx < since + 0.6:
+                return 'wait'
+            sd = dict(sd)
+        from turn_check import heading_error
+        fix, now_s, best_s, best_d = heading_error(sd, self.mon.bounds, self.mon.known)
+        return fix, f'점수 {now_s} → {best_d:+d}° 에서 {best_s}' if now_s is not None else '점 부족'
+
+    def set_heading(self, yaw):
+        """AMCL 에 지금 자리 · 고친 방향을 알려 줌 (/initialpose)"""
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+        pose = self.pose()
+        if pose is None:
+            return False
+        if not hasattr(self, 'ip_pub'):
+            self.ip_pub = self.create_publisher(PoseWithCovarianceStamped, f'{self.pre}/initialpose', 10)
+        m = PoseWithCovarianceStamped()
+        m.header.frame_id = self.map_frame
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.pose.pose.position.x, m.pose.pose.position.y = float(pose[0]), float(pose[1])
+        m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+        for i in (0, 7):
+            m.pose.covariance[i] = 0.0025
+        m.pose.covariance[35] = 0.01
+        self.ip_pub.publish(m)
+        return True
+
     def obstacle_is_object(self):
         with self.lock:
             return getattr(self, 'mon_last', None) == '진행 경로의 장애물 감지'

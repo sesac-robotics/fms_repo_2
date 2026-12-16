@@ -24,6 +24,8 @@ io 객체(ROS 노드 또는 시험용 가짜)가 가져야 할 메서드:
   nav_send(x, y, yaw_rad)                    목표 전송
   nav_result() -> None | 'SUCCEEDED' | 'ABORTED' | 'CANCELED' | 'REJECTED' | ...   (None = 진행 중)
   nav_cancel()
+  heading_check(since) -> None | 'wait' | (fix_rad | None, info)   set_heading(yaw_rad)   (path 구간, 없으면 확인 안 함)
+                                             돈 뒤 라이다로 실제 방향 확인 · AMCL 방향 고치기 (turn_check)
   path_ready() / path_send([(x, y, yaw_rad), ...], controller)   (path 구간만) FollowPath 액션. 결과 · 취소는 nav_result / nav_cancel 그대로
   obstacle_watch(goal, path=[(x, y, yaw), ...])  (path 구간) 감시 경로를 Nav2 /plan 대신 이 경로로
   nav_ready(through=True) / nav_send_through([(x, y, yaw_rad), ...]) / nav_remaining() -> int | None
@@ -354,8 +356,12 @@ class PathSeg(NavSeg):
               큰 각도를 앞으로 돌며 경로를 벗어남, 041 mate4 R6). 지도에서 돌 자리가 안 되면 돌지 않고 그대로 보냄
     end_tol: 경로 끝을 3cm 넘게 지나고 end_tol 안이면 도착 (RPP 가 끝을 살짝 지나면 되돌아오려다 서는 것, 041)"""
     kind = 'path'
+    # turn_check: 돈 뒤 멈춰 라이다 스캔을 지도 벽에 맞춰 봐서 8° 넘게 덜/더 돌았으면 AMCL 방향을 고치고 남은 만큼 다시 돎
+    #   (041 12-16 mate4: 바퀴가 미끄러져 AMCL 92° · 실제 약 60°). turn_checks 번까지
+    # track_giveup: '경로상의 위치 미확인' · '지도 위치 급변' 으로 선 채 이만큼 지나면 FAIL (FM 이 다시 보냄, 041 8초)
     DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPath', arc_fit=True,
-                    turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14)
+                    turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
+                    turn_check=True, turn_checks=2, track_giveup=8.0)
 
     def start(self, io, now):
         Segment.start(self, io, now)
@@ -367,6 +373,7 @@ class PathSeg(NavSeg):
         self.avoid_seg, self.avoids, self.block_t, self.block_why = None, 0, None, ''
         self.poses, self.prog, self.kind_note = [], 0, ''
         self.via_base, self.via_idx = 0, []
+        self.checks, self.expect_yaw = 0, None
         self.fit = None
         if p['map']:
             import path_plan
@@ -442,9 +449,44 @@ class PathSeg(NavSeg):
             return RUNNING
         if self.phase == 'settle':
             io.cmd(0.0, 0.0)
-            if now - self.t_phase >= 0.5:
-                self.turn_to = self._replan(io)   # 돈 뒤 다시 (아직 많이 틀리면 한 번 더 돎)
-                self.phase, self.t_phase = ('turn', now) if self.turn_to is not None else ('send', now)
+            if now - self.t_phase < 0.5:
+                return RUNNING
+            if p['turn_check'] and self.checks < int(p['turn_checks']) and hasattr(io, 'heading_check'):
+                self.phase = 'check'                 # t_phase = 멈춘 시각 그대로 (그 뒤 스캔을 씀)
+            else:
+                return self._after_turn(io, now)
+        if self.phase == 'check':
+            io.cmd(0.0, 0.0)
+            try:
+                r = io.heading_check(self.t_phase)
+            except Exception as e:                   # 확인이 안 되면 고치지 않고 감
+                io.log(f'{self.label()} 방향 확인 계산 실패: {e}')
+                r = None
+            if r == 'wait':
+                if now - self.t_phase > 3.0:
+                    io.log(f'{self.label()} 방향 확인: 새 라이다 스캔 없음 → 그대로 감')
+                    return self._after_turn(io, now)
+                return RUNNING
+            if r is None:
+                return self._after_turn(io, now)
+            fix, info = r
+            self.checks += 1
+            pose = io.pose()
+            if fix is None or pose is None:
+                io.log(f'{self.label()} 방향 확인 {self.checks}: 맞음 ({info})')
+                return self._after_turn(io, now)
+            self.expect_yaw = wrap(pose[2] + fix)
+            io.set_heading(self.expect_yaw)
+            io.log(f'{self.label()} 방향 확인 {self.checks}: 실제는 {math.degrees(fix):+.0f}° 다름 ({info}) '
+                   f'→ AMCL 방향 {math.degrees(pose[2]):.0f}° → {math.degrees(self.expect_yaw):.0f}° 로 고치고 다시 돎')
+            self.note = f'방향 고침 {math.degrees(fix):+.0f}°'
+            self.phase, self.t_phase = 'amcl', now
+            return RUNNING
+        if self.phase == 'amcl':
+            io.cmd(0.0, 0.0)
+            pose = io.pose()
+            if (pose is not None and abs(wrap(pose[2] - self.expect_yaw)) < math.radians(4)) or now - self.t_phase > 3.0:
+                self.phase, self.t_phase = 'turn', now   # AMCL 이 고친 방향으로 → 같은 목표 방향까지 남은 만큼 다시 돎
             return RUNNING
         if self.phase == 'send':
             if not hasattr(io, 'path_send'):
@@ -480,6 +522,21 @@ class PathSeg(NavSeg):
             if pose:
                 self.note = f'도착 오차 {math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm · {self.kind_note}'
         return r
+
+    def _after_turn(self, io, now):
+        self.turn_to = self._replan(io)              # 돈 뒤 다시 (아직 많이 틀리면 한 번 더 돎)
+        self.phase, self.t_phase = ('turn', now) if self.turn_to is not None else ('send', now)
+        return RUNNING
+
+    def _tick_blocked(self, io, now):
+        why = self.block_why or ''
+        if (('경로상의 위치 미확인' in why or '지도 위치 급변' in why) and float(self.p['track_giveup']) > 0
+                and now - self.block_t > float(self.p['track_giveup'])):
+            io.cmd(0.0, 0.0)
+            io.obstacle_watch(None)
+            self.note = f'경로 위치를 {now - self.block_t:.0f}s 못 찾음 — {why}'
+            return FAIL
+        return NavSeg._tick_blocked(self, io, now)
 
     def _past_end(self, pose):
         """경로 마지막 구간 방향으로 끝을 3cm 넘게 지났고 end_tol 안 (041 PATH_END_OVERSHOOT)"""
@@ -528,7 +585,7 @@ class PathSeg(NavSeg):
         return RUNNING
 
     def abort(self, io):
-        if getattr(self, 'phase', '') in ('turn', 'settle'):
+        if getattr(self, 'phase', '') in ('turn', 'settle', 'check', 'amcl'):
             io.cmd(0.0, 0.0)
         NavSeg.abort(self, io)
 

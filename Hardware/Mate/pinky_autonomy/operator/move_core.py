@@ -80,6 +80,8 @@ DEFAULT_CFG = dict(
     path_turn_deg=30.0,           # path: 첫 방향이 이보다 크게 다르면 먼저 제자리 회전 (지도에서 돌 자리가 될 때만)
     path_turn_w=0.2,              # path: 그 회전 속도 (rad/s)
     path_end_tol=0.14,            # path: 경로 끝을 살짝 지나 이 거리 안이면 도착
+    path_turn_check=True,         # path: 돈 뒤 라이다로 방향 확인 · 8° 넘게 틀리면 AMCL 방향 고치고 다시 돎 (map 필요, 041 mate4 미끄러짐)
+    path_track_giveup=8.0,        # path: 라이다 감시가 '경로 위치 미확인' 으로 이만큼 세우면 FAILED (FM 이 다시 보냄)
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
                                   #   → 접근 노드까지 Nav2 (지금 방향 그대로, 10cm 안이면 생략). false = 예전 (짧게 직진 → Nav2)
@@ -259,7 +261,8 @@ def _drive(name, x, y, yaw_rad, cfg, clear):
         return _nav(name, x, y, yaw_rad, cfg, clear)
     d = dict(type='path', name=name, x=round(x, 4), y=round(y, 4), timeout=cfg['nav_timeout'], clear_costmaps=clear,
              map=cfg.get('map_path'), arc_fit=bool(cfg['path_arc_fit']), turn_deg=float(cfg['path_turn_deg']),
-             turn_w=float(cfg['path_turn_w']), end_tol=float(cfg['path_end_tol']))
+             turn_w=float(cfg['path_turn_w']), end_tol=float(cfg['path_end_tol']),
+             turn_check=bool(cfg['path_turn_check']), track_giveup=float(cfg['path_track_giveup']))
     if cfg.get('obstacle_stop'):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
                  avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
