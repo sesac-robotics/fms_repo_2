@@ -1,5 +1,5 @@
 """Persistent worker for ripeness and disease inspection."""
-import time,threading,json,cv2,traceback,queue
+import time,threading,json,cv2,traceback
 from pathlib import Path
 from types import SimpleNamespace
 from ultralytics import YOLO
@@ -9,7 +9,7 @@ from backend_adapter import TrtDisease
 from durable import Spool
 class Dispatcher:
  def __init__(self,out,gate,weights,quota=512*1024*1024,min_free=64*1024*1024,finish_timeout=30,models=None):
-  self.finish_timeout=finish_timeout;self.fatal=None;self.overload=[];self.timing={};self.preview_queue=queue.Queue(maxsize=8);self.preview_results={};self.preview_seen=set();self.preview_lock=threading.Lock()
+  self.finish_timeout=finish_timeout;self.fatal=None;self.overload=[];self.timing={}
   self.out=Path(out);self.gate=gate;self.done=False;self.stop=False;self.peak_queue=0;self.queue_full_events=0;self.errors=[];self.spool=Spool(self.out/'durable_spool',quota=quota,min_free=min_free);self.limit=self.spool.quota;self.spooled_bytes=0
   if models is None:
    self.t=CropClassifier(dict(weights=str(weights['t05']),model_id='T05_v1',kind='ripeness',device='cuda',imgsz=224,min_confidence=.6));self.t.model=YOLO(str(weights['t05_engine']),task='classify');self.d=TrtDisease(dict(resnet=str(weights['resnet']),model_id='disease_whole_fruit',kind='disease',device='cuda',min_confidence=.6,engine=str(weights['resnet_engine'])))
@@ -53,12 +53,6 @@ class Dispatcher:
   self.timing.setdefault('registration_ms',[]).append((time.monotonic()-started)*1000)
   with self.spool.lock:self.peak_queue=max(self.peak_queue,self.spool.db.execute("select count(*) from jobs where state='QUEUED'").fetchone()[0])
   self.spooled_bytes=sum(p.stat().st_size for p in (self.out/'durable_spool'/'items').glob('*') if p.is_file())
- def request_preview(self,uid,obs):
-  with self.preview_lock:
-   if uid in self.preview_seen:return
-   try:self.preview_queue.put_nowait((uid,obs))
-   except queue.Full:return
-   self.preview_seen.add(uid)
  def worker_guard(self):
   try:self.worker()
   except BaseException:self.fatal=traceback.format_exc()
@@ -72,15 +66,7 @@ class Dispatcher:
    j=self.spool.claim()
    if j is None:
     if self.stop:return
-    try:uid,obs=self.preview_queue.get_nowait()
-    except queue.Empty:time.sleep(.02);continue
-    try:
-     req=InspectionRequest('preview-'+uid,obs.source_id,obs.session_id,obs.frame_id,obs.image,track_id=obs.track_id,kind='ripeness');job=Job(req,SimpleNamespace(image=obs.image,object_id=uid),'preview',0)
-     a=self.use_gpu(lambda:self.t.infer_many([job])[0]);b=self.use_gpu(lambda:self.d.infer_many([job])[0])
-     with self.preview_lock:self.preview_results[uid]={'ripeness':a.attributes,'disease':b.attributes}
-    except Exception as exc:
-     with self.preview_lock:self.preview_results[uid]={'error':str(exc)}
-    finally:self.preview_queue.task_done()
+    time.sleep(.02)
     continue
    try:
     im=cv2.imread(j['image']);assert im is not None,'persisted crop unreadable';uid=j['object_uuid'];req=InspectionRequest(j['key'],j['source_id'],j['session_id'],j['frame'],im,track_id=j['track_id'],kind=j['inspection_type']);job=Job(req,SimpleNamespace(image=im,object_id=uid),'worker',0);model=self.t if j['inspection_type']=='ripeness' else self.d;result=self.use_gpu(lambda:model.infer_many([job])[0]);attrs=result.attributes

@@ -212,8 +212,8 @@ def monitor_read(session, reader, *args):
 
 
 @app.get("/strawberry/sessions/{session}/monitor")
-def strawberry_monitor(session: str):
-    return monitor_read(session, monitoring.monitor)
+def strawberry_monitor(session: str, view: Literal["video", "summary"] | None = None):
+    return monitor_read(session, monitoring.monitor, view)
 
 
 @app.get("/strawberry/sessions/{session}/objects/{object_uuid}")
@@ -230,7 +230,7 @@ def strawberry_crop(session: str, object_uuid: str, observation_id: str):
 @app.get("/strawberry/sessions/{session}/preview.mjpg")
 def strawberry_video(session: str):
     def stream(run):
-        if (monitoring.read_json(run / "preview.json").get("preview_overlay") != "tracking"
+        if (monitoring.read_json(run / "preview.json").get("preview_overlay") not in monitoring.PREVIEW_OVERLAYS
                 or not monitoring.file_version(run / "preview.jpg")):
             raise FileNotFoundError("preview.jpg")
         return StreamingResponse(monitoring.preview_stream(run), media_type="multipart/x-mixed-replace; boundary=frame",

@@ -54,40 +54,15 @@
     <div class="panel mrep"><h3>최근 순찰 보고서</h3><div id="mrep"></div></div>
     <div class="panel mcam" id="mcam" hidden><h3 id="mcamt">로봇 카메라</h3><div class="cam" id="mcamv"></div></div>
   </div>
-  <section class="panel strawberry-monitor" id="strawberry-monitor" hidden aria-labelledby="strawberry-title">
-    <div class="strawberry-header">
-      <div><h3 id="strawberry-title">딸기 검사 모니터링</h3><p id="strawberry-context"></p></div>
-      <label id="strawberry-picker" hidden>검사 세션 <select id="strawberry-session"></select></label>
-    </div>
-    <p class="muted" id="strawberry-status" role="status"></p>
-    <div class="strawberry-grid" id="strawberry-data" hidden>
-      <div>
-        <h4>전체 카메라 검사 화면</h4>
-        <div class="strawberry-video">
-          <img id="strawberry-video" alt="딸기 검출 상자와 추적 번호가 표시된 전체 카메라 영상" hidden>
-          <p id="strawberry-video-message"></p>
-        </div>
-        <p id="strawberry-tracking" class="muted"></p>
-        <h4>최근 검사 대상</h4>
-        <div class="strawberry-crops" id="strawberry-crops"></div>
-      </div>
-      <div>
-        <h4>검사 결과 확정</h4>
-        <strong class="strawberry-total num" id="strawberry-total"></strong>
-        <p class="muted" id="strawberry-summary-state"></p>
-        <div id="strawberry-summary"></div>
-        <button class="btn sm" type="button" id="strawberry-results">객체별 결과 보기</button>
-      </div>
-    </div>
-    <dialog class="strawberry-dialog" id="strawberry-detail" aria-labelledby="strawberry-detail-title">
-      <div class="strawberry-header">
-        <h3 id="strawberry-detail-title">객체별 검사 결과</h3>
-        <form method="dialog"><button class="btn sm">닫기</button></form>
-      </div>
-      <div id="strawberry-detail-body"></div>
-    </dialog>
-  </section>
 </div></section>
+
+<dialog class="strawberry-dialog" id="strawberry-detail" aria-labelledby="strawberry-detail-title">
+  <div class="strawberry-header">
+    <h3 id="strawberry-detail-title">객체별 검사 결과</h3>
+    <form method="dialog"><button class="btn sm">닫기</button></form>
+  </div>
+  <div id="strawberry-detail-body"></div>
+</dialog>
 
 <!-- 로그 -->
 <section class="view" data-view="log" hidden>

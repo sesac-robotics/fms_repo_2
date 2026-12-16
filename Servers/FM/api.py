@@ -124,11 +124,11 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
         try: return strawberry.results(session,limit,offset)
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
 
-    def strawberry_read(path, *, media=False):
+    def strawberry_read(path, *, media=False, params=None):
         if strawberry is None:
             raise HTTPException(503, "딸기 AI 서버 주소가 설정되지 않았습니다")
         try:
-            return strawberry.open_media(path) if media else strawberry.read(path)
+            return strawberry.open_media(path) if media else strawberry.read(path, params=params)
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
             if status == 404:
@@ -148,8 +148,8 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
         return strawberry_read("/health")
 
     @app.get("/strawberry/sessions/{session}/monitor")
-    def strawberry_monitor(session: SessionKey):
-        return strawberry_read(f"/strawberry/sessions/{session}/monitor")
+    def strawberry_monitor(session: SessionKey, view: Literal["video", "summary"] | None = None):
+        return strawberry_read(f"/strawberry/sessions/{session}/monitor", params={"view": view} if view else None)
 
     @app.get("/strawberry/sessions/{session}/objects/{object_uuid}")
     def strawberry_object(session: SessionKey, object_uuid: ObservationKey):

@@ -21,6 +21,7 @@ KINDS = {
 }
 RECENT_LIMIT = 8
 PREVIEW_TIMEOUT = 4
+PREVIEW_OVERLAYS = ("tracking", "boxes")
 
 
 def session_path(root, session):
@@ -167,25 +168,31 @@ def file_version(path):
         return None
 
 
-def monitor(run):
-    status_before = read_json(run / "session_status.json")
-    objects = recent_objects(run)
+def video_status(run, status):
+    preview = read_json(run / "preview.json")
+    overlay = preview.get("preview_overlay")
+    version = file_version(run / "preview.jpg") if overlay in PREVIEW_OVERLAYS else None
+    live = status.get("status") == "RUNNING" and version is not None and time.time_ns() - version < PREVIEW_TIMEOUT * 10**9
+    return {"available": version is not None, "live": live, "overlay": overlay}, preview
+
+
+def monitor(run, view=None):
+    status = read_json(run / "session_status.json")
+    session = {"session": run.name, "status": "UNKNOWN", **status}
+    if view == "video":
+        video, _ = video_status(run, status)
+        return {"session": session, "video": video}
+
+    objects = recent_objects(run) if view != "summary" else []
     with snapshot(run) as (db, tables):
         summary = aggregate(db if "final_results" in tables else None)
         object_states(db, tables, objects)
-    status_after = read_json(run / "session_status.json")
-    # A transition during this read will be picked up with its matching summary on the next request.
-    status = status_after if status_after == status_before else status_before
-    preview = read_json(run / "preview.json")
-    version = file_version(run / "preview.jpg") if preview.get("preview_overlay") == "tracking" else None
-    running = status.get("status") == "RUNNING"
-    live = running and version is not None and time.time_ns() - version < PREVIEW_TIMEOUT * 10**9
-    return {
-        "session": {"session": run.name, "status": "UNKNOWN", **status},
-        "video": {"available": version is not None, "live": live},
-        "tracking_count": sum(obj.get("tracking") == "active" for obj in preview.get("objects", [])) if live else None,
-        "recent": objects, "summary": summary,
-    }
+    if view == "summary":
+        return {"session": session, "summary": summary}
+    video, preview = video_status(run, status)
+    return {"session": session, "video": video, "recent": objects, "summary": summary,
+            "tracking_count": sum(obj.get("tracking") == "active" for obj in preview.get("objects", []))
+            if video["live"] else None}
 
 
 def object_observations(run, uid):

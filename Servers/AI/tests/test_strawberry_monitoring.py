@@ -62,6 +62,8 @@ def test_monitor_uses_existing_wal_snapshot_and_object_identity(tmp_path, monkey
         url = "/strawberry/sessions/run_12ab"
         first = client.get(url + "/monitor").json()
         assert client.get(url + "/monitor").json() == first
+        assert client.get(url + "/monitor?view=summary").json() == {
+            key: first[key] for key in ("session", "summary")}
         assert {x["object_uuid"]: x["progress"] for x in first["recent"]} == {
             uid_ok: "completed", uid_running: "running", uid_queued: "queued", uid_checking: "checking"}
         assert first["summary"]["finalized_count"] == 3
@@ -91,10 +93,14 @@ def test_empty_session_and_archived_video(tmp_path, monkeypatch):
     url = "/strawberry/sessions/run_aa/preview.mjpg"
     (root / "preview.jpg").write_bytes(b"jpeg")
     (root / "preview.json").write_text('{"objects":[]}')
-    (root / "session_status.json").write_text('{"status":"COMPLETED"}')
     with closing(TestClient(app)) as client:
         assert client.get(url).status_code == 404
-        (root / "preview.json").write_text('{"objects":[],"preview_overlay":"tracking"}')
+        (root / "preview.json").write_text('{"objects":[],"preview_overlay":"boxes"}')
+        (root / "session_status.json").write_text('{"status":"RUNNING"}')
+        data = client.get("/strawberry/sessions/run_aa/monitor?view=video").json()
+        assert set(data) == {"session", "video"}
+        assert data["video"] == {"available": True, "live": True, "overlay": "boxes"}
+        (root / "session_status.json").write_text('{"status":"COMPLETED"}')
         video = client.get(url)
         assert video.headers["Content-Type"] == "multipart/x-mixed-replace; boundary=frame"
         assert b"\r\n\r\njpeg\r\n--frame--" in video.content
@@ -136,3 +142,4 @@ def test_web_and_fm_forward_distinct_crop_ids_with_admin_auth(tmp_path, monkeypa
             assert response.headers["Cache-Control"].startswith("private")
             assert web.get(url.replace(PRIMARY, BACKUP)).status_code == 404
             assert web.get("/api/strawberry/sessions/run_bb/monitor").json()["summary"]["finalized_count"] == 0
+            assert set(web.get("/api/strawberry/sessions/run_bb/monitor?view=video").json()) == {"session", "video"}

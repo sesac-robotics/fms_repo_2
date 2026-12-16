@@ -139,14 +139,10 @@ def main():
                     stamp,image,meta=frame;last=fid;processed_ids.append(fid-1 if meta else fid);processing_times.append(time.monotonic());gate.next_deadline=time.monotonic()+period
                     result=pipeline.process(FramePacket('camera',sid,fid,stamp,image,robot_id=str(config['robot_id']),metadata=meta),media_timestamp=stamp);frames+=1
                     if result:
-                        for obj in result['objects']:
-                            obs=pipeline.pool.for_object(obj['object_id'])
-                            if obs:disp.request_preview(obj['object_id'],max(obs,key=lambda x:x.quality['score']))
-                        with disp.preview_lock: previews=dict(disp.preview_results)
                         with disp.spool.lock:
                             jobs=dict(disp.spool.db.execute('SELECT state,count(*) FROM jobs GROUP BY state').fetchall())
                             finalized=disp.spool.db.execute('SELECT count(*) FROM final_results').fetchone()[0]
-                        row={'session_id':sid,'frame_id':fid,'objects':result['objects'],'previews':previews,'jobs':jobs,'finalized_count':finalized,'frame_metadata':meta,'preview_overlay':'tracking'}
+                        row={'session_id':sid,'frame_id':fid,'objects':result['objects'],'previews':{},'jobs':jobs,'finalized_count':finalized,'frame_metadata':meta,'preview_overlay':'boxes'}
                         encoded=json.dumps(row,ensure_ascii=False,default=str).encode()
                         atomic_write(out/'preview.json',encoded)
                         with (out/'frames_ai.jsonl').open('ab') as journal:journal.write(encoded+b'\n')
@@ -155,7 +151,6 @@ def main():
                             if obj.get('tracking') != 'active':
                                 continue
                             x1,y1,x2,y2=map(int,obj['bbox']);cv2.rectangle(view,(x1,y1),(x2,y2),(0,255,0),1)
-                            cv2.putText(view,str(obj['track_id']),(x1,max(18,y1)),cv2.FONT_HERSHEY_SIMPLEX,.4,(255,255,255),1,cv2.LINE_AA)
                         ok,jpeg=cv2.imencode('.jpg',view)
                         if ok:atomic_write(out/'preview.jpg',jpeg.tobytes())
                     stop.wait(max(0,gate.next_deadline-time.monotonic()))

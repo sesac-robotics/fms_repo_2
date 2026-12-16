@@ -42,7 +42,7 @@
     UI.$$("[data-view]").forEach(function (v) { v.hidden = v.dataset.view !== t; });
     if (t === "log") loadLogs(true);
     if (t === "farm") loadLatestReport();
-    else { monCam(null); StrawberryMonitor.show(null); }
+    else { monTid = null; StrawberryMonitor.watch(null, null, monCam); }
     if (t === "acct") loadUsers();
     if (t === "acct" && API.mode === "mock" && /newuser/.test(location.search))     // 캡처용
       API.post("/users", { nick_name: "박온실", birth: "010923" }).then(function () { loadUsers(); });
@@ -333,28 +333,37 @@
   }
 
   // ---------- 모니터링: 가장 최근에 끝난 순찰의 보고서 ----------
-  var monTid = null;
+  var monTid = null, reportVersion = 0;
   setInterval(function () { if (tab === "farm") loadLatestReport(); }, 3000);   // 진행 중인 순찰은 3초마다 새로
   var mcam = null;                                                        // 모니터링: 순찰 중인 로봇 카메라 {rid, cam}
-  function monCam(rid) {                                                  // rid 로봇 카메라를 보고서 옆에 (null 이면 끔)
-    if (mcam && mcam.rid === rid) return;
+  function monCam(rid, url) {                                             // 같은 자리에서 일반 카메라 또는 딸기 검사 영상
+    if (mcam && mcam.rid === rid && mcam.url === url) return;
     if (mcam) { mcam.cam.stop(); mcam = null; }
     $("#mcam").hidden = !rid; $("#mright").classList.toggle("live", !!rid);
     if (!rid) return;
     var cfgR = UI.cfg().robots.find(function (r) { return r.id === rid; }), name = cfgR ? cfgR.name : "로봇 " + rid;
     $("#mcamt").textContent = name + " 카메라";
-    mcam = { rid: rid, cam: UI.camera($("#mcamv"), "robot", rid, name) };
+    if (!url) {
+      mcam = { rid: rid, url: url, cam: UI.camera($("#mcamv"), "robot", rid, name) };
+      return;
+    }
+    var img = h("img", { alt: name + " 딸기 검출 영상" });
+    mcam = { rid: rid, url: url, cam: { stop: function () { img.removeAttribute("src"); img.remove(); } } };
+    img.addEventListener("error", function () {
+      if (mcam && mcam.url === url && img.isConnected) monCam(rid, null);
+    });
+    $("#mcamv").appendChild(img);
+    img.src = url;
   }
   function loadLatestReport() {
     var run = S && S.tasks.find(function (t) { return t.type === "patrol" && (t.status === "ASSIGNED" || t.status === "IN_PROGRESS"); });
-    monCam(run && run.robot_id ? run.robot_id : null);                    // 순찰 중이면 그 로봇 카메라를 같이
-    if (run) { StrawberryMonitor.show(run.id); monTid = null; openReport(run.id, $("#mrep"), true); return; }
+    StrawberryMonitor.watch(run ? run.id : null, run && run.robot_id ? run.robot_id : null, monCam);
+    if (run) { monTid = null; openReport(run.id, $("#mrep"), true); return; }
     API.get("/api/logs?event_type=" + encodeURIComponent("순찰 완료")).then(function (r) {
       if (tab !== "farm" || S.tasks.some(function (t) {
         return t.type === "patrol" && (t.status === "ASSIGNED" || t.status === "IN_PROGRESS");
       })) return;
       var last = r.logs.find(function (l) { return l.task_id; });
-      StrawberryMonitor.show(last ? last.task_id : null);
       if (!last) { monTid = null; $("#mrep").replaceChildren(h("div", { class: "empty" }, "아직 끝난 순찰이 없습니다")); return; }
       if (last.task_id === monTid) return;
       monTid = last.task_id;
@@ -376,14 +385,21 @@
     return c.fruits + "개" + (p.length ? " (" + p.join(" · ") + ")" : "");
   }
   function openReport(tid, into, live) {                                    // into 가 있으면 그 칸에 (모니터링), 없으면 팝업
+    var version = into ? ++reportVersion : null;
     return taskLogs(tid).then(function (logs) {
+      if (into && (tab !== "farm" || version !== reportVersion)) return;
       logs = logs.slice().reverse();                                   // 오래된 것부터
-      var found = logs.filter(function (l) { return l.event_type === "이상 감지"; });
       var checked = logs.filter(function (l) { return l.event_type === "점검 완료"; }).length;
       var done = logs.find(function (l) { return l.event_type === "순찰 완료"; });
-      var t0 = logs.length ? logs[0].logged_at : "", t1 = done ? done.logged_at : "";
       var runT = S.tasks.find(function (x) { return x.id === tid; });
-      var counts = (done && done.detail && done.detail.counts) || (runT && runT.counts) || null;
+      var finalReport = !live && (done || runT && runT.status === "COMPLETED");
+      var found = logs.filter(function (l) {
+        return l.event_type === "이상 감지" && (finalReport || !l.detail || l.detail.target !== "crop");
+      });
+      var t0 = logs.length ? logs[0].logged_at : "", t1 = done ? done.logged_at : "";
+      var counts = finalReport && ((done && done.detail && done.detail.counts) || (runT && runT.counts));
+      var strawberry = finalReport ? h("section", { class: "strawberry-final" },
+        counts ? h("div", { class: "rfruit" }, [h("small", null, "딸기 (AI)"), h("b", null, fruitText(counts))]) : null) : null;
       var hm = function (s) { return s ? s.slice(11, 16) : "—"; };
       var anom = function (d) { d = d || {}; return d.disease || KIND[d.kind] || d.kind || "이상"; };              // AI 가 준 병 이름이 먼저
       var part = function (d) { return d && d.on_fruit === true ? "딸기" : d && d.on_fruit === false ? "잎 · 기타" : d && d.target === "facility" ? "시설물" : "—"; };
@@ -392,7 +408,7 @@
       var rep = h("div", { class: "report" }, [
         h("div", { class: "rtop" }, [h("h2", null, "순찰 보고서 #" + tid + (live ? " (진행 중)" : "")), h("span", { class: "sp" }),
           h("button", { class: "btn sm", onclick: function () { saveCsv(); } }, "엑셀 저장"),
-          into ? h("button", { class: "btn sm", onclick: function () { openReport(tid); } }, "크게 보기 · 인쇄")
+          into ? h("button", { class: "btn sm", onclick: function () { openReport(tid, null, live); } }, "크게 보기 · 인쇄")
                : h("button", { class: "btn sm", onclick: function () { document.body.classList.add("printing"); window.print(); document.body.classList.remove("printing"); } }, "인쇄 · PDF"),
           into ? null : h("button", { class: "btn sm", onclick: function () { bg.remove(); } }, "닫기")]),
         h("div", { class: "rsum" }, [
@@ -401,7 +417,7 @@
           h("div", null, [h("small", null, "점검 포인트"), h("b", null, checked + "곳")]),
           h("div", { class: found.length ? "bad" : "" }, [h("small", null, "이상"), h("b", null, found.length + "건")])
         ]),
-        h("div", { class: "rfruit" }, [h("small", null, "딸기 (AI)"), h("b", null, fruitText(counts))]),
+        strawberry,
         found.length ? h("div", { class: "rkinds" }, Object.keys(count).map(function (k) { return h("span", { class: "chip" }, k + " " + count[k]); })) : null,
         h("div", { class: "rbody" }, [box,
           found.length ? table(found.map(function (l, i) {
@@ -424,6 +440,7 @@
         document.body.appendChild(a); a.click(); a.remove();
       }
       if (into) into.replaceChildren(rep); else document.body.appendChild(bg);
+      if (strawberry) StrawberryMonitor.report(tid, strawberry);
       var rm = UI.Map(box, { showPatrol: true, labels: false });
       rm.mark(found.map(function (l) { return { location_id: l.point_code }; }));
     }).catch(function (e) { UI.toast(e.message, "bad"); });
