@@ -122,6 +122,13 @@ vision_edges: []
 #       - {type: align, name: F3 정렬, yaw: 180, tol: 3}
 #       - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
 
+# 주행 방식 (12-16, PLAN_followpath_2026-12-16.md). nav = Nav2 NavigateToPose/ThroughPoses (예전)
+#   path = FM 노드들을 이은 경로(모퉁이 호, 지도로 반지름 고름)를 Nav2 FollowPath 로 — won5 041 실주행 방식.
+#          첫 방향이 path_turn_deg 넘게 다르면 먼저 제자리 회전. 실물 미시험 → 처음엔 한 대만 path 로
+drive_mode: nav
+# path_turn_deg: 30.0
+# path_turn_w: 0.2
+
 # 라이다 정지 · 비켜 가기 (12-16, won5 026 scan_monitor + aisle_drive). 실물 미시험 → 처음엔 obstacle_stop 만 켜서 확인
 #   obstacle_stop: FM 이동 Nav2 구간마다 경로 앞 25cm(몸 폭 +2cm)에 지도(map)에 없는 라이다 점 → Nav2 취소하고 섬, 0.8초 비면 다시 감
 #   obstacle_avoid: obstacle_wait 초 지나도 막혀 있으면 비전으로 비켜 가기 → DONE 이면 Nav2 다시

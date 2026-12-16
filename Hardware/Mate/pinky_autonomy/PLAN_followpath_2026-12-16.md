@@ -106,3 +106,12 @@
 - 2026-12-16: 사용자 결정으로 작업 브랜치를 `feat/vision_avoid`(`018bbdc`)로 바꿨다. 이 브랜치는 jiu 브랜치에서 추종 부분을 뺀 것이다(`move_core` −171줄 · `move_node` −135줄). `CHANGES_2026-12-16.md`를 읽고 3절 · R6에 반영했다. 구현 전 6절 확인 대기.
 - 2026-12-16: 작업 브랜치 `feat/orchestrator-followpath`를 만들고 이 문서를 넣었다. 시작 전 PC 시험 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py` 모두 통과. 구현과 함께 올린다.
 - 2026-12-16: 6절 결정. 장애물 알림 = MoveStatus message 글자, MOVE = 2노드 + 모퉁이에서 안 끊기, Nav2 = 팀 설정 파일.
+- 2026-12-16: 2단계(R2 · R1) 구현. 실물 미시험.
+  - `operator/path_plan.py`: 041 관제의 `footprint` · `arc_fit` · `graph_path.dense_path`를 한 파일로 옮김. 같은 지도에서 모퉁이 반지름이 041과 같음(R4 4cm, R6 30cm, MB 26cm). 지도 읽기 0.06초.
+  - `orch_core.PathSeg`(kind `path`): 지금 자리 → 남은 노드로 경로를 만들어 FollowPath로 보냄. 첫 방향이 30° 넘게 다르면 지도에서 돌 자리를 확인하고 먼저 제자리 회전(R3 일부). 경로 끝을 3cm 넘게 지나고 14cm 안이면 도착(R5 일부). 라이다 정지 · 비켜 가기는 NavSeg 것을 그대로 쓰고, 다시 갈 때는 지금 자리에서 경로를 새로 만듦(R6 일부). 경유 노드 PASSED는 보낸 경로에서 그 노드와 가장 가까운 점(모퉁이면 호 가운데)을 지날 때.
+  - `RosIO.path_ready` · `path_send`(FollowPath 액션, controller `FollowPath`, goal checker `general_goal_checker`, 보낸 경로를 `/<ns>/orch/path`로도 냄). `MoveIO.path_send`는 목표 번호로 선점 처리. `obstacle_watch(goal, path=)`: path 구간은 감시 경로를 Nav2 `/plan` 대신 보낸 경로로.
+  - `move_core`: `drive_mode`(기본 `nav`, 오타면 설정 읽을 때 에러) · `path_*` 설정. `path` 모드면 MOVE · DOCK_IN 접근 노드 · 충전 칸 CA 노드를 path로 만들고 이어진 것을 한 경로로 묶음(`merge_path`). 주행 중 다음 MOVE는 멈추지 않고 새 경로로 이어감(`keep_nav`).
+  - `move_config.yaml`에 `drive_mode: nav` 추가(바꾸지 않음). `sync.sh`에 `path_plan` 추가, `package.xml`에 `python3-scipy`(mate2 · mate4 모두 scipy 1.11.4 있음 확인).
+  - 시험 `operator/path_test.py`(가짜 로봇 FollowPath) 추가, 기존 `move_test.py` · `orch_test.py` · `orch_obstacle_test.py`와 함께 모두 통과.
+  - 남은 것: `nav2_basket.yaml`의 FollowPath는 아직 `allow_reversing: true`. 4단계(R8 후진 호)에서 FollowPathReverse와 함께 고친다. turn_check(R4) · C1 앞으로 나오기(R7) · OPENBLAS(R9) · FMS(F1–F5)는 아직.
+

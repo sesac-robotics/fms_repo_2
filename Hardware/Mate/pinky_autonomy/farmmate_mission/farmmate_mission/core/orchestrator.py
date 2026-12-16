@@ -40,7 +40,7 @@ import rclpy
 import rclpy.time
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import FollowPath, NavigateToPose
 from nav2_msgs.srv import ClearEntireCostmap
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
@@ -48,6 +48,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from std_msgs.msg import Bool, String
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from nav_msgs.msg import Path as NavPath
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
@@ -77,6 +78,9 @@ class RosIO(Node):
         else:
             self.tf_listener = TransformListener(self.tf_buf, self)
         self.nav = ActionClient(self, NavigateToPose, f'{pre}/navigate_to_pose' if ns else 'navigate_to_pose')
+        # 12-16: path 구간 — controller_server 의 FollowPath 를 직접 (그래프 경로, bt_navigator 안 거침)
+        self.fp = ActionClient(self, FollowPath, f'{pre}/follow_path' if ns else 'follow_path')
+        self.path_pub = self.create_publisher(NavPath, f'{pre}/orch/path', 1)     # RViz 확인용 (보낸 경로)
         self.goal_handle = None
         self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
@@ -146,6 +150,32 @@ class RosIO(Node):
         with self.lock:
             self.nav_state, self.goal_handle = 'PENDING', None
         self.nav.send_goal_async(g).add_done_callback(self._on_goal)
+
+    def path_ready(self):
+        return self.fp.server_is_ready()
+
+    def _path_goal(self, poses, controller):
+        from geometry_msgs.msg import PoseStamped
+        g = FollowPath.Goal()
+        g.path.header.frame_id = self.map_frame
+        g.path.header.stamp = self.get_clock().now().to_msg()
+        for x, y, yaw in poses:
+            ps = PoseStamped()
+            ps.header = g.path.header
+            ps.pose.position.x, ps.pose.position.y = float(x), float(y)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+            g.path.poses.append(ps)
+        g.controller_id = controller
+        g.goal_checker_id = 'general_goal_checker'
+        self.path_pub.publish(g.path)
+        return g
+
+    def path_send(self, poses, controller='FollowPath'):
+        """poses = [(x, y, yaw_rad), …] 2cm 경로. 결과 · 취소는 nav_result / nav_cancel"""
+        g = self._path_goal(poses, controller)
+        with self.lock:
+            self.nav_state, self.goal_handle = 'PENDING', None
+        self.fp.send_goal_async(g).add_done_callback(self._on_goal)
 
     def _on_goal(self, fut):
         gh = fut.result()
@@ -262,7 +292,7 @@ class RosIO(Node):
                                   sensor_offset_xy_yaw=self.mon_sensor)
 
     def _on_mon_plan(self, msg):
-        if not self.mon_watch or len(msg.poses) < 2:
+        if not self.mon_watch or getattr(self, 'mon_fixed', False) or len(msg.poses) < 2:
             return
         poses = []
         for ps in msg.poses:
@@ -281,13 +311,19 @@ class RosIO(Node):
                 self.mon.update_pose(PoseSample(self.get_clock().now().nanoseconds, (pose[0], pose[1]), pose[2]))
         return pose
 
-    def obstacle_watch(self, goal):
+    def obstacle_watch(self, goal, path=None):
+        """path (12-16, path 구간) = [(x, y, yaw)] 감시할 경로 — 주면 Nav2 /plan 대신 이것만 (FollowPath 는 /plan 이 안 나옴)"""
         if not hasattr(self, 'mon'):
             raise RuntimeError('obstacle: true 구간인데 setup_obstacle() 을 안 함 (--obstacle-map / move_config obstacle_stop)')
         with self.lock:
             self.mon.clear_tracking()
             self.mon_watch, self.mon_goal, self.mon_plan_t = goal is not None, goal, None
-        if goal is not None:
+            self.mon_fixed = bool(path) and goal is not None
+        if self.mon_fixed:
+            with self.lock:
+                self.mon.track_path(list(path))
+            self._mon_pose()
+        elif goal is not None:
             pose = self.pose()
             if pose is not None:   # Nav2 경로(/plan)가 오기 전까지는 지금 자리 → 목표 직선
                 n = max(2, int(math.hypot(goal[0] - pose[0], goal[1] - pose[1]) / 0.02) + 1)

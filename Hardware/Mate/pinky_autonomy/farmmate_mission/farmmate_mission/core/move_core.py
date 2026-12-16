@@ -74,6 +74,12 @@ DEFAULT_CFG = dict(
     charger_fwd_max_lat=0.08,     # 줄 따라 앞으로 시작 때 허용 옆 거리 (m). 앞으로 빼서 돌면 옆으로 몇 cm 밀림 → 앞으로 가며 바로잡음
     charger_turn_default=10.0,    # CA2~CA4 는 오른쪽 벽까지 10cm → ±10° 까지만 회전 여유 1cm 넘음 (지도 계산)
     charger_out_max=0.30,         # DOCK_OUT 충전 칸 → 접근 노드 최대 거리 (C4 → CA4 18.6cm)
+    drive_mode='nav',             # 12-16: nav = Nav2 NavigateToPose/ThroughPoses (예전) / path = 그래프 노드를 이은 경로(모퉁이 호)를
+                                  #   FollowPath 로 (won5 041 실주행 방식, path_plan.py). map 이 있어야 모퉁이 반지름 · 몸 검사를 함
+    path_arc_fit=True,            # path: 모퉁이마다 지도로 반지름 고르기 (false = 18cm 호)
+    path_turn_deg=30.0,           # path: 첫 방향이 이보다 크게 다르면 먼저 제자리 회전 (지도에서 돌 자리가 될 때만)
+    path_turn_w=0.2,              # path: 그 회전 속도 (rad/s)
+    path_end_tol=0.14,            # path: 경로 끝을 살짝 지나 이 거리 안이면 도착
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
                                   #   → 접근 노드까지 Nav2 (지금 방향 그대로, 10cm 안이면 생략). false = 예전 (짧게 직진 → Nav2)
@@ -151,6 +157,8 @@ def load_config(path):
     cfg['map_path'] = None
     if cfg.get('map'):
         cfg['map_path'] = os.path.join(os.path.dirname(os.path.abspath(path)), os.path.expanduser(str(cfg['map'])))
+    if cfg.get('drive_mode') not in ('nav', 'path'):
+        raise ValueError(f"drive_mode {cfg.get('drive_mode')!r}: nav 또는 path")
     if cfg.get('obstacle_stop') and not cfg['map_path']:
         raise ValueError('obstacle_stop: true 는 map (지도 yaml) 이 필요')
     fx = cfg.get('obstacle_fixtures')
@@ -245,6 +253,38 @@ def _nav(name, x, y, yaw_rad, cfg, clear):
     return d
 
 
+def _drive(name, x, y, yaw_rad, cfg, clear):
+    """FM 노드까지 가는 구간: drive_mode path 면 path, 아니면 nav"""
+    if cfg.get('drive_mode') != 'path':
+        return _nav(name, x, y, yaw_rad, cfg, clear)
+    d = dict(type='path', name=name, x=round(x, 4), y=round(y, 4), timeout=cfg['nav_timeout'], clear_costmaps=clear,
+             map=cfg.get('map_path'), arc_fit=bool(cfg['path_arc_fit']), turn_deg=float(cfg['path_turn_deg']),
+             turn_w=float(cfg['path_turn_w']), end_tol=float(cfg['path_end_tol']))
+    if cfg.get('obstacle_stop'):
+        d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
+                 avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
+                 avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])
+    return d
+
+
+def merge_path(raw, marks):
+    """이어진 path 구간 중 앞 것(PASSED 노드)을 다음 path 의 via 로 합침 → 한 FollowPath 경로로 모퉁이를 서지 않고 돎"""
+    out, om = [], []
+    for spec, mark in zip(raw, marks):
+        prev = out[-1] if out else None
+        pm = om[-1] if om else None
+        if (prev is not None and spec.get('type') == 'path' and prev.get('type') == 'path'
+                and pm is not None and pm[0] == PASSED):
+            via = list(prev.get('via') or []) + [dict(name=pm[1], x=prev['x'], y=prev['y'])]
+            spec = dict(spec, via=via, clear_costmaps=bool(prev['clear_costmaps']),
+                        timeout=float(prev['timeout']) + float(spec['timeout']))
+            out[-1], om[-1] = spec, mark
+            continue
+        out.append(spec)
+        om.append(mark)
+    return out, om
+
+
 def merge_through(raw, marks):
     """이어진 FM 노드 nav (through) 중 앞 것(PASSED 노드)을 다음 nav 의 via(경유 지점) 로 합침 (12-11).
     합친 nav 의 보고 표시는 마지막 노드 것. 경유 노드 PASSED 는 MoveRunner 가 Nav2 피드백으로 보냄"""
@@ -300,7 +340,9 @@ def plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
     """MoveCommand → (구간 목록(raw), 보고 표시). 보고 표시[i] = 그 구간이 DONE 일 때 보낼 (state, node, message) 또는 None.
     nav_through 면 이어진 경유 노드 nav 를 묶음 (merge_through). came_from = DOCK_OUT 칸에 들어올 때 접근 노드 앞 노드"""
     raw, marks = _plan(cmd, cfg, bays, last_node, came_from, flip)
-    if cfg.get('nav_through'):
+    if cfg.get('drive_mode') == 'path':
+        raw, marks = merge_path(raw, marks)
+    elif cfg.get('nav_through'):
         raw, marks = merge_through(raw, marks)
     return raw, marks
 
@@ -332,8 +374,8 @@ def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
                 segs.append(_nav(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=True))
             add(segs, final)
             return segs[-1]['type']
-        add([_nav(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=last_kind not in (None, 'nav'))], final)
-        return 'nav'
+        add([_drive(node, cmd.x[i], cmd.y[i], cmd.yaw[i], cfg, clear=last_kind not in (None, 'nav', 'path'))], final)
+        return raw[-1]['type']
 
     if cmd.type == MOVE:
         prev, kind = last_node, None
@@ -361,7 +403,7 @@ def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
         for i, node in enumerate(approach):
             kind = go(i, prev, kind, (PASSED, node, ''))
             prev = node
-        add([_nav(ca, ca_xy[0], ca_xy[1], out, cfg, clear=kind not in (None, 'nav'))], (PASSED, ca, ''))
+        add([_drive(ca, ca_xy[0], ca_xy[1], out, cfg, clear=kind not in (None, 'nav', 'path'))], (PASSED, ca, ''))
         outd = round(math.degrees(out), 2)
         al = dict(type='align', name=f'{slot} 앞 정렬', yaw=outd, tol=3,
                   max_turn=float(cfg['charger_turn'].get(slot, cfg['charger_turn_default'])))
@@ -526,8 +568,9 @@ class MoveRunner:
         cur = self.mission.cur if self.mission else None
         # 앞 명령이 Nav2 주행 중이고 새 명령 첫 구간도 nav 면 취소 없이 새 목표 (비전 등이면 먼저 멈춤: Nav2 와 동시에 안 돌게)
         # NavigateToPose ↔ NavigateThroughPoses 는 다른 액션이라 선점 안 됨 (bt_navigator 가 거절) → 같은 종류일 때만
-        keep_nav = (cmd.type == MOVE and err is None and segs and segs[0].kind == 'nav'
-                    and cur is not None and cur.kind == 'nav' and cur.phase == 'driving'
+        # path (FollowPath) 는 같은 액션이라 새 경로가 앞 경로를 이어받음 (지금 자리에서 다시 만듦)
+        keep_nav = (cmd.type == MOVE and err is None and segs and segs[0].kind in ('nav', 'path')
+                    and cur is not None and cur.kind == segs[0].kind and cur.phase == 'driving'
                     and bool(segs[0].p.get('through')) == bool(cur.p.get('through')))
         if self.mission is not None:
             if keep_nav:
@@ -579,7 +622,7 @@ class MoveRunner:
             if result == core.DONE and kind == 'dock' and self.cmd.type == DOCK_IN:
                 self.bay_block.pop(self.cmd.slot_id or self.cmd.nodes[-1], None)
         cur = self.mission.cur
-        if cur is not None and cur.kind == 'nav':
+        if cur is not None and cur.kind in ('nav', 'path'):
             self._via(cur, getattr(cur, 'passed', 0))
         if r != core.RUNNING:
             self.history.append((self.cmd.cmd_no, r))
@@ -600,7 +643,7 @@ class MoveRunner:
 
     def _via(self, seg, upto):
         """through nav 의 경유 노드 PASSED (upto 개까지, None = 전부)"""
-        via = seg.p.get('via') if seg.kind == 'nav' else None
+        via = seg.p.get('via') if seg.kind in ('nav', 'path') else None
         if not via:
             return
         n0 = self.via_sent.get(seg.idx, 0)

@@ -20,6 +20,7 @@
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>python3-pil</exec_depend>  <!-- 12-16 라이다 정지 감시 지도 읽기 (rpp_replay) -->
+  <exec_depend>python3-scipy</exec_depend>  <!-- 12-16 path 구간 모퉁이 반지름: 지도 벽까지 거리 (path_plan) -->
   <!-- cv2: 로봇은 ~/.local 의 opencv-python 4.10 을 씀 (dock.py 가 import 만, remote 모드에선 창 없음) -->
   <export><build_type>ament_python</build_type></export>
 </package>

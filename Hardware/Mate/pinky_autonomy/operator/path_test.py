@@ -1,0 +1,256 @@
+#!/usr/bin/env python3
+"""
+drive_mode: path (그래프 경로 → FollowPath) 시험 — ROS 없이 가짜 로봇으로 (python3 path_test.py) (12-16)
+
+가짜 로봇: FollowPath 경로를 받으면 0.15 m/s 로 경로 점을 따라감 (방향 = 경로 방향), 끝에서 0.3초 뒤 SUCCEEDED.
+          새 경로는 앞 경로를 바로 대신함 (같은 액션 선점). 경로가 없을 때는 /cmd_vel (제자리 회전 등)
+          라이다 감시: obstacle=(x, y, 사라지는 시각) 이 감시 경로 앞 25cm 안이면 '진행 경로의 장애물 감지'
+지도 · 그래프: 실제 move_config.yaml (map_farm_1cm, robot_graph_mate2)
+"""
+import math
+import os
+import sys
+
+import move_core as mc
+import orch_core as core
+import path_plan as pp
+
+DT = 0.1
+V = 0.15
+HERE = os.path.dirname(os.path.abspath(__file__))
+REASON = '진행 경로의 장애물 감지'
+fails = 0
+
+
+def expect(name, cond, info=''):
+    global fails
+    print(('  OK   ' if cond else '  FAIL ') + name + (f'  {info}' if info else ''))
+    if not cond:
+        fails += 1
+
+
+class FakeIO:
+    def __init__(self, x, y, yawd, obstacle=None):
+        self.t = 0.0
+        self.x, self.y, self.yaw = x, y, math.radians(yawd)
+        self.path, self.s, self.nav_state, self.end_t = None, 0.0, None, None
+        self.sends, self.cancels, self.clears, self.nav_sends = [], 0, 0, 0
+        self.lin = self.ang = 0.0
+        self.max_ang = 0.0
+        self.turn_while_path = 0
+        self.obstacle = obstacle
+        self.watch, self.watch_path, self.clear_since, self.last = None, None, None, None
+        self.logs = []
+
+    # ---- io ----
+    def pose(self):
+        return self.x, self.y, self.yaw
+
+    def nav_ready(self, through=False):
+        return True
+
+    def nav_send(self, x, y, yaw):
+        self.nav_sends += 1
+        self.path, self.s, self.nav_state = [(self.x, self.y, yaw), (x, y, yaw)], 0.0, 'ACTIVE'
+
+    def path_ready(self):
+        return True
+
+    def path_send(self, poses, controller='FollowPath'):
+        self.sends.append((round(self.t, 1), list(poses), controller))
+        self.path, self.s, self.nav_state, self.end_t = list(poses), 0.0, 'ACTIVE', None
+
+    def nav_result(self):
+        return None if self.nav_state == 'ACTIVE' else self.nav_state
+
+    def nav_cancel(self):
+        if self.nav_state == 'ACTIVE':
+            self.cancels += 1
+            self.nav_state, self.path = 'CANCELED', None
+
+    def clear_costmaps(self):
+        self.clears += 1
+
+    def cmd(self, lin, ang):
+        self.lin, self.ang = lin, ang
+        self.max_ang = max(self.max_ang, abs(ang))
+        if ang and self.nav_state == 'ACTIVE':
+            self.turn_while_path += 1
+
+    def log(self, text):
+        self.logs.append(f'{self.t:6.1f} {text}')
+
+    # 라이다 감시
+    def _reason(self):
+        o = self.obstacle
+        if not o or (o[2] is not None and self.t >= o[2]):
+            return None
+        ahead = (o[0] - self.x) * math.cos(self.yaw) + (o[1] - self.y) * math.sin(self.yaw)
+        side = abs(-(o[0] - self.x) * math.sin(self.yaw) + (o[1] - self.y) * math.cos(self.yaw))
+        return REASON if 0.0 < ahead <= 0.25 and side < 0.08 else None
+
+    def obstacle_watch(self, goal, path=None):
+        self.watch, self.watch_path, self.clear_since = goal, path, None
+
+    def obstacle_check(self, now):
+        if self.watch is None:
+            return None
+        self.last = self._reason()
+        return self.last
+
+    def obstacle_clear(self, now):
+        if self.watch is None:
+            return False
+        self.last = self._reason()
+        if self.last:
+            self.clear_since = None
+            return False
+        self.clear_since = self.clear_since if self.clear_since is not None else self.t
+        return self.t - self.clear_since >= 0.8
+
+    def obstacle_is_object(self):
+        return self.last == REASON
+
+    def step(self):
+        self.t += DT
+        if self.nav_state == 'ACTIVE' and self.path:
+            L = pp.length(self.path)
+            self.s = min(L, self.s + V * DT)
+            acc = 0.0
+            for (x0, y0, a0), (x1, y1, _) in zip(self.path, self.path[1:]):
+                d = math.hypot(x1 - x0, y1 - y0)
+                if acc + d >= self.s - 1e-9:
+                    f = (self.s - acc) / d if d > 1e-9 else 1.0
+                    self.x, self.y = x0 + (x1 - x0) * f, y0 + (y1 - y0) * f
+                    self.yaw = math.atan2(y1 - y0, x1 - x0)
+                    break
+                acc += d
+            if self.s >= L - 1e-9:
+                self.end_t = self.end_t if self.end_t is not None else self.t
+                if self.t - self.end_t >= 0.3:
+                    self.nav_state = 'SUCCEEDED'
+        elif self.nav_state != 'ACTIVE':
+            self.yaw = core.wrap(self.yaw + self.ang * DT)
+            self.x += self.lin * DT * math.cos(self.yaw)
+            self.y += self.lin * DT * math.sin(self.yaw)
+
+
+cfg, bays = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+cfg['drive_mode'] = 'path'
+G = cfg['graph_nodes']
+FIT = pp.load_map(cfg['map_path'])
+
+
+def C(no, typ, names, slot=''):
+    xy = [G[n] for n in names]
+    yaws = [math.atan2(xy[i + 1][1] - xy[i][1], xy[i + 1][0] - xy[i][0]) if i + 1 < len(xy) else 0.0 for i in range(len(xy))]
+    return mc.Cmd(no, typ, names, [a for a, _ in xy], [b for _, b in xy], yaws, slot, 4)
+
+
+def run(runner, io, cmds, until=120.0):
+    cmds = sorted(cmds, key=lambda c: c[0])
+    out = []
+    while io.t < until:
+        while cmds and cmds[0][0] <= io.t + 1e-9:
+            runner.command(io, cmds.pop(0)[1], io.t)
+        runner.tick(io, io.t)
+        for e in runner.events:
+            out.append((round(io.t, 1), mc.STATE_NAME[e[0]], e[1], e[2], e[3]))
+        runner.events.clear()
+        io.step()
+        if not cmds and not runner.busy() and io.t > 1.0:
+            break
+    return out
+
+
+def short(ev):
+    return [(s, n, node) for _, s, n, node, _ in ev]
+
+
+def at(io, n, tol=0.03):
+    return math.dist((io.x, io.y), G[n]) <= tol
+
+
+print('1) 모퉁이 반지름 (041 관제와 같은 값: R4 4cm, R6 30cm, MB 26cm)')
+for a, b, c, r in (('R3', 'R4', 'R5', 0.04), ('R5', 'R6', 'CA4', 0.30), ('M1', 'MB', 'EB', 0.26)):
+    got = pp.best_radius(FIT, G[a], G[b], G[c])
+    expect(f'{a}→{b}→{c} {r * 100:.0f}cm', got[0] == r, got)
+poses, kind, corners = pp.plan([G['R3'], G['R4'], G['R5'], G['R6'], G['CA4']], FIT)
+expect('R3→…→CA4 fit 경로 몸이 지도에 다 들어감', kind == 'fit' and FIT.fits_path(poses), (kind, corners))
+expect('약 2cm 간격 (2.5cm 안)', max(math.dist(a[:2], b[:2]) for a, b in zip(poses, poses[1:])) <= 0.025)
+
+print('2) MOVE [R5, R6, CA4] (R4 에서 남쪽) → FollowPath 한 번, 모퉁이에서 안 섬')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R4'], -90)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'CA4')], short(ev))
+expect('경로 1번 · Nav2 목표 0번 · 취소 0번', len(io.sends) == 1 and io.nav_sends == 0 and io.cancels == 0,
+       (len(io.sends), io.nav_sends, io.cancels))
+expect('controller FollowPath', io.sends[0][2] == 'FollowPath')
+expect('CA4 도착', at(io, 'CA4'), (io.x, io.y))
+t_r6 = next(t for t, s, _, n, _ in ev if n == 'R6')
+expect('R6 PASSED 는 모퉁이를 돈 뒤 (R5→R6 0.95m / 0.15 ≈ 6s 넘어)', t_r6 > 6.0, t_r6)
+
+print('3) 첫 방향이 많이 다르면 먼저 제자리 회전 (R6 에서 동쪽을 보고 MOVE [R5] → 북쪽)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 0)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('ARRIVED', 1, 'R5')], short(ev))
+expect('회전 뒤 경로 보냄, 회전 속도 0.2 이하', len(io.sends) == 1 and 0.05 < io.max_ang <= 0.2 + 1e-9, io.max_ang)
+expect('경로 주행 중 회전 명령 없음', io.turn_while_path == 0)
+expect('회전 로그', any('먼저 제자리 회전' in s for s in io.logs))
+
+print('4) 30° 안이면 돌지 않음 (R6 에서 북쪽 +20°)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R6'], 110)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5']))])
+expect('회전 없음 · 도착', io.max_ang == 0.0 and short(ev)[-1] == ('ARRIVED', 1, 'R5'), (io.max_ang, short(ev)))
+
+print('5) 주행 중 다음 MOVE (FM 은 R4 PASSED 를 받고 [R5, R6] 을 보냄) → 멈추지 않고 새 경로로 이어감')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['R3'], 0)
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R4', 'R5'])), (4.5, C(2, mc.MOVE, ['R5', 'R6']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R4'), ('ACCEPTED', 2, ''), ('PASSED', 2, 'R5'), ('ARRIVED', 2, 'R6')],
+       short(ev))
+t_r4 = next(t for t, s_, _, n, _ in ev if n == 'R4')
+expect('R4 PASSED 는 모퉁이(4cm 호) 근처에서 (R3→R4 0.615m / 0.15 ≈ 4.1s)', 3.6 < t_r4 < 4.5, t_r4)
+expect('취소 없음 · 경로 2번', io.cancels == 0 and len(io.sends) == 2, (io.cancels, len(io.sends)))
+expect('R6 도착', at(io, 'R6'), (io.x, io.y))
+
+print('6) 라이다 정지 → 비면 남은 경로를 지금 자리에서 다시 만들어 보냄')
+cfg_o = dict(cfg, obstacle_stop=True)
+r, io = mc.MoveRunner(cfg_o, bays, robot_id=4), FakeIO(*G['R4'], -90, obstacle=(2.04, 0.85, 8.0))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R6', 'CA4']))])
+expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'CA4')], short(ev))
+expect('섬(취소 1번) → 다시 보냄 (경로 2번)', io.cancels == 1 and len(io.sends) == 2, (io.cancels, len(io.sends)))
+p2 = io.sends[1][1]
+expect('다시 보낸 경로는 지금 자리에서 시작 · R5 는 안 되돌아감', p2[0][1] < G['R5'][1] and all(p[1] <= G['R5'][1] + 1e-6 for p in p2),
+       (p2[0][:2],))
+expect('감시 경로 = 보낸 경로 (Nav2 /plan 아님)', io.watch_path is None or len(io.watch_path) > 2)
+
+print('7) plan: DOCK_IN C4 [R6, CA4, C4] → 접근 노드 · CA4 가 한 path 로 묶이고 뒤는 정렬 · 도킹 (nav 없음)')
+raw, marks = mc.plan(C(1, mc.DOCK_IN, ['R6', 'CA4', 'C4'], 'C4') if 'C4' in G else
+                     mc.Cmd(1, mc.DOCK_IN, ['R6', 'CA4', 'C4'], [G['R6'][0], G['CA4'][0], cfg['chargers']['C4']['tx']],
+                            [G['R6'][1], G['CA4'][1], cfg['chargers']['C4']['ty']], [0, 0, 0], 'C4', 4),
+                     cfg, bays, 'R5')
+kinds = [s['type'] for s in raw]
+expect('첫 구간 path (via R6 → CA4)', kinds[0] == 'path' and [v['name'] for v in raw[0]['via']] == ['R6'] and raw[0]['name'] == 'CA4',
+       kinds)
+expect('nav 구간 없음', 'nav' not in kinds, kinds)
+
+print('8) drive_mode 기본은 nav (예전 그대로)')
+cfg_n, _ = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+raw, _ = mc.plan(C(1, mc.MOVE, ['R5', 'R6']), cfg_n, bays, 'R4')
+expect('nav', [s['type'] for s in raw] == ['nav'], [s['type'] for s in raw])
+import tempfile
+with open(os.path.join(HERE, 'move_config.yaml'), encoding='utf-8') as f:
+    text = f.read()
+with tempfile.NamedTemporaryFile('w', suffix='.yaml', dir=HERE, delete=False, encoding='utf-8') as f:
+    f.write(text + '\ndrive_mode: pathh\n')
+try:
+    mc.load_config(f.name)
+    ok = False
+except ValueError:
+    ok = True
+finally:
+    os.unlink(f.name)
+expect('drive_mode 오타는 설정 읽을 때 에러', ok)
+
+print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
+sys.exit(1 if fails else 0)
