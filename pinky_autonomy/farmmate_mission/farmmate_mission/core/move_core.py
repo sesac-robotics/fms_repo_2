@@ -86,6 +86,10 @@ DEFAULT_CFG = dict(
                                   #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
     path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
     path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
+    path_back_out=True,           # path: 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽(120° 넘게)이고 돌 자리가 없으면 줄을 따라 후진해
+                                  #   돌 수 있는 첫 노드까지 → 거기서 돌아 앞으로 (12-16 mate4 F1W → F1E, 2.5초마다 FAILED 반복)
+    path_obstacle_stop=True,      # path: obstacle_stop 이 false 여도 그래프 경로 앞을 라이다로 보고 섬 (비켜 가기는 obstacle_avoid).
+                                  #   FollowPathGraph 는 Nav2 충돌 검사를 끔 (좁은 F 줄에서 '앞에 충돌' 오판, 12-16 mate4) → 이 감시가 대신
     path_track_giveup=8.0,        # path: 라이다 감시가 '경로 위치 미확인' 으로 이만큼 세우면 FAILED (FM 이 다시 보냄)
     nav_through=True,             # 경유 노드는 서지 않고 지나감 (NavigateThroughPoses, BT RemovePassedGoals radius 0.15). false = 노드마다 섬 (예전)
     bay_undock=True,              # DOCK_OUT 선반 칸 (bays 에 있는 칸): 도킹 노드가 '칸에서 나오기' (곧게 나와 라이다로 돌 여유 보고 통로 방향으로)
@@ -280,8 +284,9 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              controller=str(cfg['path_controller']),
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
              rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
-             turn_guard=bool(cfg['path_turn_guard']))
-    if cfg.get('obstacle_stop'):
+             turn_guard=bool(cfg['path_turn_guard']),
+             back_out=bool(cfg['path_back_out']))
+    if cfg.get('obstacle_stop') or (cfg.get('path_obstacle_stop') and cfg.get('map_path')):
         d.update(obstacle=True, obstacle_wait=cfg['obstacle_wait'], obstacle_timeout=cfg['obstacle_timeout'],
                  avoid=bool(cfg.get('obstacle_avoid')), avoid_tries=cfg['avoid_tries'],
                  avoid_timeout=cfg['avoid_timeout'], avoid_min_left=cfg['avoid_min_left'])

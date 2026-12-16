@@ -335,6 +335,7 @@ expect('15cm 밖이면 모름 → Nav2', not any('지금 노드' in l for l in i
 
 print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(bay_stage, 12-15 0.21m) → 통로 방향 정렬 → 도킹')
 cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+cfg3.update(obstacle_stop=False, obstacle_avoid=False)   # 시험은 현장 설정(12-16 jiu 켬)과 무관하게 — 가짜 로봇엔 감시 · 비전 없음
 cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
 cfg3['charger_mode'] = 'map'
 expect('칸 14개(1-1~4-4), 재배지 비전 길 0 (12-16 지도 비전 구간 뺌), 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 0 and len(cfg3['graph_nodes']) == 60)

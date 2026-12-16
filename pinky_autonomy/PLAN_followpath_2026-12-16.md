@@ -155,3 +155,20 @@
   - `nav2_no_basket.yaml`에 `FollowPathGraph` 추가(제자리 회전 끔, 후진 없음).
   - `path_test.py` 21–27: 회전 자리 물체 · 계속 막힘 · sweep 계산 · 알림 깜빡임 · body · path 모드 비켜 가기(F1 고랑, 모퉁이 앞).
 
+
+### 12-16 mate4 첫 실주행 (drive_mode nav) — Nav2 설정 고침 (85fad91 · deploy 9bfda6a)
+- `deploy/mate-followpath`를 mate4 `~/fms_repo_2`에 새로 받아 빌드(`mate.env`: mate4 · 도메인 14 · C4).
+- C4 나오기(DOCK_OUT)는 정상. 그다음 MOVE R6 R5에서 Nav2가 매번 거부(`Failed to find goal checker name`) → 기다림 · 뒤로 물러나기 복구만 하다 멈춤.
+- 원인: `goal_checker_plugins`에 `reverse_goal_checker`를 더해 둘이 되자, `goal_checker_id`가 없는 팀 BT의 FollowPath를 Nav2가 받지 않음.
+- 고침: `reverse_goal_checker`를 빼고 후진 호도 `general_goal_checker`(5 cm · 0.22 rad)를 씀. 팀 BT는 그대로.
+- 교훈: Nav2 설정에 플러그인을 더할 때는 bt_navigator 주행(drive_mode nav)도 실물로 한 번 확인한다.
+
+### 12-16 mate4 path 실주행 1 — F1 줄 (작업 5: 1-1 상차 → F1W 하차 → C4)
+- 잘 됨: C4 후진 호 출발(R6, 0.33 m) · R5→R4→R3 · R3→R2→G1 이어받기 · T1 → 1-1 도킹 · 나오기.
+- 문제 1: F1 줄에서 Nav2 RPP `collision ahead` → `Controller patience exceeded`로 중단(17:41~). 실제 장애물 아님(좁은 줄, Nav2 몸 · 비용 지도 기준).
+  → `FollowPathGraph`만 `use_collision_detection: false`, 대신 move_node 라이다 감시를 path 구간에 기본으로 켬(`path_obstacle_stop`).
+- 문제 2: F1W에서 서쪽을 보고 선 뒤 관제(MAPF)가 F1M → F1E(동쪽)로 보냄. 줄 안 제자리 회전 불가 → 매번 FAILED, 관제 2.5초마다 다시 보냄.
+  → 로봇: `path_back_out` — 줄 따라 후진(FollowPathReverse)해 돌 수 있는 첫 노드까지(없으면 끝 노드, 바구니가 줄 끝 벽에 닿기 전 10 cm 안에서 섬).
+  → 관제: `Servers/FM/README_followpath.md` 7절 검토 의견(MAPF가 칸 수만 봐서 되돌아가는 길을 고름, 방향을 보는 길 찾기 제안).
+- 남은 것: R4→N1 한 번 4초 만에 ABORTED(충돌 경고 없음, 원인 미확인). 이어받기 때 '관제가 모퉁이 노드를 뺐음' 로그 문구가 틀림(아직 안 지난 노드를 채운 것).
+- 후진 중 라이다 감시 없음(감시기 `active_reverse`) — 줄 따라 후진은 Nav2 `FollowPathReverse` 충돌 검사(켜 둠)만. 좁은 줄에서 그 검사가 같은 오판을 하면 후진도 멈출 수 있음 → 실물 확인.

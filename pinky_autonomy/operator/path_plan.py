@@ -334,6 +334,46 @@ def length(poses, i0=0):
     return sum(math.dist(poses[i][:2], poses[i + 1][:2]) for i in range(max(0, i0), len(poses) - 1))
 
 
+# ---------- 좁은 줄 막다른 곳에서 되돌아가기 (12-16 mate4 F1W: 서쪽을 보고 서서 F1E 로 가라 함, 줄 안에서 못 돎) ----------
+
+def node_index(poses, nodes):
+    """노드마다 경로에서 가장 가까운 점 번호 (앞으로만 찾음)"""
+    out, k = [], 0
+    for n in nodes:
+        k = min(range(k, len(poses)), key=lambda j: math.dist(poses[j][:2], n))
+        out.append(k)
+    return out
+
+
+def plan_back(poses, node_ix, fit, stop_short=0.10):
+    """경로를 뒤로 (몸은 지금처럼 경로 반대쪽을 봄) 따라가다 제자리로 돌 수 있는 첫 노드에서 멈춤.
+    node_ix = 남은 노드의 경로 점 번호 (마지막 = 목표). 반환 (j, 후진 경로 [(x, y, 바라보는 방향)]) 또는 None
+    j = 멈출 노드 순번 (node_ix 안). 마지막 노드면 끝까지 후진 (돌 필요 없음)"""
+    if len(poses) < 2:
+        return None
+    for j, k in enumerate(node_ix):
+        if k < 1:
+            continue
+        back = [(x, y, wrap(a + math.pi)) for x, y, a in poses[:k + 1]]
+        arr = math.atan2(poses[k][1] - poses[k - 1][1], poses[k][0] - poses[k - 1][0])
+        back[-1] = (back[-1][0], back[-1][1], wrap(arr + math.pi))
+        bad = [i for i in range(k + 1) if fit is not None and not fit.fits(*back[i]) and fit.fits(*poses[i])]
+        # 앞으로는 되는데 뒤로(몸이 반대 → 바구니가 앞장섬)는 지도에 안 들어가는 점. 앞으로도 안 들어가는 점은 지도 오차로 보고 넘김
+        if bad and j == len(node_ix) - 1 and bad[0] >= 2 and length(poses[:k + 1], bad[0] - 1) <= stop_short:
+            back = back[:bad[0]]                     # 끝 노드 바로 앞(stop_short 안)에서만 막힘 → 거기서 섬 (12-16 F1E: 바구니가 줄 끝 벽)
+            back[-1] = (back[-1][0], back[-1][1], wrap(arr + math.pi))
+            return j, back
+        if bad:
+            return None
+        if j == len(node_ix) - 1:
+            return j, back
+        body = wrap(arr + math.pi)
+        nxt = start_heading(poses[k:])
+        if sweep_ok(fit, poses[k][0], poses[k][1], body, nxt):
+            return j, back
+    return None
+
+
 # ---------- 충전 칸 앞(CA)에서 그래프로: 제자리 회전이 안 될 때 후진 호 (041 charger_out, 12-16 mate2 · mate4 실주행) ----------
 
 def _rev_arc(fit, x, y, h, goal, r, sgn, step=0.01, max_len=1.5):

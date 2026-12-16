@@ -179,7 +179,7 @@ def main():
     # path 모드 돈 뒤 방향 확인(turn_check)도 라이다 감시기의 스캔 · 지도를 씀 → 감시를 안 켜도 준비만
     # 12-16 jiu: path 모드 제자리 회전 중 라이다 감시(path_turn_guard)도 감시기 스캔 · 지도를 씀
     if cfg.get('obstacle_stop') or (cfg.get('drive_mode') == 'path' and cfg.get('map_path')
-                                    and (cfg.get('path_turn_check') or cfg.get('path_turn_guard'))):
+                                    and (cfg.get('path_turn_check') or cfg.get('path_turn_guard') or cfg.get('path_obstacle_stop'))):
         io.setup_obstacle(cfg['map_path'], tuple(cfg['footprint']), fixtures=cfg['obstacle_fixtures'])
     executor = SingleThreadedExecutor()
     executor.add_node(io)
