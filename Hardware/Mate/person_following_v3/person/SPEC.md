@@ -3,8 +3,7 @@
 | 문서 | 내용 |
 |---|---|
 | `SPEC_person.md` | 실제 사람 추종 (`./run.sh person`): 상태 전환, 숫자, 상황별 동작, 시험 기록 — **사람 모드 값만** |
-| `SPEC_photo.md` | 맵 위 사진 추종 (`./run.sh photo`): 같은 구조, **사진 모드 값만**, 카드·맵·시험 기록 |
-| `SPEC_exceptions.md` | 예외 상황 (12-13, 사진 모드): 상황별 지금 동작·문제·후보·정할 값 |
+| `../photo/SPEC_photo.md` | 사진 모드 (다른 폴더) |
 | `SPEC_common.md` | 공통: 코드 구조, 로그 읽는 법(G), 옵션 전체 표(H, 두 모드 값 나란히), 실행 환경(I) |
 | `README.md` | 실행법, 파일 구조, 고칠 때 순서 |
 | `CODE.md` | 코드 전체 (함수별 코드 + 설명), `python3 tests/make_code_md.py`로 생성 |

@@ -1,9 +1,9 @@
 # 사람 모드 (`./run.sh person`)
 
 사람(키 1.7 m)을 로봇 카메라로 직접 찾아 따라간다. 맵과 Nav2 없이 LiDAR VFH로 장애물을 피한다.
-**혼자 실험용이다. FMS 연동에는 쓰지 않는다** (연동은 [사진 모드](README_photo.md)만).
+**혼자 실험용이다. FMS 연동에는 쓰지 않는다** (연동은 [사진 모드](../photo/README.md)만).
 
-전체 안내는 [README.md](README.md), 동작 명세는 [`SPEC_person.md`](SPEC_person.md), 공통 동작은 [`SPEC_common.md`](SPEC_common.md).
+**이 폴더(`person/`)만으로 실행·개발할 수 있다.** 전체 안내는 [../README.md](../README.md), 동작 명세는 [`SPEC_person.md`](SPEC_person.md), 공통 동작은 [`SPEC_common.md`](SPEC_common.md).
 
 ## 동작 흐름
 
@@ -13,7 +13,7 @@ Picamera2 → YOLO26n(NCNN) → fsm.step → /cmd_vel → pinky_bringup
 ```
 - WAIT → FOLLOW(박스 크기·위치로 전진·회전) → PURSUE(사라진 지점까지 VFH로 이동) → SEARCH(떠난 쪽으로 최대 360° 회전)
 - 다시 찾을 때 옷 색으로 같은 사람인지 확인한다.
-- 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`person_mode.py`(사람 모드 전용 코드 전부)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`
+- 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`vfh.py`**, `fms_link.py`(가짜 FM 장면 시험용), `recorder.py`, `viewer.py`, `ncnn_adapter.py`
 
 ## 실행 방법
 
@@ -51,7 +51,7 @@ Picamera2 → YOLO26n(NCNN) → fsm.step → /cmd_vel → pinky_bringup
 | `--search-deg` | 360° | SEARCH 최대 회전 |
 | `--seconds` | 0 | 0이 아니면 그 시간 뒤 종료 |
 
-사진 모드 전용 옵션(`--fms`, `--pursue-max-lin`, `--pursue-hold`, `--yield-wait`, `--depth-reason`)은 사람 모드에서 쓰지 않는다.
+사진 모드 전용 옵션(`--team-nav2`, `--pursue-max-lin`, `--pursue-hold`, `--yield-wait`, `--depth-reason`)은 이 폴더에 없다. `--fms N`은 코드에 남아 있고 가짜 FM 서버 장면 4개로 시험하지만, 실제 연동에는 쓰지 않는다.
 
 ## 검증 상태
 

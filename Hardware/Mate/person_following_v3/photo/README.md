@@ -3,7 +3,7 @@
 맵 위의 농부 사진 카드(9.1 cm)를 따라간다. 모든 이동은 사용자가 만든 맵 + AMCL + Nav2로 한다.
 **FMS 연동은 이 모드만 쓴다.**
 
-전체 안내는 [README.md](README.md), 동작 명세는 [`SPEC_photo.md`](SPEC_photo.md), 예외 상황은 [`SPEC_exceptions.md`](SPEC_exceptions.md), FM 담당자 협의 문서는 [`FMS_follow_proposal.md`](FMS_follow_proposal.md).
+**이 폴더(`photo/`)만으로 실행·개발할 수 있다.** 전체 안내는 [../README.md](../README.md), 동작 명세는 [`SPEC_photo.md`](SPEC_photo.md), 예외 상황은 [`SPEC_exceptions.md`](SPEC_exceptions.md), FM 담당자 협의 문서는 [`FMS_follow_proposal.md`](FMS_follow_proposal.md).
 
 ## 동작 흐름
 
@@ -38,17 +38,20 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    ./run.sh photo --view 8080            # dry run (안 움직임)
    ./run.sh photo --drive --view 8080    # 주행
    ```
-7. **[Pinky] FMS 연동:**
+7. **[Pinky] FMS 연동:** FM과 로봇은 모두 **도메인 10**, `--fms`에는 **FM 로봇 번호(1~9)**를 준다. mate2 = **2** (토픽 `/mate2/follow_cmd`, 영상 `cam_id` 2).
+   혼자 시험의 도메인 12와 다르다.
    ```bash
-   ./run.sh photo --fms 12               # mate2 = 12, 기본 주행. START 전에는 안 움직임
-   ./run.sh photo --fms 12 --dry-run     # 안 움직이고 판단만 확인
+   export ROS_DOMAIN_ID=10
+   python3 cam_udp.py 2                  # 카메라 영상 → fmserver.local:5000 (따로 켜 둔다)
+   ./run.sh --fms 2 --ns /mate2          # 기본 주행. START 전에는 안 움직임
+   ./run.sh --fms 2 --ns /mate2 --dry-run   # 안 움직이고 판단만 확인
    ```
-   - 카메라·YOLO는 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (FM 쪽 담당).
+   - 추종 프로그램은 카메라·YOLO를 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (mate3 `~/mate3/cam_udp.py`에서 가져옴, 12-16 mate2 → FM `camera.py` 수신 확인).
    - `farmmate_msgs`를 빌드해 둬야 한다 (`Hardware/Mate/farmmate`).
    - 팀 bringup처럼 토픽에 이름이 붙어 있으면 `--ns /mate2`를 준다.
 8. **[Pinky] 팀 Nav2로 FMS 연동 (실제 운용 방식, 로봇 미확인):**
    ```bash
-   ./run.sh photo --fms 12 --ns /mate2 --team-nav2 1
+   ./run.sh --fms 2 --ns /mate2 --team-nav2 1
    ```
    - 5번(`nav_map.launch.py`)은 띄우지 않는다. 팀 `start_mate`가 띄운 팀 Nav2(맵·AMCL 포함)를 같이 쓴다.
    - 흐름: 작업자 호출 → FM이 팀 Nav2로 노드까지 이동 → 추종 모드 → FM START → 이 프로그램이 따라감.
@@ -87,7 +90,7 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 
 ## 주요 옵션 (사진 모드 기본값)
 
-사람 모드 기본값에서 아래만 바뀐다 (`config.py` `PHOTO`). 전체 목록과 뜻: `SPEC_common.md` H.
+`config.py`의 기본값(`OPTIONS`) 위에 아래 값이 덮인다 (`PHOTO`). 전체 목록과 뜻: `SPEC_common.md` H.
 
 | 옵션 | 기본값 | 뜻 |
 |---|---|---|

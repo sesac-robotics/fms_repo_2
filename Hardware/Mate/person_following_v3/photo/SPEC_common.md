@@ -4,6 +4,8 @@
 
 ## B. 코드 구성
 
+> 12-16부터 모드별 폴더(`person/`, `photo/`)로 나뉘었다. 이 문서는 두 폴더에 같은 내용으로 있다. `nav.py`, `nav_map.*`, `nav2_follow.yaml`은 사진 폴더에만, `vfh.py`는 사람 폴더에만 있고, `fsm.py`·`config.py`·`main.py`는 폴더마다 자기 모드 부분만 남겼다.
+
 12-11 구조 정리: 한 파일(`chase.py`)에 몰려 있던 코드를 기능별로 나눔. 동작은 그대로 (가짜 세계 35개 상황에서 명령·출력·CSV 프레임 단위로 원본과 같음, `tests/`). 원본은 노트북 `pf_v2/backup_before_split/`.
 
 | 파일 | 하는 일 |
@@ -15,7 +17,7 @@
 | `sensors.py` | LiDAR·odom, 안전 검사 `block`, 제자리 회전 충돌 검사 `turn_blocked` |
 | `nav.py` | Nav2 목표·제자리 회전(Spin)·취소 (사진 모드) |
 | `fms_link.py` | 서버(FMS) 연결 `--fms N` (J절) |
-| `person_mode.py` | 사람 모드 전용: VFH LiDAR 장애물 회피, FOLLOW·PURSUE 조향, SEARCH 회전, PURSUE 정면 정지 완화 |
+| `vfh.py` | VFH LiDAR 장애물 회피 (사람 폴더만) |
 | `recorder.py` | 브라우저 화면 글자·터미널 출력 |
 | `run_log.py` | **실험용** CSV·1초 스냅샷 → `logs/`. git에 안 올림 (`.gitignore`), 지우면 기록만 안 함 |
 | `viewer.py` | 브라우저 화면 (`--view`) |
@@ -343,7 +345,7 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 | `fsm.py` | 0.3초 | 검출 끊김 때 직전 명령 유지 / Nav2 명령 끊김 판정 |
 | `sensors.py` | 0.5초 | LiDAR·odom 끊김 → 정지 |
 | `sensors.py` | ±3° | 대상 방향 LiDAR 거리 재는 폭 |
-| `person_mode.py` | 5° × 72칸, 비용 5/2/2 | VFH 칸 크기, 목표/정면/직전 가중치 |
+| `vfh.py` | 5° × 72칸, 비용 5/2/2 | VFH 칸 크기, 목표/정면/직전 가중치 |
 | `config.py` | 0.10 m/s, 0.5 rad/s | 속도 상한 (상한을 두는 건 사용자 규칙, 숫자는 Claude) |
 | `nav_map.yaml` | 속도 0.05, inflation 0.05, 도착 6cm, 진척 5cm/10초 | 사진 모드 Nav2 |
 
@@ -405,7 +407,7 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 - 토픽 앞 이름: 센서·`cmd_vel`은 기본 그대로(`/scan` 등). 팀 bringup(`/mate2/scan`)이면 `--ns /mate2`.
   Nav2(`nav_map.launch.py`)는 아직 이름 없는 토픽 → 팀 Nav2와 합치는 건 나중 (`FMS_follow_proposal.md` 10장).
 - 로봇에 `farmmate_msgs` 빌드 필요 (fms_repo_2 `Hardware/Mate/farmmate`). 없으면 안내 후 종료.
-- 실행: `./run.sh photo --drive --fms 12` (mate2 = 12, 카메라는 `cam_udp.py 12`가 FM에 보냄)
+- 실행 (도메인 10): `./run.sh --fms 2 --ns /mate2` (FM 로봇 번호 1~9, mate2 = 2. 카메라는 `cam_udp.py 2`가 FM에 보냄). 도메인 12는 혼자 시험할 때만
 - 시험 (로봇 없이): `tests/test_fms_link.py` 15개 경우, `tests/sim_world.py . fms+장면` = 가짜 FM 서버가
   0.2초마다 대상만 보냄 (`FMS_LAT=0.5`로 지연). `run_tests.sh`에 fms+ 8장면 포함 (총 45 + 단위 시험).
 
