@@ -337,7 +337,7 @@ print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(b
 cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
 cfg3['charger_mode'] = 'map'
-expect('칸 14개(1-1~4-4), 재배지 비전 길 12, 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 12 and len(cfg3['graph_nodes']) == 60)
+expect('칸 14개(1-1~4-4), 재배지 비전 길 0 (12-16 지도 비전 구간 뺌), 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 0 and len(cfg3['graph_nodes']) == 60)
 for slot in bays3:
     ex, ey, oyaw = bays3[slot]
     c = mc.Cmd(1, mc.DOCK_IN, ['A', slot], [ex + 0.2 * math.cos(oyaw), 0], [ey + 0.2 * math.sin(oyaw), 0], [0, 0], slot, 4)
@@ -348,14 +348,14 @@ for slot in bays3:
         expect(f'{slot} 칸 앞 {cfg3["bay_stage"]} → 정렬 → 도킹', False, (d, [s_.kind for s_ in segs]))
 expect(f'14칸 모두 칸 앞 {cfg3["bay_stage"]} → 정렬(가까운 쪽) → 도킹', True)
 
-print('16) 재배지: F1M → [F1W, F2W, F2M] = 비전(F1 서쪽, 베드 끝 15cm 안쪽까지) → Nav2 모서리·세로 → Nav2 F2 입구 → 정렬 → 비전')
+print('16) 재배지 (12-16 지도 비전 구간 뺌): F1M → [F1W, F2W, F2M] = 모두 Nav2 지나가기 한 번 (F1W·F2W 경유)')
 N3 = json.load(open(os.path.join(HERE, 'robot_graph_mate2.json'), encoding='utf-8'))['nodes']
 names = ['F1W', 'F2W', 'F2M']
 c = mc.Cmd(1, mc.MOVE, names, [N3[n][0] for n in names], [N3[n][1] for n in names], [-1.57, 0, 0], '', 4)
 raw, marks = mc.plan(c, cfg3, bays3, 'F1M')
-expect('구간 (F1W 는 F2W nav 의 경유 지점으로 묶임)', [r_['type'] for r_ in raw] == ['vision', 'nav', 'nav', 'align', 'vision']
-       and [v['name'] for v in raw[1].get('via', [])] == ['F1W'], [r_['type'] for r_ in raw])
-expect('보고 표시', [m_ for m_ in marks if m_] == [(mc.PASSED, 'F2W', ''), (mc.ARRIVED, 'F2M', '')], marks)
+expect('구간 = nav 하나, 경유 F1W · F2W', [r_['type'] for r_ in raw] == ['nav']
+       and [v['name'] for v in raw[0].get('via', [])] == ['F1W', 'F2W'], [(r_['type'], [v['name'] for v in r_.get('via', [])]) for r_ in raw])
+expect('보고 표시 (경유 PASSED 는 Nav2 피드백으로)', [m_ for m_ in marks if m_] == [(mc.ARRIVED, 'F2M', '')], marks)
 
 print('17) 정렬 either: 통로 방향 90° 인데 로봇이 -85° 로 서 있으면 -90° 로 (180° 돌지 않음)')
 io = FakeIO(); io.yaw = math.radians(-85)

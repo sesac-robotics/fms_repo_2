@@ -1,5 +1,7 @@
 # FM 서버 (관제)
 
+> **로봇이 `drive_mode: path`(그래프 경로 주행)면 `FM_SKIP_CORNER=0`으로 켠다.** 관제가 모퉁이 노드를 빼고 보내면 로봇이 모퉁이를 질러간다. → `README_followpath.md` 1절, 저장소 맨 위 `AGENTS.md`
+
 작업 할당 · 경로 · 교통 관제를 하고, 로봇과 ROS 2 로 주고받는다. Web 서버가 HTTP 로 부른다.
 
 | 파일 | 하는 일 |
