@@ -61,3 +61,8 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 ## FMS 연동 참고
 
 최신 main의 관련 서버 소스·통신 규격·지도 좌표는 [fms_reference/README.md](fms_reference/README.md)에 정리했다. 원본 기준 커밋과 파일 해시는 해당 폴더의 manifest에 있다. CCTV 영상 수신은 지원하지만 객체 탐지 이벤트 수신과 지도 구역 표시는 추가 구현이 필요하다.
+
+
+## CCTV 전송·DB 저장 구현 (2026-12-17)
+
+최신 안정화 버전에 영상 UDP 송출과 탐지 이벤트 HTTP 전송을 추가했다. [FMS_SETUP.md](FMS_SETUP.md)의 관제 수신기·설정·실행 절차를 따른다. `run_fms_cctv.sh`는 별도 `Servers/FM/cctv_events.py` 수신기와 연동해 CctvEvent 테이블에 기록한다. 주소 미설정 시 기존 독립 실행을 유지한다. 로컬 HTTP/UDP·임시 DB 통합 시험을 통과했으며 실제 PC 간 연결은 관제 주소 확정 후 검증해야 한다. 이전 문단의 “FMS 미구현”은 당시 상태 기록이며, 지도 구역 표시는 여전히 미구현이다.

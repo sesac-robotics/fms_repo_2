@@ -30,3 +30,7 @@ events/
 *.jpg
 *.jpeg
 *.mp4
+
+fms.local.sh
+*.sqlite3
+*.sqlite3-*

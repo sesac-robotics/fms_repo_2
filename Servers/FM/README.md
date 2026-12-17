@@ -107,3 +107,8 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | 작업이 배정되지 않음 | 로봇이 충전소에서 위치를 잡았는지, 배터리가 충분한지 |
 | 카메라 화면이 "영상 없음" | `curl localhost:8100/cameras` 에 그 카메라가 있는지. 없으면 보내는 쪽 IP · 포트, 방화벽 `sudo ufw allow 5000/udp` |
 | 로봇끼리 서로 기다리며 멈춤 | 기록(`Servers/FM/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |
+
+
+## CCTV 탐지 이벤트 수신기
+
+`cctv_events.py`는 FM 옆에서 별도 실행하는 CCTV 이벤트 수신 서비스다. 기존 영상은 camera.py의 UDP CAM_PORT로 받으며, 이벤트는 별도 HTTP 8201에서 받아 지정한 SQLite DB의 CctvEvent 테이블에 저장한다. 기존 테이블은 수정하지 않는다. 공유 Bearer 토큰과 실제 DB 경로를 설정해야 한다. [설정·실행·검증 안내](../../Hardware/CCTV/micro_ros/FMS_SETUP.md)를 따른다. 서버를 자동 실행하거나 기존 API/GUI에 알림을 자동 등록하지 않는다.

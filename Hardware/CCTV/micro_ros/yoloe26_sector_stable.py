@@ -5,6 +5,9 @@ import time
 import json
 import signal
 import math
+import logging
+import uuid
+from cctv_fms_bridge import FmsBridge
 from pathlib import Path
 from datetime import datetime
 from ultralytics import YOLOE
@@ -93,8 +96,8 @@ def save_event(target, image, pan, tilt):
     saved = cv2.imwrite(str(path), image)
 
     event = {
-        "event_id": stamp,
-        "camera_id": "CAM-01",
+        "event_id": str(uuid.uuid4()),
+        "camera_id": bridge.camera_id if bridge else "CAM-01",
         "event": (
             "WILD_BOAR_DETECTED"
             if target["label"] == "wild pig"
@@ -107,6 +110,12 @@ def save_event(target, image, pan, tilt):
         "tilt": tilt,
         "image": str(path) if saved else None
     }
+
+    if bridge is not None:
+        try:
+            bridge.record_detection(event, target, (image.shape[1], image.shape[0]))
+        except Exception:
+            logging.exception("FMS outbox save failed; local event retained, operator check required")
 
     with open(SAVE_DIR / "events.jsonl", "a") as f:
         f.write(json.dumps(event) + "\n")
@@ -137,7 +146,13 @@ def stop_motor_control(exc):
         finally:
             ser = None
 
+bridge = None
+
 try:
+    logging.basicConfig(level=logging.INFO)
+    bridge = FmsBridge.from_env()
+    if bridge is not None:
+        print(f"FMS output enabled: CCTV {bridge.camera_id}", flush=True)
     if not cap.isOpened():
         raise RuntimeError("Camera open failed")
 
@@ -384,6 +399,9 @@ try:
                 0.65, color, 2
             )
 
+        if bridge is not None:
+            bridge.submit_frame(output)
+
         cv2.imshow("YOLOE AUTO CCTV", output)
 
         if cv2.waitKey(1) & 0xFF == ord("q"):
@@ -398,5 +416,8 @@ finally:
 
     if ser is not None:
         ser.close()
+
+    if bridge is not None:
+        bridge.close()
 
     print("Automatic commands stopped")
