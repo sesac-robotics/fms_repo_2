@@ -1,0 +1,8 @@
+board_manager:
+  additional_urls:
+    - https://espressif.github.io/arduino-esp32/package_esp32_index.json
+# Copy to arduino-cli.yaml and set absolute paths for your own machine.
+directories:
+  data: /absolute/path/to/toolchain/data
+  downloads: /absolute/path/to/toolchain/downloads
+  user: /absolute/path/to/toolchain/user

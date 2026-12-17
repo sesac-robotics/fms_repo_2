@@ -3,6 +3,7 @@
 #include <rcl/rcl.h>
 #include <rclc/rclc.h>
 #include <rclc/executor.h>
+#include <std_msgs/msg/bool.h>
 #include <std_msgs/msg/u_int32.h>
 #include <std_msgs/msg/int32_multi_array.h>
 #include <esp_arduino_version.h>
@@ -10,6 +11,8 @@
 // Original electrical envelope: 30..150, 1000..2000 us, 50 Hz / 16 bits.
 // Operational limits moved into MCU as well as Python.
 constexpr int PAN_PIN=19, TILT_PIN=18, STEP=1;
+constexpr int PIR_PIN = 26;
+constexpr uint32_t PIR_WARMUP_MS = 60000, PIR_PUBLISH_MS = 200;
 constexpr int PAN_MIN=50, PAN_MAX=130, TILT_MIN=70, TILT_MAX=110;
 constexpr uint32_t WATCHDOG_MS=2000, MOVE_MS=100;
 int pan=90, tilt=90, reason=0;
@@ -19,11 +22,13 @@ rcl_allocator_t allocator;
 rclc_support_t support;
 rcl_node_t node;
 rcl_publisher_t publisher;
+rcl_publisher_t pirPublisher;
 rcl_subscription_t subscriber;
 rclc_executor_t executor;
 std_msgs__msg__UInt32 command;
 std_msgs__msg__Int32MultiArray status;
 int32_t statusData[5];
+uint32_t pirStartedAt;
 
 void pwm(int pin, int angle) {
   int pulse=map(constrain(angle,30,150),0,180,1000,2000);
@@ -78,6 +83,8 @@ void receive(const void *msg) {
 void fatal() { disablePWM(6); delay(100); ESP.restart(); }
 #define CHECK(call) if ((call)!=RCL_RET_OK) { fatal(); return; }
 void setup() {
+  pinMode(PIR_PIN, INPUT_PULLDOWN);
+  pirStartedAt = millis();
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   if(!ledcAttach(PAN_PIN,50,16) || !ledcAttach(TILT_PIN,50,16)) { while(true) delay(1000); }
 #else
@@ -93,6 +100,8 @@ void setup() {
   CHECK(rclc_node_init_default(&node,"cctv_pan_tilt","",&support));
   CHECK(rclc_publisher_init_default(&publisher,&node,
     ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs,msg,Int32MultiArray),"/cctv/pan_tilt/status"));
+  CHECK(rclc_publisher_init_best_effort(&pirPublisher, &node,
+    ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Bool), "/cctv/pir/motion"));
   rmw_qos_profile_t qos=rmw_qos_profile_default;
   qos.depth=1;
   CHECK(rclc_subscription_init(&subscriber,&node,
@@ -108,6 +117,17 @@ void loop() {
   rclc_executor_spin_some(&executor,RCL_MS_TO_NS(10));
   static uint32_t lastStatus=0, lastPing=0;
   if((uint32_t)(millis()-lastStatus)>=100) { publishStatus(); lastStatus=millis(); }
+  static bool pirReady = false;
+  static uint32_t lastPir = 0;
+  const uint32_t now = millis();
+  pirReady = pirReady || now - pirStartedAt >= PIR_WARMUP_MS;
+  if (pirReady && now - lastPir >= PIR_PUBLISH_MS) {
+    std_msgs__msg__Bool motion;
+    motion.data = digitalRead(PIR_PIN) == HIGH;
+    const rcl_ret_t result = rcl_publish(&pirPublisher, &motion, NULL);
+    (void)result;
+    lastPir = now;
+  }
   if((uint32_t)(millis()-lastPing)>=500) {
     lastPing=millis();
     if(rmw_uros_ping_agent(50,1)!=RMW_RET_OK) fatal();

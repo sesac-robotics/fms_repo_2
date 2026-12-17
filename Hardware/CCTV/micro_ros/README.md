@@ -36,3 +36,23 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 ## 검증과 제한
 
 펌웨어 컴파일, ROS 소프트웨어 peer, 사람 및 멧돼지 정지 이미지 추론을 확인했습니다. 사용자가 수동 모터 동작 및 사람 이벤트를 확인했습니다. 0.10초 속도 변경과 두 축 교대 추적의 실기 검증은 확인되지 않았습니다. 자동 정렬은 기구 한계 또는 검출 누락 시 실패할 수 있습니다. 모델 가중치, 툴체인, 이벤트 및 로그는 포함하지 않습니다.
+
+
+## 2026-12-17 로컬 최신 소스 반영
+
+로컬 `micro_ros_cctv`의 최신 Python 소스, 실행/빌드 스크립트와 ESP32 스케치를 반영했다. 위 검증 기록은 이전 버전의 이력이며, 이번 변경 전체가 장비 검증되었다는 뜻은 아니다.
+
+- `run_sector_stable.sh`: 최신 구간 스캔/추적 버전 (`yoloe26_sector_stable.py`, `cctv_ros_transport_stable.py`), 이동 간격 0.15초.
+- `run_sector_cctv.sh`: 구간 스캔 버전. `run_boar_test.sh`, `run_dual_cctv.sh`: 탐지 시험용 변형. 동시에 여러 제어기를 실행하지 않는다.
+- **TILT 미해결**: 사용자가 자동 추적 중 상하 움직임이 작동하지 않는 것 같다고 보고했다. 원인은 확인되지 않았으며 수정 완료로 간주하지 않는다. 수동 `w`/`s`와 상태 배열 세 번째 값(TILT 명령각)을 비교해 Python 제어/통신과 배선/전원/서보 문제를 구분해야 한다. TILT 범위는 70–110도, 중심 90도이며 상태 각도는 실측값이 아니다.
+- **PIR 미검증**: 현재 `pan_tilt_micro_ros.ino`에는 GPIO26 INPUT_PULLDOWN, 부팅 후 60초 대기, 200ms마다 `/cctv/pir/motion` (`std_msgs/Bool`, best effort) 발행 코드가 있다. 실제 센서/토픽/자동 추적 트리거 통합 동작은 확인되지 않았다. PIR 발행 구현만으로 CCTV 트리거 연동 완료를 의미하지 않는다.
+- `ir_gpio_test/`와 `ir_rx_test/`는 GPIO27의 별도 IR 진단 스케치이며 PIR 연동 펌웨어가 아니다. IRremote 라이브러리는 별도 설치한다. 업로드하면 기존 CCTV 펌웨어를 교체하므로 시험 후 CCTV 펌웨어를 다시 업로드해야 한다.
+- 이전 대화에서는 펌웨어 복구 업로드 성공이 보고되었지만, 실제 업로드된 바이너리와 현재 PIR 포함 소스의 일치 여부는 재확인되지 않았다.
+
+### 빌드 스크립트 준비
+
+툴체인, 외부 Agent 소스, 가상환경, 모델은 저장소에 포함하지 않는다. `arduino-cli.example.yaml`을 `arduino-cli.yaml`로 복사하고 자신의 절대 경로를 지정한다. ESP32 코어/라이브러리는 위 준비 절차에 따라 별도 설치한다.
+
+`build_agent.sh`는 별도 준비한 `agent_ws/src/micro-ROS-Agent` 및 `agent_ws/src/micro_ros_msgs`를 공백 없는 작업 경로로 복사해 빌드한다. 기본 빌드/실행 경로는 `$HOME/cctv_jazzy_agent_ws`이며 `CCTV_AGENT_WS`로 변경할 수 있다. 빌드와 실행에 같은 값을 사용한다. ROS 2 Jazzy 및 colcon 의존성이 필요하다.
+
+이번 반영에서는 정적 문법 및 변경 파일 검사를 수행한다. 실물 장치 제어, 새 펌웨어 업로드, PIR/tilt 통합 시험은 수행하지 않는다. 원본 보관본/중복 백업, 빌드 결과, toolchain, venv, 로그, 이벤트 이미지, 모델, 기기별 설정과 민감정보는 이번 커밋에서 제외한다.
