@@ -63,10 +63,24 @@ class Handoff(unittest.TestCase):
         w, _ = fsm.search(5., (0., 0., math.radians(89.)), None, 0., '')
         self.assertEqual(w, 0.)
         self.assertEqual(fsm.state, 'WAIT')
-        fsm.state, fsm.hybrid_search_sweep = 'SEARCH', None     # 10 s limit
+        fsm.state, fsm.hybrid_search_sweep = 'SEARCH', None     # 12-17: 20 s limit (was 10 s)
         fsm.search(20., (0., 0., 0.), None, 0., '')
         fsm.search(30.1, (0., 0., 0.), None, 0., '')
+        self.assertEqual(fsm.state, 'SEARCH')
+        fsm.search(40.1, (0., 0., 0.), None, 0., '')
         self.assertEqual(fsm.state, 'WAIT')
+        # 12-17 user: card did not move -> right 90 first, then left to +90 from the start; 0.3 rad/s cap
+        fsm.state, fsm.hybrid_search_sweep, fsm.side, fsm.side_known = 'SEARCH', None, -1., False
+        fsm.search(50., (0., 0., 0.), None, 0., '')
+        w, _ = fsm.search(50.1, (0., 0., 0.), None, 0., '')
+        self.assertAlmostEqual(w, -.3)
+        w, _ = fsm.search(53., (0., 0., math.radians(-89.)), None, 0., '')
+        self.assertAlmostEqual(w, .3)
+        self.assertEqual(fsm.state, 'SEARCH')
+        w, _ = fsm.search(56., (0., 0., 0.), None, 0., '')
+        self.assertAlmostEqual(w, .3)
+        w, _ = fsm.search(59., (0., 0., math.radians(89.)), None, 0., '')
+        self.assertEqual((w, fsm.state), (0., 'WAIT'))
 
     def test_reacquisition_waits_for_nav_terminal(self):
         opts = parse(['--fms', '2', '--team-nav2', '1', '--ns', '/mate2', '--hybrid-follow', '1', '--dry-run'])

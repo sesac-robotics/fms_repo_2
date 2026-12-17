@@ -13,6 +13,7 @@ class FSM:
     def __init__(self, a, sensors, nav):
         self.a, self.sensors, self.nav, self.nav_cmd = a, sensors, nav, [0., 0., 0.]   # nav_cmd: t, lin, ang
         self.state, self.box, self.last_seen_t, self.side, self.phase_t, self.cx_hist = 'WAIT', None, 0., 1., 0., []
+        self.side_known = True                 # 12-17: False = the card did not move before it was lost (side unknown)
         self.last_full = self.last_any = self.ref = self.goal = self.hold = self.srch_yaw = self.tgt = None
         self.pursue_limit = self.prev_h = self.best_d = self.prog_t = self.wall_until = self.srch_turned = 0.
         self.srch_flip, self.goal_t, self.sent = False, 0., (0., 0.)          # sent: last FOLLOW Nav2 goal
@@ -93,9 +94,15 @@ class FSM:
         th, gd = pyaw + last['bearing'], max(0., last['dist'] - a.arrive_dist)
         self.goal, h = (px + gd * math.cos(th), py + gd * math.sin(th)), self.cx_hist
         v = wrap(h[-1][1] - h[0][1]) if len(h) > 1 else 0.     # side: world direction change over 1 s
-        self.side = (1. if v > 0 else -1.) if abs(v) > math.radians(2) else \
-            (1. if (h[-1][2] if h else last['bearing']) > 0 else -1.)
-        lr, mv = 'L' if self.side > 0 else 'R', f'moved {math.degrees(v):+.0f}deg/1s'
+        # self.side = (1. if v > 0 else -1.) if abs(v) > math.radians(2) else \
+        #     (1. if (h[-1][2] if h else last['bearing']) > 0 else -1.)   # before 12-17: else the last-seen bearing
+        # 12-17 user: the side is where the card was moving before it was lost, never the last-seen bearing
+        # (after PURSUE the robot faces that point, so the bearing says nothing about where the person went).
+        # Not moving (<= 2 deg/1s) -> unknown: SEARCH looks right first, then left.
+        self.side_known = abs(v) > math.radians(2)
+        self.side = (1. if v > 0 else -1.) if self.side_known else -1.
+        lr = ('L' if self.side > 0 else 'R') if self.side_known else 'R then L (did not move)'
+        mv = f'moved {math.degrees(v):+.0f}deg/1s'
         togo = math.hypot(self.goal[0] - pose[0], self.goal[1] - pose[1])
         self.phase_t, self.box = now, None
         if last['dist'] < a.near_lost:        # walked past beside/behind: search from here
@@ -215,17 +222,26 @@ class FSM:
                 # amount = min(math.radians(25.), abs(delta) + math.radians(8.))   # before 12-17
                 # amount = min(math.radians(90.), abs(delta) + math.radians(8.))   # 12-17 first try: PURSUE already faces the point, so only ~8 deg
                 # 12-17 user: always 90 deg toward the side the card left (L/R).
-                direction, amount = self.side, math.radians(90.)
-                self.hybrid_search_sweep = (yaw, direction, amount, now)
+                # direction, amount = self.side, math.radians(90.)   # 12-17 first: one side only
+                # 12-17 user: side known -> 90 deg that way; unknown (card did not move) -> right 90, then left 90
+                # (back past the start), targets relative to the start heading.
+                targets = [self.side * math.radians(90.)] if self.side_known else \
+                    [-math.radians(90.), math.radians(90.)]
+                self.hybrid_search_sweep = [yaw, targets, 0, now]
                 return 0., 'search zero before yaw'
-            start, direction, amount, since = self.hybrid_search_sweep
-            progress = direction * wrap(yaw - start)
-            remain = amount - progress
-            # if remain <= math.radians(2.) or now - since >= 3. or progress < -math.radians(2.):   # before 12-17
-            if remain <= math.radians(2.) or now - since >= 10. or progress < -math.radians(2.):
+            start, targets, i, since = self.hybrid_search_sweep
+            err = targets[i] - wrap(yaw - start)
+            # if remain <= math.radians(2.) or now - since >= 10. or progress < -math.radians(2.):   # before 12-17 (user): one sweep, 10 s
+            if abs(err) <= math.radians(2.):
+                i = self.hybrid_search_sweep[2] = i + 1
+                if i < len(targets):
+                    err = targets[i] - wrap(yaw - start)
+            if i >= len(targets) or now - since >= 20.:     # 12-17 user: 20 s (was 10 s)
                 self.state = 'WAIT'
                 return 0., 'search done (limit or timeout)'
-            return direction * min(.24, 2. * remain), 'search yaw only'
+            # return direction * min(.24, 2. * remain), 'search yaw only'   # before 12-17: 0.24 rad/s
+            lr = 'L' if targets[i] > 0 else 'R'
+            return math.copysign(min(.3, 2. * abs(err)), err), f'search yaw only {lr} {i + 1}/{len(targets)}'   # 12-17 user: 0.3 rad/s = FOLLOW max_ang
         if self.state != 'SEARCH':
             self.srch_yaw = None
             return ang, reason
