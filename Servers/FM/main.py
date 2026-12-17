@@ -13,6 +13,7 @@ from navgraph import load_testbed
 from ai_client import AiClient
 from api import make_app
 from camera import Cameras
+from db import Db
 from manager import Manager
 from ros_driver import RosDriver
 from strawberry_service import StrawberryService
@@ -57,7 +58,10 @@ def main():
             int(os.environ.get("STRAWBERRY_AI_PORT", "5101")),
         )
         strawberry.start()
-    m = Manager(g, data, driver, robots, ai=ai)
+    path = os.environ.get("FM_DB") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "run", "FM.db")
+    db = Db(path, robots, old_web_db=os.environ.get("WEB_DB"))    # 처음 켤 때 예전 웹 계정(web.db)을 옮겨 옴
+    print(f"DB: {path}" + (f" (끝나지 않은 작업 {db.left}개 = 지난번 관제가 꺼져서 취소로)" if db.left else ""), flush=True)
+    m = Manager(g, data, driver, robots, ai=ai, db=db)
     if ai:
         ai.bind(m)
         ai.start()

@@ -9,17 +9,19 @@
 
 | 파일 | 내용 |
 | --- | --- |
-| `path_follow_core.py` | 판단 로직 (numpy·cv2만): 마스크 → 오차, PD 제어, 정지 판단, 장애물 회피(AVOID → PASS), 오버레이. 현재 **v3-r3** |
+| `path_follow_core.py` | 판단 로직 (numpy·cv2만): 마스크 → 오차, PD 제어, 정지 판단, 장애물 회피(AVOID → PASS), 오버레이. **12-16 won5 판** (v3-r3 + 틈 폭 재기 보강, 옵션 끄면 v3-r3 과 같은 판단) |
 | `path_follow_node.py` | PC 추론 주행 노드 (ultralytics .pt). PAUSED로 시작, Space로 주행 |
 | `onnx_seg.py` | ONNX 추론 + 마스크 후처리 (onnxruntime만, 로봇용 — `to_robot/`에도 같은 파일) |
-| `to_robot/` | 로봇에 올릴 것 전부: `path_follow_core.py`, `path_follow_onboard.py`(로봇 온보드 노드), `onnx_seg.py`, `path_v4.onnx` |
+| `to_robot/` | 로봇에 올릴 것 전부: `path_follow_core.py`, `path_follow_onboard.py`(로봇 온보드 노드), `onnx_seg.py`, `path_v4.onnx` + 12-16 won5 모듈 (아래) |
+| `to_robot/` won5 모듈 (12-16, 수정 없이 복사) | `camera_stability` 판단 안정화 · `floor_view` 윗부분 가리기 · `shadow_fill` · `wall_shadow` 그림자 · `lidar_guard` 라이다 명령 거부 (+ `lidar_pass_tracker`, `scan_geom`) · `aisle_drive` 비켜 가기 (+ `aisle_center`, `aisle_fusion`) |
+| `offline_compare.py` | 12-16: 예전 판단(v3-r3) vs 새 판단을 같은 사진·ONNX 로 비교, 바뀐 사진만 `changed_sheet.jpg` |
 | `pc_monitor.py` | 온보드 주행을 PC에서 보기 + Space로 주행 허가(하트비트). `--record` |
 | `offline_test.py` | 찍어둔 사진으로 판단 확인 → `offline_result/`에 오버레이 + `contact_sheet.jpg` |
 | `onnx_check.py` | ONNX 결과가 .pt와 같은 판단을 하는지 비교 |
 | `snap_images.py` | 학습 사진 촬영 (미리보기 창에서 키 입력으로 한 장씩, `--no-gui` 가능) |
 | `train_yolo.py` | 학습 (`--dataset`, `--name`) |
 | `yolo11n-seg.pt` | 학습 시작용 사전학습 모델 (학습 결과 아님, 저장소엔 없음 — 자동 다운로드) |
-| `old/` | 예전 버전 (path_follow_core v2·v3-r1·v3-r2, offline_test_v1, train_seg, capture_images, rotate_existing) |
+| `old/` | 예전 버전 (path_follow_core v2·v3-r1·v3-r2·**v3-r3**, offline_test_v1, train_seg, capture_images, rotate_existing) |
 
 ## 데이터와 모델
 
@@ -75,6 +77,18 @@ cd ~/path_follow && python3 path_follow_onboard.py --model path_v4.onnx --scan-f
 python3 pc_monitor.py --record
 ```
 오케스트레이터(`../operator`)로 돌릴 때는 `--max-time` 없이 띄우고 pc_monitor에서 Space를 누르지 않습니다(하트비트를 오케스트레이터가 보냄).
+
+### 4-c. 라이다 거부 · 비켜 가기 (12-16, 오케스트레이터 obstacle_avoid 용)
+```bash
+# 로봇 (to_robot/ 전부를 ~/path_follow/ 로). 하트비트 없으면 2Hz 로 쉼 → 계속 켜 둠
+python3 path_follow_onboard.py --model path_v4.onnx --scan-front-deg 180 --robot-half-width 0.055 \
+  --lidar-guard --avoid-planner --no-camera-contacts --corridor-cm 35 \
+  --topic /mate4/camera/image_raw --scan-topic /mate4/scan --odom-topic /mate4/odom --cmd-topic /mate4/cmd_vel
+```
+- `--lidar-guard`: 카메라 명령을 0.6초 굴려 차체(바구니 포함) 외곽이 라이다 점과 1cm 안이면 완화·거부. 오도메트리 없으면 멈춤
+- `--avoid-planner`: 빈 길 가운데 → 장애물 옆 틈 가운데 → 지나면 가운데 복귀 → 상태 `DONE` 으로 스스로 섬 (`--avoid-max-m` 넘으면 `LIMIT`). 통로 24~45cm 용
+- `--no-camera-contacts`: aisle_drive 카메라 투영이 won5 카메라 값이라, 우리 picamera 로 확인 전엔 라이다만으로 비켜 감
+- 새 기본값: 윗부분 가리기 0.40 · 마스크 정리 · 그림자 메우기 · 판단 안정화 켬 (`--hide-top 0`, `--no-clean`, `--no-shadow-fill`, `--no-camera-stability` 로 끔). `--known-width` 는 22.5cm 사진에서 AVOID 25장이 BLOCKED 로 바뀌어 기본 끔
 
 ## 상태와 안전
 

@@ -37,18 +37,14 @@ class WebError(Exception):
 
 
 class Accounts:
-    """작업자(이름 + 생년월일)와 로그인 기록. 로그인 표는 값 그대로가 아니라 해시로 저장한다."""
+    """로그인 기록(출입증)만. 작업자 계정은 관제 DB(UserInfo)에 있고 FM 에 묻는다 (12-16). 출입증은 값 그대로가 아니라 해시로 저장한다."""
 
     def __init__(self, path):
         self.lock = threading.Lock()
         self.db = sqlite3.connect(path, check_same_thread=False)
         self.db.executescript("""
-          CREATE TABLE IF NOT EXISTS user(user_id INTEGER PRIMARY KEY AUTOINCREMENT, nick_name TEXT NOT NULL, birth TEXT, role TEXT NOT NULL, UNIQUE(nick_name, birth));
           CREATE TABLE IF NOT EXISTS session(sid TEXT PRIMARY KEY, user_id INTEGER NOT NULL, nick_name TEXT NOT NULL, role TEXT NOT NULL, until REAL NOT NULL);""")
-        if not self.db.execute("SELECT 1 FROM user").fetchone():          # 처음 한 번: 관리자 자리 하나 + 시험용 작업자 둘
-            self.db.executemany("INSERT INTO user(nick_name, birth, role) VALUES(?,?,?)",
-                                [("관리자", None, "admin"), ("김현장", "880412", "worker"), ("이수확", "950727", "worker")])
-        self.db.commit()
+        self.db.commit()                                 # (예전 user 표가 남아 있으면 FM 이 처음 켤 때 관제 DB 로 옮겨 감)
 
     def q(self, sql, *a):
         with self.lock:
@@ -118,10 +114,8 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
         name, birth = text(b, "nick_name"), text(b, "birth")
         if not name or not BIRTH.fullmatch(birth):
             raise WebError(400, "이름과 생년월일 6자리를 입력하세요")
-        rows, _ = acc.q("SELECT user_id FROM user WHERE role = 'worker' AND nick_name = ? AND birth = ?", name, birth)
-        if not rows:
-            raise WebError(401, "등록된 작업자가 아닙니다. 관리자에게 등록을 부탁하세요")
-        return let_in(rows[0][0], name, "worker", DAYS30 if b.get("remember") is True else HOURS12, b.get("remember") is True)
+        u = await ask("POST", "/users/login", {"nick_name": name, "birth": birth})
+        return let_in(u["user_id"], u["nick_name"], "worker", DAYS30 if b.get("remember") is True else HOURS12, b.get("remember") is True)
 
     @app.post("/login/admin")                            # LA
     async def login_admin(req: Request):
@@ -145,56 +139,51 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
     async def me(req: Request):
         return need(req)
 
-    # ---------- 작업자 계정 (관리자) ----------
-    def row(r):
-        return dict(zip(("user_id", "nick_name", "birth", "role"), r))
-
-    def find(uid):
-        rows, _ = acc.q("SELECT user_id, nick_name, birth, role FROM user WHERE user_id = ? AND role = 'worker'", uid)
-        if not rows:
-            raise WebError(404, "없는 작업자입니다")
-        return row(rows[0])
+    # ---------- 작업자 계정 (관리자) → 관제 DB (FM /users) ----------
+    async def ask(method, path, data=None):
+        """FM 에 물어 JSON 을 돌려줌. FM 이 거절하면 그 이유 그대로 (WebError)"""
+        try:
+            r = await fm.request(method, path, json=data)
+        except httpx.HTTPError:
+            raise WebError(503, "관제 서버(FM)에 연결할 수 없습니다")
+        if r.status_code == 204:
+            return None
+        try:
+            out = r.json()
+        except ValueError:
+            raise WebError(502, "관제 서버(FM) 답이 이상합니다")
+        if r.status_code >= 400:
+            raise WebError(r.status_code, out.get("detail", "관제 서버(FM) 오류") if isinstance(out, dict) else "관제 서버(FM) 오류")
+        return out
 
     @app.get("/users")                                   # UL
     async def users(req: Request):
         need(req, admin=True)
-        return {"users": [row(r) for r in acc.q("SELECT user_id, nick_name, birth, role FROM user WHERE role = 'worker' ORDER BY user_id")[0]]}
+        return await ask("GET", "/users")
 
     @app.post("/users", status_code=201)                 # UA
     async def add(req: Request):
         need(req, admin=True)
         b = await body(req)
-        name, birth = text(b, "nick_name"), text(b, "birth")
-        if not name or not BIRTH.fullmatch(birth):
-            raise WebError(400, "이름과 생년월일 6자리를 입력하세요")
-        try:
-            _, cur = acc.q("INSERT INTO user(nick_name, birth, role) VALUES(?,?,'worker')", name, birth)
-        except sqlite3.IntegrityError:
-            raise WebError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
-        return find(cur.lastrowid)
+        return await ask("POST", "/users", {"nick_name": text(b, "nick_name"), "birth": text(b, "birth")})
 
     @app.patch("/users/{uid}")                           # UM
     async def change(uid: int, req: Request):
         need(req, admin=True)
-        b, u = await body(req), find(uid)
-        name, birth = text(b, "nick_name") or u["nick_name"], text(b, "birth") or u["birth"]
-        if not text(b, "nick_name") and not text(b, "birth"):
-            raise WebError(400, "바꿀 값이 없습니다")
-        if not BIRTH.fullmatch(birth):
-            raise WebError(400, "생년월일은 6자리 숫자입니다 (예: 880412)")
-        try:
-            acc.q("UPDATE user SET nick_name = ?, birth = ? WHERE user_id = ?", name, birth, uid)
-        except sqlite3.IntegrityError:
-            raise WebError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
-        return find(uid)
+        b = await body(req)
+        return await ask("PATCH", f"/users/{uid}", {"nick_name": text(b, "nick_name"), "birth": text(b, "birth")})
 
     @app.delete("/users/{uid}", status_code=204)         # UD
     async def remove(uid: int, req: Request):
         need(req, admin=True)
-        find(uid)
-        acc.q("DELETE FROM user WHERE user_id = ?", uid)
+        await ask("DELETE", f"/users/{uid}")
         acc.q("DELETE FROM session WHERE user_id = ?", uid)
         return Response(status_code=204)
+
+    @app.get("/api/history")                             # 지난 작업 (관리자, 관제 DB)
+    async def history(req: Request, limit: int = 50, before: int | None = None):
+        need(req, admin=True)
+        return await relay("GET", "/history", params={"limit": limit, **({"before": before} if before else {})})
 
     # ---------- FM 에 중계 ----------
     async def relay(method, path, params=None, data=None, extra=None):

@@ -21,6 +21,12 @@ from launch.substitutions import LaunchConfiguration as L
 from launch_ros.actions import Node
 
 
+# 12-16 (043 R9): numpy · scipy 의 OpenBLAS 가 쉬는 동안에도 스레드를 돌려 도킹 노드 하나가 CPU 272% (mate4, 041 실주행)
+#   → 라이다 · AMCL 이 밀려 주행이 멈칫. 계산이 작아(라이다 점 수백 개) 1개로 충분 (272% → 72%).
+#   이 노드들 안의 numpy 내부 병렬 계산만 줄임. ROS 콜백 · 다른 노드(Nav2 · AMCL) · OpenCV 는 그대로.
+#   비전 노드(onnxruntime 추론)에는 넣지 않음
+ONE_BLAS = {'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
+
 def generate_launch_description():
     ns = L('ns')
     return LaunchDescription([
@@ -45,17 +51,17 @@ def generate_launch_description():
                               description='충전 V 도킹: 충전 자리에서 라이다가 읽는 각도 (도, dock_live 원값). 12-14 mate1 실측 -1.42'),
         DeclareLaunchArgument('vision', default_value='false', description='비전 노드도 켜기 (~/path_follow)'),
         DeclareLaunchArgument('vision_dir', default_value=os.path.expanduser('~/path_follow')),
-        Node(package='farmmate_mission', executable='dock_node', name='mission_dock', output='screen',
+        Node(package='farmmate_mission', executable='dock_node', name='mission_dock', output='screen', additional_env=ONE_BLAS,
              condition=IfCondition(L('dock')),
              arguments=['--target', 'bay', '--remote', '--ns', ns, '--corridor', L('corridor'),
                         '--scan-timeout', L('scan_timeout'), '--bays', L('bays')]),
-        Node(package='farmmate_mission', executable='dock_node', name='mission_cdock', output='screen',
+        Node(package='farmmate_mission', executable='dock_node', name='mission_cdock', output='screen', additional_env=ONE_BLAS,
              condition=IfCondition(L('charger_v')),
              arguments=['--target', 'park', '--remote', '--ns', ns, '--topic', 'cdock', '--pick-lat', '9',
                         '--idle-skip', '--start-wait', '2', '--d-stop', L('charger_stop'),
                         '--lat-bias', L('charger_lat'), '--yaw-bias', L('charger_yaw'),
                         '--scan-timeout', L('scan_timeout')]),
-        Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen',
+        Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen', additional_env=ONE_BLAS,
              arguments=['--ns', ns, '--robot-id', L('robot_id'), '--config', L('config')]),
         ExecuteProcess(
             condition=IfCondition(L('vision')), cwd=L('vision_dir'), output='screen', name='path_follow',
