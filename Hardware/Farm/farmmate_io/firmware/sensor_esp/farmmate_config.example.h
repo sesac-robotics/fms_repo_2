@@ -6,3 +6,5 @@
 #define FARM_WIFI_PASSWORD "YOUR_WIFI_PASSWORD"
 #define FARM_AGENT_IP "192.168.0.100"
 #define FARM_AGENT_PORT 8888
+// ROS 2 도메인. 로컬 시험 20, FMS 연결 시 FMS와 같은 번호(10). agent·브리지도 같은 번호로 맞춘다.
+#define FARM_DOMAIN_ID 20

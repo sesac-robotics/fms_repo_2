@@ -4,7 +4,8 @@
 ESP32 두 대가 Wi-Fi로 노트북의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
 
 - 이번 범위: 온습도(DHT11), 조도(CdS), 1602 LCD 표시
-- 범위 밖: 지붕 서보 2개(코드에 자리만 있고 잠금 상태), FMS 서버 연결, 에어컨·히터 판단
+- 범위 밖: 지붕 서보 2개(코드에 자리만 있고 잠금 상태), FMS 서버 연결, 지붕·에어컨·히터 판단
+- 확인: 2026-12-17 ESP1·ESP2 실물로 센서값 수신과 LCD 표시까지 확인했다(ROS 도메인 20, FMS 미연결)
 
 ## 구성
 
@@ -15,9 +16,9 @@ ESP2 lcd_esp     ◀── /farmmate/display/lcd  ──────────
                                                               [노트북] farmmate_bridge.py (센서값 → LCD 글자)
 ```
 
-- **ESP1 (입력)**: 2.5초마다 온도, 습도, 조도를 발행만 한다.
+- **ESP1 (입력)**: 2.5초마다 온도, 습도, 조도를 발행만 한다. USB 시리얼(115200)에 Wi-Fi · agent 접속 과정과 측정값을 찍는다.
 - **ESP2 (출력)**: 노트북이 보낸 두 줄 글자를 LCD에 띄운다. 5초 넘게 받지 못하면 `PC LINK LOST`를 띄운다.
-- **노트북**: `farmmate_bridge.py`가 센서값을 받아 LCD용 글자를 1초마다 보낸다. 나중에는 이 자리를 FMS 서버가 맡는다.
+- **노트북**: `farmmate_bridge.py`가 센서값을 받아 LCD용 두 줄 글자를 1초마다 보낸다. 지붕 · 에어컨 · 히터 상태는 나중에 FMS가 판단해서 브리지로 보내 주고, 브리지가 LCD 글자로 만든다.
 
 ## 폴더
 
@@ -27,12 +28,12 @@ ESP2 lcd_esp     ◀── /farmmate/display/lcd  ──────────
 | `firmware/sensor_esp/` | ESP1: DHT11 · CdS 값을 ROS 2 토픽으로 발행 |
 | `firmware/lcd_esp/` | ESP2: `/farmmate/display/lcd` 글자를 1602 LCD에 표시 |
 | `firmware/*/farmmate_config.example.h` | Wi-Fi · agent 주소 예시. `farmmate_config.h`로 복사해서 쓴다 |
-| `host/farmmate_bridge.py` | 센서값 → LCD 글자 변환 노드 |
+| `host/farmmate_bridge.py` | 센서값 → LCD 두 줄 글자(추정 PPFD 포함) 변환 노드 |
 | `host/sensor_monitor.py` | 센서값만 보여 주는 노트북 창(tkinter). 출력은 보내지 않는다 |
 
 ## 배선
 
-두 보드 모두 ESP32 Dev Module(보드 인쇄 `D숫자` = GPIO 번호) 기준이다. 아래는 2026-12-14 로컬 시험에서 실제로 쓴 배선이다.
+두 보드 모두 ESP32 Dev Module(보드 인쇄 `D숫자` = GPIO 번호) 기준이다. 아래는 2026-12-17 실물 시험에서 동작을 확인한 배선이다.
 
 ### ESP1 — 센서 보드 (온습도 + 조도)
 
@@ -90,17 +91,20 @@ ESP2 lcd_esp     ◀── /farmmate/display/lcd  ──────────
 | 15 | A (BLA, 백라이트 +) | 5V → 220 Ω → A |
 | 16 | K (BLK, 백라이트 −) | GND |
 
-**명암(V0) 회로** — 시험에서 화면이 정면에서 잘 보였던 값
+**명암(V0) 회로: 10 kΩ 가변저항(B10K)**
 
 ```
-5V ── 10kΩ ×3 (병렬) ──┬── V0
-                        └── 220Ω ── GND
+5V  ── 가변저항 한쪽 끝
+         가운데 다리 ── LCD 3번 (V0)
+GND ── 가변저항 다른 쪽 끝
 ```
 
-- 가변저항(B10K)으로 처음 잡았을 때는 비스듬히 봐야만 보였다. 위 고정 분압으로 바꾼 뒤 정면에서 보였다. 가변저항을 쓸 경우 양 끝을 5V·GND, 가운데를 V0에 연결하고 글자가 보일 때까지 돌린다.
+- 양 끝 다리는 5V와 GND 중 어느 쪽이든 상관없다.
+- ESP2를 켜고 천천히 돌려 `WAITING FOR PC` 글자가 또렷한 위치에 맞춘다. 한쪽 끝은 검은 네모로 꽉 차고 반대쪽 끝은 아무것도 안 보인다. 멀티미터로 V0–GND가 대략 0.5~1.0 V일 때 잘 보이는 경우가 많다.
+- 고정저항으로 V0를 너무 낮게 잡으면(예: 0.3 V) 화면이 검게만 보일 수 있다. 가변저항으로 맞추는 쪽을 권한다.
 - 백라이트용 220 Ω은 명암용 220 Ω과 별개다. 백라이트를 저항 없이 5V에 바로 물리지 않는다.
 - RW를 GND에 묶어 LCD가 ESP 쪽으로 신호를 내보내지 않게 한다. 그래서 5V LCD에 3.3V 신호만 들어간다. 그래도 LCD 모듈 사양에서 3.3V 입력이 High로 인식되는지 확인한다.
-- 전원을 켰는데 윗줄에 네모만 꽉 차 있으면 명암은 맞고 통신이 안 되는 상태다 → RS/E/D4~D7 배선을 확인한다.
+- 전원을 켰는데 윗줄에만 네모가 꽉 차 있으면 명암은 맞고 LCD 초기화가 안 된 상태다 → 아래 "문제 해결"을 본다.
 
 ### 공통 주의
 
@@ -123,51 +127,84 @@ ESP2 lcd_esp     ◀── /farmmate/display/lcd  ──────────
    ```bash
    cp farmmate_config.example.h farmmate_config.h
    ```
-   SSID · 비밀번호 · 노트북 Wi-Fi IP를 채운다. `farmmate_config.h`는 `.gitignore`로 빠져 있으니 **비밀번호가 든 파일을 커밋하지 않는다**.
+   SSID · 비밀번호 · 노트북 Wi-Fi IP(`ip -4 addr`로 확인)를 채운다. Wi-Fi는 2.4 GHz여야 한다. `FARM_DOMAIN_ID`는 로컬 시험 20 그대로 둔다. `farmmate_config.h`는 `.gitignore`로 빠져 있으니 **비밀번호가 든 파일을 커밋하지 않는다**.
    `lcd_esp`의 `ROOF_MOTORS_ENABLED`는 `0` 그대로 둔다(서보 잠금).
 
 ## 실행 순서
 
-FMS와 섞이지 않도록 로컬 시험은 `ROS_DOMAIN_ID=20`을 쓴다(FMS 기본은 10). agent, bridge, 확인 터미널을 모두 같은 번호로 맞춘다.
+FMS와 섞이지 않도록 로컬 시험은 ROS 도메인 **20**을 쓴다(FMS 기본은 10). ESP의 도메인은 `farmmate_config.h`의 `FARM_DOMAIN_ID`로 정해지고, 브리지와 확인용 터미널은 `ROS_DOMAIN_ID=20`으로 맞춘다.
 
-1. **[노트북] agent 켜기**
+**터미널 두 개를 따로 띄워서 둘 다 켜 둔다.** agent 창에서 Ctrl+C를 누르면 ESP가 노트북과 끊긴다.
+
+1. **[노트북 터미널 1] agent 켜기** (끄지 말고 둔다)
    ```bash
    source /opt/ros/jazzy/setup.bash && source ~/micro_ros_ws/install/local_setup.bash
-   export ROS_DOMAIN_ID=20
    ros2 run micro_ros_agent micro_ros_agent udp4 --port 8888
    ```
-2. **[노트북] 업로드** — 보드를 하나씩 꽂고 올린다. 포트는 `arduino-cli board list`로 확인.
+   `running... | port: 8888`이 나오면 된다. 같은 포트로 agent를 하나 더 켜면 `bind error`가 나니 하나만 켠다.
+2. **[노트북] 업로드** (처음 한 번, 코드를 바꿨을 때) — 보드를 하나씩 꽂고 올린다. 포트는 `arduino-cli board list`로 확인.
    ```bash
    arduino-cli compile --fqbn esp32:esp32:esp32 firmware/sensor_esp
    arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 firmware/sensor_esp
    ```
-   ESP2는 `firmware/lcd_esp`로 같은 방법. agent를 먼저 켠 뒤 ESP를 부팅해야 붙는다. agent나 Wi-Fi를 재시작했으면 ESP도 리셋한다.
-3. **[노트북] 센서값 확인**
-   ```bash
-   export ROS_DOMAIN_ID=20
-   ros2 topic echo /farmmate/sensor/temperature_c
-   ```
-   또는 창으로 보기: `python3 host/sensor_monitor.py`
-4. **[노트북] LCD 띄우기**
+   ESP2는 `firmware/lcd_esp`로 같은 방법.
+3. **[ESP1 · ESP2] EN(리셋) 버튼 누르기** — agent를 먼저 켠 뒤에 리셋해야 붙는다. 붙으면 agent 창에 `session established`가 찍힌다. agent나 Wi-Fi를 다시 켰을 때도 ESP를 리셋한다.
+4. **[노트북 터미널 2] 브리지 켜기** (끄지 말고 둔다)
    ```bash
    source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=20
    python3 host/farmmate_bridge.py
    ```
+   LCD가 `WAITING FOR PC`에서 센서값 화면으로 바뀐다.
+5. **[노트북] 확인** (필요할 때)
+   ```bash
+   source /opt/ros/jazzy/setup.bash && export ROS_DOMAIN_ID=20
+   ros2 node list          # /farmmate_sensor_esp, /farmmate_lcd_esp, /farmmate_io_bridge
+   ros2 topic echo /farmmate/display/lcd
+   ```
+   센서값만 창으로 보려면 `python3 host/sensor_monitor.py`.
 
-센서 배선만 먼저 확인할 때는 2~4 대신 `sensor_serial_check`를 올리고 시리얼 모니터(115200)를 본다.
+센서 배선만 먼저 확인할 때는 `sensor_serial_check`를 올리고 시리얼 모니터(115200)를 본다. agent나 브리지는 필요 없다.
+
+## 문제 해결
+
+| LCD · 증상 | 원인 | 할 일 |
+|---|---|---|
+| 화면 전체가 검게 꽉 참 | 명암(V0)이 너무 진함 | 가변저항을 옅어지는 쪽으로 돌린다 |
+| 윗줄에만 검은 네모 | LCD 초기화 실패: 신호선 배선이나 펌웨어 | RW(5번)→GND, D4~D7이 LCD **11~14번**(7~10번 아님), ESP 핀 D21·D22·D23·D27·D32·D33, GND 공통, 헤더 납땜을 확인. 이 보드에 `lcd_esp`가 올라가 있는지 확인 |
+| `ROS INIT ERROR` | ESP가 켜질 때 agent가 없었음 | 터미널 1에서 agent를 켜고 ESP를 리셋 |
+| `WAITING FOR PC`에서 안 바뀜 | 브리지가 꺼져 있거나 도메인이 다름 | 터미널 2에서 브리지를 켠다. `ROS_DOMAIN_ID=20` 확인 |
+| `PC LINK LOST` | 5초 넘게 LCD 글자를 못 받음 | agent와 브리지가 둘 다 켜져 있는지 확인 |
+| 윗줄 `--C --%` | ESP1 값이 8초 넘게 안 들어옴 | ESP1 전원 · 리셋, 시리얼 로그(115200)로 Wi-Fi · agent 접속 확인 |
+
+ESP1 시리얼에 `Agent unreachable`이 반복되면 `FARM_AGENT_IP`가 노트북 IP와 같은지, 노트북 방화벽이 UDP 8888을 막는지 확인한다.
 
 ## LCD 화면
 
-`farmmate_bridge.py`가 4초마다 두 화면을 번갈아 보낸다.
+두 줄을 항상 같이 띄운다(화면 전환 없음). 1602 LCD는 한글이 안 나와서 영문으로 쓴다.
 
 ```
-T:23.0C H:45%        ROOF:? AC:?
-LIGHT RAW:1830       HEATER:?
+26.1C 32% P3
+ROOF:?   A/H:?
 ```
 
-- 오른쪽 화면의 지붕 · 에어컨 · 히터 상태는 FMS가 판단해서 보내 줄 값이다. 지금은 연결 전이라 `?`로 나온다.
-- 온도나 습도가 8초 넘게 안 들어오면 `SENSOR ERROR`를 띄운다.
-- 1602 LCD는 한글을 표시하지 못해 영문으로 쓴다.
+**윗줄: 온도, 습도, 조도(추정 PPFD)**
+- 온도 °C, 습도 %, `P` 뒤는 PPFD(µmol/m²/s)다. 8초 넘게 안 들어온 값은 `--`로 나온다.
+- 딸기 재배 기준(광합성, 하루 누적 광량 DLI)이 PPFD로 나와 있어서 PPFD로 표시한다.
+- **보정하지 않은 추정값이다.** CdS 원시값 → 저항 → lux(GL5528 계열 가정: 10 lx에서 약 14 kΩ, 감마 0.7) → PPFD(햇빛 기준 54 lx = 1 µmol/m²/s) 순서로 계산한다. 실내 조명 아래에서는 한 자릿수, 한낮 햇빛에서는 1000~2000 정도가 나온다.
+- 실제 농장 온실 제어기는 일사량(W/m²)이나 PAR 센서의 PPFD를 쓴다. PAR 측정기와 나란히 두고 맞추면 `farmmate_bridge.py` 맨 위 상수만 바꾸면 된다.
+
+**아랫줄: 지붕, 에어컨 또는 히터**
+
+| 표시 | 뜻 |
+|---|---|
+| `ROOF:ON` / `ROOF:OFF` / `ROOF:MOV` | 지붕 열림 / 닫힘 / 움직이는 중 |
+| `AC:ON` | 에어컨 켜짐 |
+| `HT:ON` | 히터 켜짐 |
+| `A/H:OFF` | 에어컨 · 히터 둘 다 꺼짐 |
+| `?` | FMS에서 받은 상태가 없음 |
+
+- 에어컨과 히터는 같이 켜지지 않으므로 켜진 쪽 하나만 보여 준다.
+- 이 상태는 FMS가 판단해서 보내 줄 값이다. FMS 연결 전인 지금은 `ROOF:?   A/H:?`로 나오는 게 정상이다. 실제 에어컨 · 히터는 없고 표시만 한다.
 
 ## ROS 2 토픽
 
@@ -176,7 +213,7 @@ LIGHT RAW:1830       HEATER:?
 | `/farmmate/sensor/temperature_c` | `std_msgs/Float32` | ESP1 → 노트북 (best effort) |
 | `/farmmate/sensor/humidity_percent` | `std_msgs/Float32` | ESP1 → 노트북 (best effort) |
 | `/farmmate/sensor/light_raw` | `std_msgs/Float32` | ESP1 → 노트북 (best effort, 0~4095) |
-| `/farmmate/display/lcd` | `std_msgs/String` | 노트북 → ESP2. 16자 + `\|` + 16자, 정확히 33자 |
+| `/farmmate/display/lcd` | `std_msgs/String` | 노트북 → ESP2. 16자 + `\|` + 16자, 정확히 33자. 길이가 다르면 ESP2가 무시한다 |
 | `/farmmate/roof/set_percent`, `/farmmate/roof/output_percent` | `std_msgs/Int16` | 서보용 자리. 이번 범위 밖, ESP에서 잠금 |
 
 DHT11 읽기에 실패한 주기에는 조도만 발행한다.
@@ -184,4 +221,7 @@ DHT11 읽기에 실패한 주기에는 조도만 발행한다.
 ## 다음 단계
 
 - 지붕 서보 2개: 무부하로 각도 범위를 잡은 뒤 `ROOF_MOTORS_ENABLED`를 연다.
-- FMS 연결: `farmmate_bridge.py --enable-fms`가 FMS용 메시지(`FarmIoStatus` 등)를 쓰도록 준비돼 있지만, 이 메시지는 아직 `farmmate_msgs`에 없다. FMS 담당과 메시지 정의와 도메인을 맞춘 뒤 진행한다.
+- FMS 연결 (2026-12-17 방향 결정)
+  - 센서값: 브리지가 main의 `FarmStatus`로 바꿔 `/farm1/status`에 1초마다 보낸다(조도는 추정 lux). 지금 `--enable-fms` 코드는 예전 초안 메시지(`FarmIoStatus` 등)를 쓰고 있어 이 방식으로 고쳐야 한다.
+  - 지붕 · 에어컨 · 히터 표시: FM은 상태 값만 보내고 브리지가 LCD 글자를 만든다. 이를 위한 메시지(`FarmDisplayState`)를 FMS 담당과 정해 `farmmate_msgs`에 추가해야 한다.
+  - 도메인: FMS와 같은 번호(10)로 ESP 설정, agent, 브리지를 바꾼다.

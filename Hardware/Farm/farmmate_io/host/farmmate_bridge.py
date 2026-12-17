@@ -9,6 +9,23 @@ from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from std_msgs.msg import Float32, Int16, String
 
+# 조도: CdS 원시값(0~4095) -> 추정 PPFD (umol/m2/s). 보정 전 가정값이다.
+# 회로 3.3V -> CdS -> ADC -> 10k -> GND, CdS는 GL5528 계열(10 lx에서 약 14 kOhm, 감마 0.7)로 가정.
+# lux -> PPFD 는 햇빛 기준 약 54 lx = 1 umol/m2/s. 기준 측정기로 보정하면 아래 상수만 바꾼다.
+DIVIDER_OHM = 10000.0
+CDS_OHM_AT_10LX = 14000.0
+CDS_GAMMA = 0.7
+LUX_PER_PPFD = 54.0
+
+
+def estimate_ppfd(raw):
+    if raw is None:
+        return None
+    raw = min(max(raw, 1.0), 4094.0)
+    cds_ohm = DIVIDER_OHM * (4095.0 / raw - 1.0)
+    lux = 10.0 * (CDS_OHM_AT_10LX / cds_ohm) ** (1.0 / CDS_GAMMA)
+    return lux / LUX_PER_PPFD
+
 
 class FarmBridge(Node):
     def __init__(self, farm_id, enable_fms):
@@ -62,16 +79,23 @@ class FarmBridge(Node):
         state = self.state if self.state is not None and now - self.state_time < 5 else None
         temp = '--' if v['temperature'] is None else f"{v['temperature']:.1f}"
         hum = '--' if v['humidity'] is None else f"{v['humidity']:.0f}"
-        light = '--' if v['light'] is None else str(round(v['light']))
-        if v['temperature'] is None or v['humidity'] is None:
-            lines = 'SENSOR ERROR', f'LIGHT RAW:{light}'
-        elif int(now / 4) % 2 == 0:
-            lines = f'T:{temp}C H:{hum}%', f'LIGHT RAW:{light}'
+        ppfd = estimate_ppfd(v['light'])
+        light = '--' if ppfd is None else str(round(ppfd))
+        # 윗줄: 온도 C, 습도 %, 추정 PPFD (예: "21.1C 37% P3")
+        top = f'{temp}C {hum}% P{light}'
+        # 아랫줄: 지붕 ON(열림)/OFF(닫힘), 에어컨(AC)·히터(HT) 중 켜진 쪽 하나. 둘 다 꺼지면 A/H:OFF
+        roof = {1: 'OFF', 2: 'ON', 3: 'MOV'}.get(state.roof_state, '?') if state else '?'
+        ac = state.ac_state if state else 0
+        heater = state.heater_state if state else 0
+        if ac == 2:
+            climate = 'AC:ON'
+        elif heater == 2:
+            climate = 'HT:ON'
+        elif ac == 1 and heater == 1:
+            climate = 'A/H:OFF'
         else:
-            roof = {1: 'CLOSE', 2: 'OPEN', 3: 'MOVING'}.get(state.roof_state, '?') if state else '?'
-            ac = {1: 'OFF', 2: 'ON'}.get(state.ac_state, '?') if state else '?'
-            heater = {1: 'OFF', 2: 'ON'}.get(state.heater_state, '?') if state else '?'
-            lines = f'ROOF:{roof} AC:{ac}', f'HEATER:{heater}'
+            climate = 'A/H:?'
+        lines = top, f'ROOF:{roof:<4}{climate}'
         display = String(); display.data = '|'.join(f'{line[:16]:<16}' for line in lines)
         self.display_pub.publish(display)
         if self.farm_pub is not None:

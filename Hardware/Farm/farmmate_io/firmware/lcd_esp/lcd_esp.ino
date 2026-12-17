@@ -55,7 +55,11 @@ void setup() {
   lcd.begin(16, 2); lcd.print("WAITING FOR PC");
   set_microros_wifi_transports(FARM_WIFI_SSID, FARM_WIFI_PASSWORD, FARM_AGENT_IP, FARM_AGENT_PORT);
   delay(2000); allocator = rcl_get_default_allocator();
-  CHECK(rclc_support_init(&support, 0, NULL, &allocator));
+  rcl_init_options_t options = rcl_get_zero_initialized_init_options();
+  CHECK(rcl_init_options_init(&options, allocator));
+  CHECK(rcl_init_options_set_domain_id(&options, FARM_DOMAIN_ID));
+  CHECK(rclc_support_init_with_options(&support, 0, NULL, &options, &allocator));
+  CHECK(rcl_init_options_fini(&options));
   CHECK(rclc_node_init_default(&node, "farmmate_lcd_esp", "", &support));
   CHECK(rclc_subscription_init_default(&lcd_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "/farmmate/display/lcd"));
   CHECK(rclc_subscription_init_default(&roof_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int16), "/farmmate/roof/set_percent"));
