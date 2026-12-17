@@ -75,6 +75,7 @@ DEFAULT_CFG = dict(
     charger_fwd_max_lat=0.08,     # 줄 따라 앞으로 시작 때 허용 옆 거리 (m). 앞으로 빼서 돌면 옆으로 몇 cm 밀림 → 앞으로 가며 바로잡음
     charger_turn_default=10.0,    # CA2~CA4 는 오른쪽 벽까지 10cm → ±10° 까지만 회전 여유 1cm 넘음 (지도 계산)
     charger_out_max=0.30,         # DOCK_OUT 충전 칸 → 접근 노드 최대 거리 (C4 → CA4 18.6cm)
+    coordinate_call=False,        # opt-in CoordinateMove action endpoint
     drive_mode='nav',             # 12-16: nav = Nav2 NavigateToPose/ThroughPoses (예전) / path = 그래프 노드를 이은 경로(모퉁이 호)를
                                   #   FollowPath 로 (won5 041 실주행 방식, path_plan.py). map 이 있어야 모퉁이 반지름 · 몸 검사를 함
     path_arc_fit=True,            # path: 모퉁이마다 지도로 반지름 고르기 (false = 18cm 호)

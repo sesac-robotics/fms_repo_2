@@ -75,7 +75,7 @@ controller_server:
     #   "Failed to find goal checker name" 로 매번 거부됨 → Nav2 주행 전체가 안 됨 (mate4, 뒤로 물러나기 복구만 돎).
     #   그래서 하나만 둔다. 후진 호(FollowPathReverse)도 general_goal_checker 를 씀
     # FollowPathGraph · FollowPathReverse (12-16): move_node drive_mode path 가 FollowPath 액션으로 직접 씀 (bt_navigator 는 FollowPath 그대로)
-    controller_plugins: ["FollowPath", "FollowPathGraph", "FollowPathReverse"]
+    controller_plugins: ["FollowPath", "FollowPathGraph", "FollowPathReverse", "FollowPathCall"]
     use_realtime_priority: false
 
     progress_checker:
@@ -135,6 +135,33 @@ controller_server:
       regulated_linear_scaling_min_speed: 0.04
       use_fixed_curvature_lookahead: false
       use_rotate_to_heading: false  # 제자리 회전 금지
+      allow_reversing: false
+      max_angular_accel: 0.8
+      max_robot_pose_search_dist: 0.5
+      cost_scaling_dist: 0.10
+      cost_scaling_gain: 1.0
+      inflation_cost_scaling_factor: 22.0
+
+    # 자유호출(좌표 목표) 앞으로 전용: call_server 가 FollowPath 액션으로 씀. 값은 call_profile.json 과 같게 둔다 (coordinate_call: true 일 때만 쓰임)
+    FollowPathCall:
+      plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
+      desired_linear_vel: 0.08
+      lookahead_dist: 0.16
+      min_lookahead_dist: 0.10
+      max_lookahead_dist: 0.24
+      lookahead_time: 1.4
+      transform_tolerance: 0.2
+      use_velocity_scaled_lookahead_dist: true
+      min_approach_linear_velocity: 0.035
+      approach_velocity_scaling_dist: 0.20
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 0.4
+      use_regulated_linear_velocity_scaling: true
+      use_cost_regulated_linear_velocity_scaling: true
+      regulated_linear_scaling_min_radius: 0.20
+      regulated_linear_scaling_min_speed: 0.04
+      use_fixed_curvature_lookahead: false
+      use_rotate_to_heading: false
       allow_reversing: false
       max_angular_accel: 0.8
       max_robot_pose_search_dist: 0.5

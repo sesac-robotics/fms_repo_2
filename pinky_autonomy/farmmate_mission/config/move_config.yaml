@@ -126,6 +126,7 @@ vision_edges: []
 #   path = FM 노드들을 이은 경로(모퉁이 호, 지도로 반지름 고름)를 Nav2 FollowPath 로 — won5 041 실주행 방식.
 #          첫 방향이 path_turn_deg 넘게 다르면 먼저 제자리 회전. 실물 미시험 → 처음엔 한 대만 path 로
 drive_mode: path        # 12-17 jiu: 기본을 path 로 (mate4 실주행 12-16). 바구니 없는 로봇은 path_footprint · path_rev_exit: false 를 따로
+coordinate_call: false  # free coordinate action endpoint (requires matching FMS + farmmate_msgs build)
 # path_turn_deg: 30.0
 # path_turn_w: 0.2
 # 충전 칸에서 나와 그래프로 (12-16): C1 · C2 (· C3 → N3) 는 CA 에서 다음 노드가 정면 → 그대로 앞으로.
