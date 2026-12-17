@@ -23,7 +23,8 @@ BAUD = 115200
 
 PAN_MIN = 50
 PAN_MAX = 130
-TILT_MIN = 70
+TILT_MIN = 60
+TILT_DEFAULT = 60
 TILT_MAX = 110
 
 MOVE_INTERVAL = 0.15
@@ -317,10 +318,10 @@ try:
             elif mode == "SCAN":
 
                 # Return tilt to center
-                if tilt < 90:
+                if tilt < TILT_DEFAULT:
                     cmd = "s"
 
-                elif tilt > 90:
+                elif tilt > TILT_DEFAULT:
                     cmd = "w"
 
                 else:

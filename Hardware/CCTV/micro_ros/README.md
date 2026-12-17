@@ -13,7 +13,7 @@ YOLOE `wild pig`와 `person`을 탐지하고 3프레임 확인 후 한 대상을
 
 ## 실행
 
-agent와 다른 프로그램이 동일 USB 포트를 동시에 사용하지 않도록 합니다. 펌웨어 부팅 시 PWM은 꺼져 있으며 `c` 또는 자동 실행 시 90/90으로 이동합니다. 종료 시 PWM을 해제하며 2초 명령 중단 watchdog도 있습니다. 외부 전원 차단을 대신하지 않습니다.
+agent와 다른 프로그램이 동일 USB 포트를 동시에 사용하지 않도록 합니다. 펌웨어 부팅 시 PWM은 꺼져 있으며 `c` 또는 자동 실행 시 90/60으로 이동합니다. 종료 시 PWM을 해제하며 2초 명령 중단 watchdog도 있습니다. 외부 전원 차단을 대신하지 않습니다.
 
 터미널 A (설치한 Agent 환경을 먼저 source):
 
@@ -44,7 +44,7 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 
 - `run_sector_stable.sh`: 최신 구간 스캔/추적 버전 (`yoloe26_sector_stable.py`, `cctv_ros_transport_stable.py`), 이동 간격 0.15초.
 - `run_sector_cctv.sh`: 구간 스캔 버전. `run_boar_test.sh`, `run_dual_cctv.sh`: 탐지 시험용 변형. 동시에 여러 제어기를 실행하지 않는다.
-- **TILT 미해결**: 사용자가 자동 추적 중 상하 움직임이 작동하지 않는 것 같다고 보고했다. 원인은 확인되지 않았으며 수정 완료로 간주하지 않는다. 수동 `w`/`s`와 상태 배열 세 번째 값(TILT 명령각)을 비교해 Python 제어/통신과 배선/전원/서보 문제를 구분해야 한다. TILT 범위는 70–110도, 중심 90도이며 상태 각도는 실측값이 아니다.
+- **TILT 미해결**: 사용자가 자동 추적 중 상하 움직임이 작동하지 않는 것 같다고 보고했다. 원인은 확인되지 않았으며 수정 완료로 간주하지 않는다. 수동 `w`/`s`와 상태 배열 세 번째 값(TILT 명령각)을 비교해 Python 제어/통신과 배선/전원/서보 문제를 구분해야 한다. TILT 범위는 60–110도, 중심 90도이며 상태 각도는 실측값이 아니다.
 - **PIR 미검증**: 현재 `pan_tilt_micro_ros.ino`에는 GPIO26 INPUT_PULLDOWN, 부팅 후 60초 대기, 200ms마다 `/cctv/pir/motion` (`std_msgs/Bool`, best effort) 발행 코드가 있다. 실제 센서/토픽/자동 추적 트리거 통합 동작은 확인되지 않았다. PIR 발행 구현만으로 CCTV 트리거 연동 완료를 의미하지 않는다.
 - `ir_gpio_test/`와 `ir_rx_test/`는 GPIO27의 별도 IR 진단 스케치이며 PIR 연동 펌웨어가 아니다. IRremote 라이브러리는 별도 설치한다. 업로드하면 기존 CCTV 펌웨어를 교체하므로 시험 후 CCTV 펌웨어를 다시 업로드해야 한다.
 - 이전 대화에서는 펌웨어 복구 업로드 성공이 보고되었지만, 실제 업로드된 바이너리와 현재 PIR 포함 소스의 일치 여부는 재확인되지 않았다.
@@ -66,3 +66,10 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 ## CCTV 전송·DB 저장 구현 (2026-12-17)
 
 최신 안정화 버전에 영상 UDP 송출과 탐지 이벤트 HTTP 전송을 추가했다. [FMS_SETUP.md](FMS_SETUP.md)의 관제 수신기·설정·실행 절차를 따른다. `run_fms_cctv.sh`는 별도 `Servers/FM/cctv_events.py` 수신기와 연동해 CctvEvent 테이블에 기록한다. 주소 미설정 시 기존 독립 실행을 유지한다. 로컬 HTTP/UDP·임시 DB 통합 시험을 통과했으며 실제 PC 간 연결은 관제 주소 확정 후 검증해야 한다. 이전 문단의 “FMS 미구현”은 당시 상태 기록이며, 지도 구역 표시는 여전히 미구현이다.
+
+
+## 기본 TILT 60° 변경 (2026-12-17)
+
+기본/중심 명령 `c`는 PAN 90°, TILT 60°로 이동한다. 스캔 복귀 TILT도 60°로 맞췄고 Python과 MCU의 TILT 허용 범위를 60–110°로 통일했다. 최소 확장으로 기본값이 하한에 있으므로 60°에서 `w`는 더 움직이지 않으며 `s`는 각도를 증가시킨다. 이는 명령 각도이며 물리 방향/실측 각도를 보장하지 않는다.
+
+**ESP32 펌웨어를 다시 빌드·업로드해야 적용된다.** Python만 바꾸고 이전 MCU 펌웨어를 사용하면 `c`가 여전히 90°로 이동한다. 자동 CCTV, 수동 제어, Agent를 종료하고 `build_firmware.sh`로 빌드한 다음 `build/esp32`를 업로드한다. 펌웨어 업로드 전후 모든 축은 PWM OFF 상태로 시작하고, `c` 또는 자동 CCTV 실행 시 새 기본 각도로 이동한다.

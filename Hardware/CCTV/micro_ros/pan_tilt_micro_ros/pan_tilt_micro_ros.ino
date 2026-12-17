@@ -13,9 +13,10 @@
 constexpr int PAN_PIN=19, TILT_PIN=18, STEP=1;
 constexpr int PIR_PIN = 26;
 constexpr uint32_t PIR_WARMUP_MS = 60000, PIR_PUBLISH_MS = 200;
-constexpr int PAN_MIN=50, PAN_MAX=130, TILT_MIN=70, TILT_MAX=110;
+constexpr int PAN_MIN=50, PAN_MAX=130, TILT_MIN=60, TILT_MAX=110;
 constexpr uint32_t WATCHDOG_MS=2000, MOVE_MS=100;
-int pan=90, tilt=90, reason=0;
+constexpr int PAN_DEFAULT=90, TILT_DEFAULT=60;
+int pan=PAN_DEFAULT, tilt=TILT_DEFAULT, reason=0;
 bool enabled=false, ready=false;
 uint32_t lastCommand=0, lastMove=0, ack=0;
 rcl_allocator_t allocator;
@@ -64,7 +65,7 @@ void receive(const void *msg) {
     reason=5; publishStatus(); return;
   }
   if (key=='c') {
-    pan=90; tilt=90; enabled=true; reason=0;
+    pan=PAN_DEFAULT; tilt=TILT_DEFAULT; enabled=true; reason=0;
   } else {
     if (!enabled) { reason=3; publishStatus(); return; }
     if ((uint32_t)(now-lastMove)<MOVE_MS) { reason=4; publishStatus(); return; }
