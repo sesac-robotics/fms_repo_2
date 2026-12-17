@@ -73,9 +73,23 @@ class MoveIO(RosIO):
         except ImportError:
             self.follow_ok = False
             self.log('farmmate_msgs 에 FollowCommand 없음 → 추종 상태 전환 끔 (fms_repo_2 main 의 farmmate_msgs 로 빌드)')
+        # 추종 등록 (12-17 사용자): FM 이 LCD 에 "앞에 서세요" 를 띄우면 = 추종 등록 시작 → 카메라 켬. 다음 move_cmd 가 오면 풂
+        self.registering = False
+        try:
+            from farmmate_msgs.msg import LcdDisplay
+            self.create_subscription(LcdDisplay, f'{self.pre}/display', self._on_display, RELIABLE)
+        except ImportError:
+            pass
         self.pclients, self.pjobs, self.pno = {}, {}, 0
 
     # ---- 추종 (12-16) ----
+    def _on_display(self, m):
+        if int(m.robot_id) in (0, int(self.robot_id)) and REGISTER_TEXT in str(m.text):
+            with self.cmd_lock:
+                if not self.registering:
+                    self.log(f'FM 화면 "{m.text}" → 추종 등록 시작')
+                self.registering = True
+
     def _on_follow_cmd(self, m):
         with self.cmd_lock:
             self.follow_queue.append((int(m.robot_id), int(m.action), int(m.reason), str(m.person_id)))
@@ -227,6 +241,7 @@ class MoveIO(RosIO):
     # ---- FM ----
     def _on_move_cmd(self, m):
         with self.cmd_lock:
+            self.registering = False          # 등록이 끝나거나 취소되면 FM 이 로봇을 움직임
             self.cmd_queue.append(mc.Cmd.from_msg(m))
 
     def take_cmds(self):
@@ -285,30 +300,32 @@ def next_run_id(trace_dir):
     return n
 
 
-class FollowProc:
-    """추종 프로그램 (person_following_v3/photo/run.sh) 을 추종 중에만 켬 (12-17 사용자).
-    FollowMode 가 ENTER · ON 이면 켜고, LEAVE · OFF 가 되면 Ctrl+C (5초 뒤 SIGTERM, 다시 3초 뒤 SIGKILL).
-    START 는 이미 지나갔으므로 --fms-start 카드 로 넘김 → 추종 프로그램은 FM 의 다음 UPDATE 부터 따라감.
-    죽으면 다시 켜지 않음 (같은 추종 중 반복 시작 방지). 다음 START 때 다시 켬"""
-    def __init__(self, io, folder, rid, ns):
-        self.io, self.folder, self.rid, self.ns = io, os.path.expanduser(folder), rid, ns
+REGISTER_TEXT = '앞에 서세요'   # FM manager.py 추종 등록 문구 (바뀌면 카메라가 안 켜짐)
+
+
+class ChildProc:
+    """추종 때만 켜는 프로그램 하나 (12-17 사용자: 충전소에서 대기 중엔 안 켬).
+    want 가 참이 되면 켜고, 거짓이 되면 Ctrl+C (5초 뒤 SIGTERM, 다시 3초 뒤 SIGKILL).
+    죽으면 다시 켜지 않음 (같은 추종 중 반복 시작 방지). want 가 거짓이 됐다가 다시 참이 되면 다시 켬"""
+    def __init__(self, io, folder, label, on_text, off_text):
+        self.io, self.folder, self.label = io, os.path.expanduser(folder), label
+        self.on_text, self.off_text = on_text, off_text
         self.proc, self.kill_at, self.done = None, None, False
 
-    def tick(self, want, person):
+    def tick(self, want, cmd_fn):
         p = self.proc
         if p is not None and p.poll() is not None:
-            self.io.log(f'추종 프로그램 꺼짐 (exit {p.returncode})')
+            self.io.log(f'{self.label} 꺼짐 (exit {p.returncode})')
             self.proc, self.kill_at, p = None, None, None
         if want and p is None and not self.done:
-            cmd = ['bash', 'run.sh', '--fms', str(self.rid), '--ns', '/' + self.ns, '--team-nav2', '1',
-                   '--fms-start', person or '-']
-            self.io.log(f'추종 시작 → 추종 프로그램 켬: {" ".join(cmd)} ({self.folder})')
+            cmd = cmd_fn()
+            self.io.log(f'{self.on_text} → {self.label} 켬: {" ".join(cmd)} ({self.folder})')
             self.proc = subprocess.Popen(cmd, cwd=self.folder, start_new_session=True)
             self.done = True
         elif not want:
             self.done = False
             if p is not None and self.kill_at is None:
-                self.io.log('추종 끝 → 추종 프로그램 끔 (Ctrl+C)')
+                self.io.log(f'{self.off_text} → {self.label} 끔 (Ctrl+C)')
                 self._signal(signal.SIGINT)
                 self.kill_at = (time.monotonic() + 5.0, signal.SIGTERM)
             elif p is not None and time.monotonic() >= self.kill_at[0]:
@@ -347,7 +364,9 @@ def main():
     ap.add_argument('--base-frame', default='base_footprint')
     ap.add_argument('--trace-dir', default='move_trace')
     ap.add_argument('--follow-dir', default='',
-                    help='추종 폴더 (person_following_v3/photo). 주면 FM 추종 START 때 추종 프로그램을 켜고 끝나면 끔 (12-17)')
+                    help='추종 폴더 (person_following_v3/photo). 주면 FM 이 "앞에 서세요" 를 띄울 때 카메라 전송 (cam_udp.py) 을, '
+                         'FM 추종 START 때 추종 프로그램 (run.sh) 을 켜고, 추종이 끝나면 둘 다 끔 (12-17)')
+    ap.add_argument('--fm-host', default='fmserver.local', help='카메라 사진 보낼 FM 서버 (--follow-dir 와 같이)')
     args = ap.parse_args()
     rid = args.robot_id or int((re.findall(r'\d+', args.ns) or ['0'])[-1])
     if not 1 <= rid <= 255:
@@ -377,7 +396,10 @@ def main():
     local = LocalServer(io, runner, cfg)
     from call_server import LocalServer
     local = LocalServer(io, runner, cfg)
-    fproc = FollowProc(io, args.follow_dir, rid, args.ns) if args.follow_dir else None
+    fproc = cproc = None
+    if args.follow_dir:
+        fproc = ChildProc(io, args.follow_dir, '추종 프로그램', '추종 시작', '추종 끝')
+        cproc = ChildProc(io, args.follow_dir, '카메라 전송', '추종 등록 · 추종 중', '추종 등록 · 추종 끝')
     try:
         orch.check_needs.update(vision=bool(cfg['vision_edges']) or bool(cfg.get('obstacle_avoid')), dock=True, bay=True,
                                 cdock=cfg.get('charger_mode') == 'lidar' and bool(cfg.get('chargers')))
@@ -425,7 +447,13 @@ def main():
                     else:
                         runner.tick(io, now)
                 if fproc is not None:
-                    fproc.tick(runner.follow.state in (mc.FollowMode.ENTER, mc.FollowMode.ON), runner.follow.person)
+                    following = runner.follow.state in (mc.FollowMode.ENTER, mc.FollowMode.ON)
+                    if following:
+                        io.registering = False   # 등록 끝 → 이제 추종 상태가 카메라를 붙잡음
+                    fproc.tick(following, lambda: ['bash', 'run.sh', '--fms', str(rid), '--ns', '/' + args.ns,
+                                                   '--team-nav2', '1', '--fms-start', runner.follow.person or '-'])
+                    cproc.tick(following or io.registering,
+                               lambda: ['python3', 'cam_udp.py', str(rid), '--to', args.fm_host])
                 for state, no, node, msg in runner.events:
                     io.send_status(state, no, node, msg)
                     io.log(f'→ FM #{no} {mc.STATE_NAME[state]} {node} {msg}'.rstrip())
@@ -456,6 +484,7 @@ def main():
         local.stop()
         if fproc is not None:
             fproc.close()
+            cproc.close()
         if runner.follow.active():           # 추종용 Nav2 값을 남겨 두지 않게 되돌리고 나감 (최대 follow_param_timeout + 1초)
             runner.follow.leave(io, time.monotonic(), '종료')
             t_end = time.monotonic() + float(cfg.get('follow_param_timeout', 3.0)) + 1.0

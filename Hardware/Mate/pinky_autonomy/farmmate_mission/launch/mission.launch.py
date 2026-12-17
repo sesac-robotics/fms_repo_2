@@ -10,8 +10,10 @@
                토픽 /<ns>/cdock/…, 기록 pdock_runs.csv). charger_stop = 라이다 → V 꼭짓점 정지 거리(cm), 실물 충전 단자에 맞게
   move_node  : /<ns>/move_cmd → /<ns>/move_status (설정 config/move_config.yaml)
   (vision:=true) ~/path_follow/path_follow_onboard.py — 카메라(camera_ros format:=RGB888)는 따로 켜야 함
-  (follow:=true) 사람 추종 (12-17): 켤 때는 cam_udp.py (카메라 → FM 사진, UDP 5000) 만. FM 이 등록 · 추종에 사진을 씀.
-                 추종 프로그램 (follow_dir/run.sh) 은 move_node 가 FM follow_cmd START 때 켜고, 추종이 끝나면 (STOP · move_cmd) 끔.
+  (follow:=true) 사람 추종 (12-17): 켤 때는 아무것도 안 켬 (충전소 대기 중 카메라 · 추종 없음).
+                 move_node 가 FM 화면 "앞에 서세요" (추종 등록) 때 cam_udp.py (카메라 → FM 사진, UDP 5000) 를 켜고,
+                 FM follow_cmd START 때 추종 프로그램 (follow_dir/run.sh) 을 켬. 추종이 끝나면 (STOP · move_cmd) 둘 다 끔.
+                 등록 중 move_cmd 가 오면 (등록 취소) 카메라 끔.
                  move_node 는 그때 Nav2 값도 추종용으로 바꾸고 되돌림. 카메라를 쓰므로 vision:=true 와 같이 쓰지 말 것
 기록: MISSION_LOG (기본 ~/mission_log)
 """
@@ -43,10 +45,7 @@ def _follow(context):
     d = os.path.expanduser(L('follow_dir').perform(context))
     if not os.path.isfile(os.path.join(d, 'run.sh')):
         raise RuntimeError(f'follow:=true: 추종 폴더에 run.sh 가 없음: {d} → follow_dir:=…/person_following_v3/photo')
-    return [
-        ExecuteProcess(cwd=d, output='screen', name='follow_cam',
-                       cmd=['python3', 'cam_udp.py', rid, '--to', L('fm_host').perform(context)]),
-    ]   # 추종 프로그램은 move_node 가 START 때 켬 (--follow-dir)
+    return []   # 확인만. 카메라 전송 · 추종 프로그램은 move_node 가 켬 (--follow-dir): FM "앞에 서세요" · START 때
 
 
 def generate_launch_description():
@@ -90,7 +89,8 @@ def generate_launch_description():
         Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen', additional_env=ONE_BLAS,
              arguments=['--ns', ns, '--robot-id', L('robot_id'), '--config', L('config'),
                         '--follow-dir', PythonExpression(["'", L('follow_dir'), "' if '", L('follow'),
-                                                          "'.lower() in ('true', '1') else ''"])]),
+                                                          "'.lower() in ('true', '1') else ''"]),
+                        '--fm-host', L('fm_host')]),
         ExecuteProcess(
             condition=IfCondition(L('vision')), cwd=L('vision_dir'), output='screen', name='path_follow',
             cmd=['python3', 'path_follow_onboard.py', '--model', 'path_v4.onnx', '--scan-front-deg', '180',
