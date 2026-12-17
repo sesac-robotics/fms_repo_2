@@ -11,15 +11,15 @@ from strawberry_transport.relay import run
 
 class StrawberryService:
     def __init__(self, url, relay_bind, relay_port, ai_host, ai_port):
-        self.http=httpx.Client(base_url=url.rstrip('/'),timeout=10)
+        self.http=httpx.Client(base_url=url.rstrip('/'),timeout=3)
         self.relay_args=((relay_bind,relay_port),(ai_host,ai_port))
         self.thread=None
     def start(self):
         self.thread=threading.Thread(target=run,args=self.relay_args,daemon=True,name='strawberry-udp-relay');self.thread.start()
     def start_session(self, payload):
         response=self.http.post('/strawberry/session/start',json=payload);response.raise_for_status();return response.json()
-    def stop_session(self):
-        response=self.http.post('/strawberry/session/stop');response.raise_for_status();return response.json()
+    def stop_session(self, session_id=None):
+        response=self.http.post('/strawberry/session/stop', params={"session_id": session_id} if session_id else None);response.raise_for_status();return response.json()
     def sessions(self, task_id=None):
         return self.read('/strawberry/sessions', params={'task_id': task_id} if task_id is not None else None)
     def results(self,session,limit,offset):

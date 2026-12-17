@@ -63,7 +63,7 @@ STRAWBERRY_INPUT=http://CAMERA_IP:5001/stream ./start.sh
 
 ## UDP 영상 전송
 
-저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0`로 송신기를 실행할 수 있다. 기본 비활성 상태이며 `/<노드명>/enable` SetBool 서비스로 활성화한다. FM에서는 `python -m strawberry_transport.relay --target AI_IP`로 전용 UDP 5100을 수신해 5101로 패킷을 전달한다. AI는 `udp://0.0.0.0:5101` 같은 입력 URL로 `strawberry_transport.receiver.Receiver`를 사용한다. JPEG 프레임과 차량 위치 메타데이터를 함께 받아 선택 관측 및 SQLite 확정 결과까지 전달한다.
+저장소 루트에서 ROS2 및 `farmmate_msgs`, OpenCV가 있는 차량 환경에 `python -m strawberry_transport.sender --robot-id 1 --host FM_IP --device /dev/video0 --ros-args -r __ns:=/mate1`로 송신기를 실행한다. 송신기는 비활성 상태에서 시작하고 FM이 `/mate1/strawberry_udp_sender/enable` SetBool 서비스로 제어한다. FM 전용 릴레이가 UDP 5100을 받아 AI의 5101에 전달한다. AI는 JPEG 프레임과 차량 위치 메타데이터를 함께 받아 선택 관측과 SQLite 확정 결과에 저장한다. [배포 가이드](docs/DEPLOYMENT.md)
 
 ## 동적 검사 세션
 

@@ -3,10 +3,23 @@ var StrawberryMonitor = (function () {
   var $ = UI.$, h = UI.h, base = "/api/strawberry";
   var camera = null, detail = null;
   var names = {
-    ripe: "완숙", semiripe: "반숙", unripe: "미숙", uncertain: "판정 불확실",
+    ripe: "완숙", semiripe: "반숙", unripe: "미숙", uncertain: "미판정",
     failed: "검사 실패", not_inspected: "검사 미수행", ripeness: "숙성도", disease: "병해"
   };
   var finished = { COMPLETED: "검사 종료", FAILED: "검사 실패 · 저장된 결과", CANCELLED: "검사 취소 · 저장된 결과" };
+
+  var phases = {
+    STARTING: "검사 준비 중", RUNNING: "딸기 검사 중", STOPPING: "잔여 검사 처리 중",
+    STOP_TIMEOUT: "검사 종료 시간 초과 · 확인 재시도 중", TRANSFERRING: "AI 결과 확정 · FM 저장 중",
+    TRANSFER_RETRY: "결과 전송 실패 · 재시도 중", STORED: "FM 저장 완료", FAILED: "검사 실패"
+  };
+  var outcomes = { completed: "검사 종료", partial: "부분 완료", failed: "검사 실패", timed_out: "시간 초과" };
+
+  function status(item) {
+    return item ? (item.phase === "STORED" ? (outcomes[item.completion] || finished[item.status]) + " · FM 저장 완료"
+      : phases[item.phase] || finished[item.status] || phases[item.status] || "검사 상태 확인 중")
+      : "재배지 진입 대기";
+  }
 
   function sessionUrl(session) { return base + "/sessions/" + encodeURIComponent(session); }
   function taskSessions(task, signal) {
@@ -22,7 +35,7 @@ var StrawberryMonitor = (function () {
       clearTimeout(camera.timer);
       camera = null;
     }
-    renderCamera(robot, null);
+    renderCamera(robot, null, robot && API.mode === "server" ? "딸기 검사 상태 확인 중" : "");
     if (!robot || API.mode !== "server") return;
     var request = { task: task, robot: robot, abort: new AbortController(), timer: null };
     camera = request;
@@ -31,16 +44,17 @@ var StrawberryMonitor = (function () {
     async function poll() {
       try {
         var list = await taskSessions(task, signal);
-        var active = list.sessions.find(function (item) {
-          return item.status === "RUNNING" && String(item.robot_id).replace(/^mate/, "") === String(robot);
+        var item = list.sessions.find(function (row) {
+          return String(row.robot_id).replace(/^mate/, "") === String(robot);
         });
+        var active = item && item.status === "RUNNING" && item;
         var url = active && sessionUrl(active.session);
         var data = url && await API.get(url + "/monitor?view=video", signal);
         if (camera === request) {
-          renderCamera(robot, data && data.video.live && data.video.overlay === "boxes" ? url + "/preview.mjpg" : null);
+          renderCamera(robot, data && data.video.live && data.video.overlay === "boxes" ? url + "/preview.mjpg" : null, status(item));
         }
       } catch (error) {
-        if (camera === request) renderCamera(robot, null);
+        if (camera === request) renderCamera(robot, null, "검사 서버 연결 실패");
       } finally {
         if (camera === request) request.timer = setTimeout(poll, 2000);
       }
@@ -48,16 +62,19 @@ var StrawberryMonitor = (function () {
     poll();
   }
 
-  async function report(task, el) {
+  async function report(task, el, live) {
     if (API.mode !== "server" || !el.isConnected || el.closest("[data-view][hidden]")) return;
     try {
       var response = await taskSessions(task);
       if (!el.isConnected || !response.sessions.length) return;
-      if (response.sessions.some(function (item) { return !finished[item.status]; })) {
-        el.textContent = "딸기 검사 결과 확정 대기 중";
+      var pending = response.sessions.find(function (item) { return !finished[item.status]; });
+      if (pending) {
+        if (live) return;
+        el.textContent = status(pending);
         setTimeout(function () { report(task, el); }, 3000);
         return;
       }
+      el.hidden = false;
       var selection = h("select", { "aria-label": "딸기 검사 세션" }, response.sessions.map(function (item) {
         return h("option", { value: item.session }, (item.location_id || "구역 미지정") + " · " + item.session.slice(4, 12));
       }));
@@ -72,6 +89,10 @@ var StrawberryMonitor = (function () {
         try {
           var data = await API.get(url + "/monitor?view=summary");
           if (!el.isConnected || selection.value !== session) return;
+          if (!data.summary) {
+            content.textContent = status(data.session) + (data.session.error ? " · " + data.session.error : "");
+            return;
+          }
           var groups = ["ripeness", "disease"].map(function (kind) {
             return h("section", {}, [h("h4", {}, names[kind]),
               h("dl", { class: "strawberry-counts" }, Object.entries(data.summary.attributes[kind]).flatMap(function (entry) {
@@ -79,7 +100,8 @@ var StrawberryMonitor = (function () {
               }))]);
           });
           content.replaceChildren(
-            h("p", {}, [h("strong", {}, data.summary.finalized_count + "개"), " · " + finished[data.session.status]]),
+            h("p", {}, [h("strong", {}, data.summary.finalized_count + "개"), " · " + status(data.session)]),
+            ...(data.session.error ? [h("p", { class: "muted" }, data.session.error)] : []),
             h("div", { class: "strawberry-final-groups" }, groups),
             h("button", { class: "btn sm", type: "button", onclick: showResults.bind(null, url, 0) }, "객체별 결과 보기")
           );

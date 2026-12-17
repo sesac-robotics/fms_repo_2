@@ -51,8 +51,10 @@
 <section class="view" data-view="farm" hidden><div class="mon">
   <div><div class="farms" id="farms"></div></div>
   <div class="mright" id="mright">
-    <div class="panel mrep"><h3>최근 순찰 보고서</h3><div id="mrep"></div></div>
-    <div class="panel mcam" id="mcam" hidden><h3 id="mcamt">로봇 카메라</h3><div class="cam" id="mcamv"></div></div>
+    <div class="panel mrep"><h3>최근 순찰 보고서</h3><div id="mrep"></div>
+      <details id="patrol-history" hidden><summary>순찰 이력</summary><div id="patrol-history-list"></div></details>
+    </div>
+    <div class="panel mcam" id="mcam" hidden><h3 id="mcamt">로봇 카메라</h3><div class="cam" id="mcamv"></div><p id="strawberry-camera-status" class="muted" role="status" hidden></p></div>
   </div>
 </div></section>
 

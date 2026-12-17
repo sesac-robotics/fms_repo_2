@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import re
 import sqlite3
 from typing import Annotated, Literal
@@ -18,7 +19,7 @@ SessionKey = Annotated[str, Path(pattern=r"^run_(active|[a-fA-F0-9-]{1,64})$")]
 ObservationKey = Annotated[str, Path(pattern=r"^[a-fA-F0-9]{32}$")]
 
 
-def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> FastAPI:
+def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None, strawberry_archive=None) -> FastAPI:
     app = FastAPI(title="FarmMate FM")
 
     @app.exception_handler(FmError)
@@ -172,19 +173,44 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
 
     @app.post('/strawberry/session/stop')
-    def strawberry_stop():
+    def strawberry_stop(session_id: str | None = None):
         if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
-        try: return strawberry.stop_session()
+        try: return strawberry.stop_session(session_id) if session_id else strawberry.stop_session()
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+
+    def archived(session):
+        return strawberry_archive.get(session) if strawberry_archive else None
+
+    def require_stored(row):
+        if row["phase"] != "STORED":
+            raise HTTPException(409, "FM에 확정 결과를 저장하는 중입니다")
 
     @app.get('/strawberry/sessions')
     def strawberry_sessions(task_id: str | None = None):
-        if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
-        try: return strawberry.sessions() if task_id is None else strawberry.sessions(task_id)
-        except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
+        local = []
+        if strawberry_archive:
+            rows = (strawberry_archive.rows("WHERE task_id=?", (task_id,))
+                    if task_id is not None else strawberry_archive.rows())
+            local = [strawberry_archive.metadata(row) for row in rows]
+            if local:
+                return {"sessions": local}
+        if strawberry is None:
+            return {"sessions": []} if strawberry_archive else JSONResponse(
+                {'detail': 'strawberry service not configured'}, status_code=503)
+        try:
+            return strawberry.sessions() if task_id is None else strawberry.sessions(task_id)
+        except httpx.HTTPError as exc:
+            raise HTTPException(502, "딸기 AI 세션을 조회할 수 없습니다") from exc
 
     @app.get('/strawberry/sessions/{session}/results')
-    def strawberry_results(session: str, limit: int = 100, offset: int = 0):
+    def strawberry_results(session: SessionKey, limit: int = 100, offset: int = 0):
+        row = archived(session)
+        if row:
+            require_stored(row)
+            try:
+                return {"session": session, "results": strawberry_archive.results(row["session_id"], limit, offset)}
+            except ValueError as exc:
+                raise HTTPException(400, str(exc)) from exc
         if strawberry is None: return JSONResponse({'detail':'strawberry service not configured'},status_code=503)
         try: return strawberry.results(session,limit,offset)
         except Exception as exc: return JSONResponse({'detail':str(exc)},status_code=502)
@@ -214,10 +240,24 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
 
     @app.get("/strawberry/sessions/{session}/monitor")
     def strawberry_monitor(session: SessionKey, view: Literal["video", "summary"] | None = None):
+        row = archived(session)
+        if row and view != "video":
+            payload = {"session": strawberry_archive.metadata(row),
+                       "summary": json.loads(row["summary"]) if row["phase"] == "STORED" else None}
+            if view is None:
+                payload.update(video={"available": False, "live": False}, recent=[], tracking_count=None)
+            return payload
         return strawberry_read(f"/strawberry/sessions/{session}/monitor", params={"view": view} if view else None)
 
     @app.get("/strawberry/sessions/{session}/objects/{object_uuid}")
     def strawberry_object(session: SessionKey, object_uuid: ObservationKey):
+        row = archived(session)
+        if row:
+            require_stored(row)
+            result = strawberry_archive.object(row["session_id"], object_uuid)
+            if result is None:
+                raise HTTPException(404, "검사 객체가 없습니다")
+            return result
         return strawberry_read(f"/strawberry/sessions/{session}/objects/{object_uuid}")
 
     @app.get("/strawberry/sessions/{session}/preview.mjpg")
@@ -226,6 +266,13 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None) -> Fas
 
     @app.get("/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
     def strawberry_crop(session: SessionKey, object_uuid: ObservationKey, observation_id: ObservationKey):
+        row = archived(session)
+        if row:
+            require_stored(row)
+            png = strawberry_archive.image(row["session_id"], object_uuid, observation_id)
+            if png is None:
+                raise HTTPException(404, "관측 이미지가 없습니다")
+            return Response(png, media_type="image/png", headers={"Cache-Control": "private, max-age=3600"})
         return strawberry_media(f"/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
 
     return app

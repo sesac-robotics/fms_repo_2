@@ -874,6 +874,10 @@ class Manager:
                 self._inspected(r)
             return
         want = (t.id, t.points[t.current]) if t is not None and t.type == "patrol" and r.state in ("INSPECTING", "TO_POINT") else None
+        strawberry_point = want and (self.g.area.get(self._node(want[1])) == "farm"
+                                     or self.places.get(want[1], {}).get("area") == "crop")
+        if strawberry_point or (want and self.g.area.get(r.node) == "farm"):
+            want = None                               # 딸기는 전용 UDP 검사 세션에서 처리
         if want != r.ai_stream:                         # AN: 포인트가 바뀔 때만 알려 주면 ai_client 가 새 사진마다 보낸다
             r.ai_stream, r.ai_loc = want, want[1] if want else None
             if want:
@@ -883,7 +887,7 @@ class Manager:
         if t is None or not self._online(r):
             return
         if r.state == "INSPECTING":
-            if r.answered and now - r.since >= INSPECT_DWELL:
+            if (r.answered or strawberry_point) and now - r.since >= INSPECT_DWELL:
                 self._inspected(r)
                 return
             if not r.answered and now - r.since >= AI_DOWN:

@@ -144,6 +144,7 @@ class RosDriver(Node):
             b.md = self.create_publisher(LcdDisplay, f"{ns}/display", RELIABLE)
             b.ma = self.create_publisher(PoseWithCovarianceStamped, f"{ns}/initialpose", RELIABLE)
             b.mx = self.create_client(SetBool, f"{ns}/emergency_stop")
+            b.strawberry_camera = self.create_client(SetBool, f"{ns}/strawberry_udp_sender/enable")
             b.mc = self.create_publisher(MoveCommand, f"{ns}/move_cmd", RELIABLE)
             if b.A:
                 self.get_logger().info(f"mate{b.id}: 로봇 지도가 달라 좌표를 바꿔 주고받음 (robot_tf.json {(TF.get(str(b.id)) or TF['all']).get('map', '')})")
@@ -218,6 +219,20 @@ class RosDriver(Node):
         self._ex.add_node(self)
         self._th = threading.Thread(target=self._ex.spin, daemon=True)
         self._th.start()
+
+    def set_strawberry_camera(self, rid, enabled):
+        client = self.bots[rid].strawberry_camera
+        if not client.wait_for_service(timeout_sec=1.0):
+            raise RuntimeError("strawberry camera service unavailable")
+        future = client.call_async(SetBool.Request(data=enabled))
+        done = threading.Event()
+        future.add_done_callback(lambda _: done.set())
+        if not done.wait(2.0):
+            future.cancel()
+            raise TimeoutError("strawberry camera acknowledgement timed out")
+        response = future.result()
+        if not response.success:
+            raise RuntimeError(response.message)
 
     def stop(self):
         self._ex.shutdown()

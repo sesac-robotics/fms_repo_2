@@ -64,11 +64,14 @@ def main():
         state_file = previous/'session_status.json'
         try: prior = json.loads(state_file.read_text())
         except (OSError, ValueError): continue
-        if prior.get('status') != 'RUNNING': continue
+        if prior.get('status') != 'RUNNING' and prior.get('archive_ready', True): continue
         recovery = dispatcher(previous, shared)
         summary = recovery.finish()
         problems = summary.get('recovery_problems', [])
-        prior.update(status='FAILED', error='worker_interrupted', recovery_pending=summary.get('pending'), recovery_problems=problems, recovery_incomplete=bool(summary.get('incomplete') or summary.get('failed')))
+        prior.update(status='FAILED', error='worker_interrupted', completion='partial',
+                     archive_ready=not summary.get('worker_alive'), pending=summary.get('pending',0),
+                     recovery_pending=summary.get('pending'), recovery_problems=problems,
+                     recovery_incomplete=bool(summary.get('incomplete') or summary.get('failed')))
         atomic_write(state_file, json.dumps(prior).encode())
         if prior['recovery_incomplete'] or problems: raise RuntimeError('session recovery failed: '+previous.name)
     lock=threading.Lock();shutdown=threading.Event();active={'thread':None,'stop':None,'session':None};op.capture=capture_edge
@@ -100,11 +103,12 @@ def main():
                         from urllib.parse import urlparse
                         from strawberry_transport.receiver import Receiver
                         url=urlparse(path);receiver=Receiver(url.hostname or '0.0.0.0',url.port or 5101,robot_id=str(config['robot_id']).removeprefix('mate'),trace_frames=os.getenv('STRAWBERRY_TRACE_FRAMES')=='1').start();seen=None;stream=None;last=time.monotonic()
+                        status('ready',input='running',session_id=sid)
                         while not read_stop.is_set():
                             got=receiver.get()
                             if not got or (got[0]['stream_id'],got[0]['frame_id'])==seen:
-                                if seen is not None and time.monotonic()-last>float(os.getenv('STRAWBERRY_INPUT_TIMEOUT','5')):
-                                    latest['error']='stream_disconnected';break
+                                if time.monotonic()-last>float(os.getenv('STRAWBERRY_INPUT_TIMEOUT','5')):
+                                    latest['error']='input_no_frames' if seen is None else 'stream_disconnected';break
                                 read_stop.wait(.01);continue
                             meta,jpeg,stamp=got
                             if stream is None:stream=meta['stream_id']
@@ -117,6 +121,7 @@ def main():
                     else:
                         cap=cv2.VideoCapture(path)
                         if not cap.isOpened():raise RuntimeError('input_open_failed')
+                        status('ready',input='running',session_id=sid)
                         while not read_stop.is_set():
                             ok,image=cap.read();stamp=time.monotonic()
                             if not ok:
@@ -131,7 +136,7 @@ def main():
                         receiver.close();metrics.update(receiver_stats=dict(receiver.assembler.stats),reassembled_frames=receiver.completed_frames)
                     if cap:cap.release()
                     latest['done']=True
-            source=threading.Thread(target=read,daemon=True);source.start();status('ready',input='running',session_id=sid)
+            source=threading.Thread(target=read,daemon=True);source.start()
             last=0;period=1/float(os.getenv('STRAWBERRY_PROCESSING_FPS','15'))
             while not stop.is_set() and not shutdown.is_set():
                 with frame_lock:frame,fid,done=latest['frame'],latest['id'],latest['done']
@@ -161,7 +166,7 @@ def main():
             if source.is_alive():raise RuntimeError('input thread did not stop')
         except Exception as exc:error=repr(exc)
         finally:
-            problems=[]
+            problems=[];summary={}
             if pipeline:
                 try:pipeline.close()
                 except Exception as exc:problems.append('pipeline: '+repr(exc))
@@ -169,13 +174,29 @@ def main():
                 try:
                     summary=disp.finish()
                     if summary.get('incomplete') or summary.get('failed') or summary.get('recovery_problems'):problems.append(str(summary))
-                except Exception as exc:problems.append('dispatcher: '+repr(exc))
-            if not frames and not stop.is_set() and not error:error='input_no_frames'
-            session_status('FAILED' if error or problems else 'COMPLETED',error=error,problems=problems,processed_frames=frames,received_frames=len(received_ids),receiver_stats=metrics.get('receiver_stats',{}))
+                except Exception as exc:
+                    problems.append('dispatcher: '+repr(exc))
+                    disp.stop=True
+            if not frames and not error:error='input_no_frames'
+            completion=('timed_out' if summary.get('incomplete') and (summary.get('pending') or summary.get('worker_alive')) else
+                        'partial' if problems or (error and frames) else 'failed' if error else 'completed')
+            terminal='FAILED' if error or problems else 'COMPLETED'
+            pending=summary.get('pending',0)
+            diagnostics=dict(error=error,problems=problems,completion=completion,pending=pending,
+                             processed_frames=frames,received_frames=len(received_ids),receiver_stats=metrics.get('receiver_stats',{}))
             atomic_write(out/'transport_metrics.json',json.dumps({'received_frame_ids':received_ids,'processed_frame_ids':processed_ids,'arrival_monotonic':arrival_times,'processing_monotonic':processing_times,**metrics}).encode())
+            if disp and disp.thread.is_alive():
+                session_status(terminal,archive_ready=False,**diagnostics)
+                # Publish the final SQLite snapshot only after its writer has stopped.
+                disp.thread.join()
+                with disp.spool.lock:
+                    diagnostics['pending']=disp.spool.db.execute("SELECT count(*) FROM jobs WHERE state IN ('QUEUED','RUNNING')").fetchone()[0]
+            if disp and (summary.get('worker_alive') or pending or not summary):
+                disp.spool.close()
             with lock:
+                session_status(terminal,archive_ready=True,**diagnostics)
                 active.update(thread=None,stop=None,session=None)
-                status('ready',input='idle',last_session=sid,last_status='FAILED' if error or problems else 'COMPLETED')
+                status('ready',input='idle',last_session=sid,last_status=terminal)
     def command(req):
         action=req.get('action')
         with lock:
@@ -188,6 +209,14 @@ def main():
                 except FileExistsError: return {'error':'session already exists'}
                 req['session_id']=sid;st=threading.Event();thread=threading.Thread(target=run_session,args=(req,st),daemon=True);active.update(thread=thread,stop=st,session=sid,robot_id=req['robot_id']);thread.start();return {'session_id':sid,'status':'STARTING'}
             if action=='stop':
+                sid=req.get('session_id')
+                if sid and sid!=active['session']:
+                    if isinstance(sid,str) and len(sid)<=64 and all(c in '0123456789abcdefABCDEF-' for c in sid):
+                        try: previous=json.loads((runs/('run_'+sid)/'session_status.json').read_text())
+                        except (OSError,ValueError): previous={}
+                        if previous.get('status') in ('COMPLETED','FAILED'):
+                            return {'session_id':sid,'status':previous['status']}
+                    return {'error':'session is not active'}
                 if active['thread'] is None:return {'error':'no active session'}
                 active['stop'].set();return {'session_id':active['session'],'status':'STOPPING'}
             if action=='status':return {'session_id':active['session'],'active':active['thread'] is not None}

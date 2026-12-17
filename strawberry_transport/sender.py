@@ -13,12 +13,13 @@ def main():
     import cv2
     import rclpy
     from rclpy.node import Node
+    from rclpy.utilities import remove_ros_args
     from rclpy.executors import ExternalShutdownException
     from rclpy.qos import QoSProfile, ReliabilityPolicy, HistoryPolicy
     from farmmate_msgs.msg import RobotPose
     from std_srvs.srv import SetBool
 
-    p=argparse.ArgumentParser();p.add_argument('--robot-id', type=int, required=True);p.add_argument('--camera-id', default='side');p.add_argument('--device', default='/dev/video0');p.add_argument('--host', required=True);p.add_argument('--port', type=int, default=5100);p.add_argument('--fps', type=float, default=15);p.add_argument('--width', type=int, default=640);p.add_argument('--height', type=int, default=480);p.add_argument('--quality', type=int, default=85);p.add_argument('--pose-max-age', type=float, default=.6);p.add_argument('--packet-interval-us',type=float,default=0);p.add_argument('--frame-log');p.add_argument('--active', action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser();p.add_argument('--robot-id', type=int, required=True);p.add_argument('--camera-id', default='side');p.add_argument('--device', default='/dev/video0');p.add_argument('--host', required=True);p.add_argument('--port', type=int, default=5100);p.add_argument('--fps', type=float, default=15);p.add_argument('--width', type=int, default=640);p.add_argument('--height', type=int, default=480);p.add_argument('--quality', type=int, default=85);p.add_argument('--pose-max-age', type=float, default=.6);p.add_argument('--packet-interval-us',type=float,default=0);p.add_argument('--frame-log');p.add_argument('--active', action='store_true');a=p.parse_args(remove_ros_args()[1:])
     if a.fps <= 0 or a.pose_max_age <= 0 or a.packet_interval_us < 0 or not 1 <= a.quality <= 100: p.error('invalid fps, pose age or quality')
     class Sender(Node):
         def __init__(self):
@@ -29,9 +30,10 @@ def main():
         def on_pose(self,msg):
             if msg.robot_id == a.robot_id:self.pose=msg
         def enable(self,req,res):
+            changed = self.enabled != req.data
             self.enabled=req.data
             if not self.enabled and self.cap is not None:self.cap.release();self.cap=None
-            if self.enabled:self.stream=str(uuid.uuid4());self.frame=0
+            if self.enabled and changed:self.stream=str(uuid.uuid4());self.frame=0
             res.success=True;res.message='enabled' if self.enabled else 'disabled';return res
         def tick(self):
             if not self.enabled:return

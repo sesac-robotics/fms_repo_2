@@ -17,9 +17,10 @@
 | `graph_path.py` | 그래프 선을 따라 촘촘한 경로 (`FM_NAV=follow` 일 때) |
 | `ros_driver.py` | 로봇과 ROS 2 통신 |
 | `camera.py` | 카메라 · CCTV 영상 받기 (UDP) |
-| `ai_client.py` | AI 서버에 사진 보내기 (순찰 · 추종, `AI_URL`) |
-| `db.py` | 관제 DB (SQLite `run/FM.db`, 표 5개: `UserInfo` · `RobotInfo` · `TaskInfo` · `RequestStop` · `RobotLog`) |
-| `FM.sql` | 표 5개 만드는 명령 (`db.py` 가 켤 때 실행 → `run/FM.db`) |
+| `ai_client.py` | 시설물 및 추종 AI에 사진 보내기 (`AI_URL`) |
+| `strawberry_patrol.py` | 순찰 구역 경계의 세션·카메라 제어 및 확정 결과 수집 |
+| `strawberry_archive.py` | 딸기 검사 이력, 객체 결과와 관측 이미지의 관제 DB 저장 및 조회 |
+| `db.py` · `FM.sql` | 관제 SQLite 초기화 및 조회 (`run/FM.db`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
 | `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일) · `graph_final.png` (발표용 지도 + 그래프 그림, `Tools/draw_graph_final.py`). `Tools/final_map_web.py` 가 만듦 |
@@ -45,11 +46,23 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `FM_RETRY_MAX` | `5` | 이동 · 도킹이 연달아 이만큼 실패하면 멈추고 관리자 알림 ([충전소로 복귀] 로 풂). `0` = 제한 없음 |
 | `FM_UTURN_BAN` | `1` | 좁은 곳(고랑 등)에서 로봇 뒤쪽으로 출발하는 길을 주지 않음 (지도상 제자리로 못 돌 때). `0` = 끔 |
 | `FM_PATROL_FLOW` | `1` | 순찰: 지점에서 서지 않고 이어서 감 (지난 지점은 '점검 완료'). `0` = 지점마다 서서 AI 점검 |
-| `STRAWBERRY_AI_URL` | 미설정 | 딸기 AI HTTP 주소. 설정 시 세션 API 프록시와 딸기 UDP 릴레이 활성화 |
+| `STRAWBERRY_AI_URL` | 미설정 | 딸기 AI HTTP 주소. 설정 시 순찰 연동, 세션 API 프록시와 딸기 UDP 릴레이 활성화 |
 | `STRAWBERRY_RELAY_BIND`, `STRAWBERRY_RELAY_PORT` | `0.0.0.0`, `5100` | 딸기 릴레이 수신 주소와 UDP 포트 |
 | `STRAWBERRY_AI_HOST`, `STRAWBERRY_AI_PORT` | `127.0.0.1`, `5101` | 딸기 AI 영상 수신 주소와 UDP 포트 |
 
-딸기 세션의 시작·종료와 결과 조회는 FM의 `/strawberry/` API로 요청한다. HTTP 요청 형식과 UDP 입력 주소는 [딸기 AI 연동 가이드](../AI/docs/INTEGRATION_GUIDE.md)를 참고한다.
+### 딸기 검사 순찰
+
+FM과 AI가 별도 PC라면 FM의 HTTP 주소와 UDP 목적지에 각각 같은 AI 호스트를 지정한다. 차량과 FM은 기존 ROS 도메인 설정을 사용한다.
+
+```bash
+STRAWBERRY_AI_URL=http://farmmate-ai.local:8200 \
+STRAWBERRY_AI_HOST=farmmate-ai.local \
+  Servers/FM/fms.sh 3
+```
+
+FM은 `ALL` 순찰이 그래프의 `farm` 구역에 진입할 때 세션을 자동 생성한다. 현재 경계는 진입 `O1 → F2E`, 이탈 `F2E → O1`이다. 차량에서 `/mate3/strawberry_udp_sender/enable`을 제공하도록 [차량 송신기를 실행한다](../AI/docs/DEPLOYMENT.md). 운영자는 관리자 GUI에서 순찰을 요청하고 모니터링과 순찰 이력을 확인한다.
+
+FM은 진입·이탈과 임무 상태를 기존 관제 루프에서 읽고, HTTP·ROS 제어와 결과 수집은 별도 스레드에서 처리한다. 미배정 임무를 취소하면 검사 세션이 없다. 검사 중 관리자 복귀나 임무 종료는 진행 중인 검사도 종료한다. 최종 결과와 이미지가 저장되면 FM DB로 보고서를 조회할 수 있다. API 순서 및 저장 상태는 [딸기 AI 연동 가이드](../AI/docs/INTEGRATION_GUIDE.md)에 있다.
 
 ## 구현
 

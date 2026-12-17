@@ -55,3 +55,39 @@ CREATE TABLE IF NOT EXISTS RobotLog (
 CREATE INDEX IF NOT EXISTS ix_log_robot_time ON RobotLog(robot_id, logged_at);
 CREATE INDEX IF NOT EXISTS ix_log_type_time ON RobotLog(event_type, logged_at);
 CREATE INDEX IF NOT EXISTS ix_log_time ON RobotLog(logged_at);
+
+-- Strawberry inspection archive. Only STORED sessions expose their complete results.
+CREATE TABLE IF NOT EXISTS StrawberrySession (
+  session_id TEXT PRIMARY KEY,
+  task_id INTEGER NOT NULL REFERENCES TaskInfo(task_id),
+  robot_id INTEGER NOT NULL REFERENCES RobotInfo(robot_id),
+  location_id TEXT NOT NULL,
+  phase TEXT NOT NULL,
+  ai_status TEXT,
+  completion TEXT,
+  error TEXT,
+  transfer_error TEXT,
+  offset INTEGER NOT NULL DEFAULT 0,
+  summary TEXT,
+  camera_pending INTEGER NOT NULL DEFAULT 0,
+  updated REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_strawberry_task ON StrawberrySession(task_id, updated);
+CREATE TABLE IF NOT EXISTS StrawberryObject (
+  session_id TEXT NOT NULL REFERENCES StrawberrySession(session_id),
+  object_uuid TEXT NOT NULL,
+  position INTEGER NOT NULL,
+  finalized REAL NOT NULL,
+  result TEXT NOT NULL,
+  PRIMARY KEY (session_id, object_uuid),
+  UNIQUE (session_id, position)
+);
+CREATE TABLE IF NOT EXISTS StrawberryImage (
+  session_id TEXT NOT NULL,
+  object_uuid TEXT NOT NULL,
+  observation_id TEXT NOT NULL,
+  role TEXT NOT NULL,
+  png BLOB NOT NULL,
+  PRIMARY KEY (session_id, object_uuid, observation_id),
+  FOREIGN KEY (session_id, object_uuid) REFERENCES StrawberryObject(session_id, object_uuid)
+);

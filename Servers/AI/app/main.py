@@ -174,10 +174,10 @@ async def start_session(payload: SessionStart, request: Request):
 
 
 @app.post("/strawberry/session/stop")
-async def stop_session(request: Request):
+async def stop_session(request: Request, session_id: str | None = None):
     engine = getattr(request.app.state, 'engine', None)
     if not engine: raise HTTPException(503, 'engine unavailable')
-    try: return await asyncio.to_thread(engine.send_command, {'action': 'stop'})
+    try: return await asyncio.to_thread(engine.send_command, {'action': 'stop', **({'session_id': session_id} if session_id else {})})
     except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     except (OSError, RuntimeError) as exc: raise HTTPException(503, str(exc)) from exc
 

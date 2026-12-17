@@ -17,6 +17,8 @@ from db import Db
 from manager import Manager
 from ros_driver import RosDriver
 from strawberry_service import StrawberryService
+from strawberry_archive import StrawberryArchive
+from strawberry_patrol import StrawberryPatrol
 from trace_log import Trace
 
 DT = 0.1
@@ -61,6 +63,8 @@ def main():
     path = os.environ.get("FM_DB") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "run", "FM.db")
     db = Db(path, robots, old_web_db=os.environ.get("WEB_DB"))    # 처음 켤 때 예전 웹 계정(web.db)을 옮겨 옴
     print(f"DB: {path}" + (f" (끝나지 않은 작업 {db.left}개 = 지난번 관제가 꺼져서 취소로)" if db.left else ""), flush=True)
+    archive = StrawberryArchive(db)
+    patrol = StrawberryPatrol(strawberry, archive, driver.set_strawberry_camera) if strawberry else None
     m = Manager(g, data, driver, robots, ai=ai, db=db)
     if ai:
         ai.bind(m)
@@ -68,21 +72,33 @@ def main():
     m.on_trace = Trace(os.environ.get("TRACE"))          # 오간 것을 화면에 한 줄씩, TRACE=파일 이면 파일에도
     driver.bind(m)
     driver.start()
+    if patrol:
+        patrol.start()
+    loop_stop = threading.Event()
 
     def loop():
-        while True:
+        while not loop_stop.is_set():
             t = time.monotonic()
             try:
                 with m.lock:
                     m.tick()
+                    if patrol:
+                        inside = [r for r in m.robots.values() if r.task and r.task.type == "patrol"
+                                  and r.task.status == "IN_PROGRESS"
+                                  and g.area.get(r.node) == "farm"]
+                        patrol.observe(((r.task.id, r.id, "farm") for r in inside),
+                                       ((r.task.id, r.id, "farm") for r in inside if m._online(r) and not r.stuck))
             except Exception:
                 traceback.print_exc()                    # 한 번 잘못돼도 서버는 계속
             time.sleep(max(0.0, DT - (time.monotonic() - t)))
 
     threading.Thread(target=loop, daemon=True).start()
     try:
-        uvicorn.run(make_app(m, data, cams, ai, strawberry=strawberry), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
+        uvicorn.run(make_app(m, data, cams, ai, strawberry=strawberry, strawberry_archive=archive), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
     finally:
+        loop_stop.set()
+        if patrol:
+            patrol.close()
         driver.stop()
 
 

@@ -23,13 +23,11 @@ curl http://127.0.0.1:8200/health
 
 ```bash
 export ROS_DOMAIN_ID=<robot-domain>
-python3 -m strawberry_transport.sender --robot-id 3 --host <FM_IP> --port 5100 --device /dev/video0
-ros2 service call /strawberry_udp_sender/enable std_srvs/srv/SetBool '{data: true}'
-ros2 service call /strawberry_udp_sender/enable std_srvs/srv/SetBool '{data: false}'
-python3 -m strawberry_transport.relay --target <AI_IP> --port 5100 --target-port 5101
+python3 -m strawberry_transport.sender --robot-id 3 --host <FM_HOST> --port 5100 --device /dev/video0 --ros-args -r __ns:=/mate3
+ros2 service list | rg '/mate3/strawberry_udp_sender/enable'
 ```
 
-릴레이 기본 수신 버퍼 요청은 4 MiB이며 시작 로그의 effective 값을 확인한다. 위 릴레이 명령은 독립 실행 예다. FM 운영 서비스의 연동 완성이나 자동 카메라 제어를 의미하지 않는다.
+차량 번호, ROS 네임스페이스와 장치 경로는 차량에 맞춘다. 운영 중에는 FM이 카메라를 활성화하므로 송신기를 기본 비활성 상태로 켠다. FM의 `STRAWBERRY_AI_URL`을 설정하면 릴레이도 함께 시작한다. 릴레이 기본 수신 버퍼 요청은 4 MiB이며 시작 로그의 effective 값을 확인한다. [FM 실행 설정](../../FM/README.md)
 
 결과는 `STRAWBERRY_RUNS_DIR/run_<session_id>/` 아래 SQLite 큐, JSONL 및 선택 crop으로 보존된다. 기존 입력 방식은 `run_active`를 사용한다. 실행 로그는 표준 출력이며 셸 또는 서비스 관리자가 수집한다. 출력 디렉터리를 저장소 밖에 두는 것을 권장한다. 모델 초기화 실패 시 서버 로그, GPU 접근 및 엔진 호환성을 확인한다. 세션 실패 시 세션 상태의 `error`/`problems`, 작업 큐 및 저장 공간을 확인한다. 미완료 큐나 선택 이미지를 임의 삭제하면 복구가 불가능할 수 있다.
 
