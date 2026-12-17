@@ -185,6 +185,20 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, strawberry=None, strawb
         if row["phase"] != "STORED":
             raise HTTPException(409, "FM에 확정 결과를 저장하는 중입니다")
 
+    @app.get("/strawberry/report")
+    def strawberry_report(task_id: int):
+        if strawberry_archive is None:
+            raise HTTPException(404, "딸기 검사 보고서가 없습니다")
+        return strawberry_archive.report(task_id)
+
+    @app.get("/strawberry/report/objects")
+    def strawberry_report_objects(task_id: int, limit: Annotated[int, Query(ge=1, le=100)] = 20,
+                                  offset: Annotated[int, Query(ge=0)] = 0, rack: str | None = None,
+                                  face: str | None = None, unclassified: bool = False, disease: bool = False):
+        if strawberry_archive is None:
+            raise HTTPException(404, "딸기 검사 보고서가 없습니다")
+        return strawberry_archive.report_objects(task_id, limit, offset, rack, face, unclassified, disease)
+
     @app.get('/strawberry/sessions')
     def strawberry_sessions(task_id: str | None = None):
         local = []

@@ -2,13 +2,15 @@
 from __future__ import annotations
 
 import os
+import json
 import threading
 import time
 import traceback
+from pathlib import Path
 
 import uvicorn
 
-from navgraph import load_testbed
+from navgraph import DEFAULT_GRAPH, load_testbed
 
 from ai_client import AiClient
 from api import make_app
@@ -19,9 +21,28 @@ from ros_driver import RosDriver
 from strawberry_service import StrawberryService
 from strawberry_archive import StrawberryArchive
 from strawberry_patrol import StrawberryPatrol
+from strawberry_transport.inspection_map import InspectionMap
 from trace_log import Trace
 
 DT = 0.1
+
+
+def inspection_layout(data, bots):
+    path = Path(os.environ.get("FM_STRAWBERRY_MAP") or DEFAULT_GRAPH.with_name("strawberry_inspection.json"))
+    if not path.is_file():
+        return None
+    layout = json.loads(path.read_text(encoding="utf-8"))
+    edges = {frozenset(edge) for edge in data["edges"] + data.get("oneway", [])}
+    farm = set(data.get("areas", {}).get("farm", []))
+    for lane in layout["lanes"]:
+        nodes = lane["nodes"]
+        if len(nodes) < 2 or set(nodes) - farm or any(frozenset(edge) not in edges for edge in zip(nodes, nodes[1:])):
+            raise ValueError(f"Inspection lane must follow the farm graph: {nodes}")
+        lane["points"] = [data["nodes"][node] for node in nodes]
+    layout["transforms"] = {str(rid): {"inverse": bot.Ai, "offset": bot.t}
+                            for rid, bot in bots.items() if bot.A}
+    InspectionMap(layout)
+    return layout
 
 
 def main():
@@ -64,7 +85,13 @@ def main():
     db = Db(path, robots, old_web_db=os.environ.get("WEB_DB"))    # 처음 켤 때 예전 웹 계정(web.db)을 옮겨 옴
     print(f"DB: {path}" + (f" (끝나지 않은 작업 {db.left}개 = 지난번 관제가 꺼져서 취소로)" if db.left else ""), flush=True)
     archive = StrawberryArchive(db)
-    patrol = StrawberryPatrol(strawberry, archive, driver.set_strawberry_camera) if strawberry else None
+    layout = None
+    if strawberry:
+        try:
+            layout = inspection_layout(data, driver.bots)
+        except (OSError, TypeError, ValueError, KeyError) as exc:
+            print(f"딸기 검사 위치 설정 확인 필요: {exc}", flush=True)
+    patrol = StrawberryPatrol(strawberry, archive, driver.set_strawberry_camera, layout) if strawberry else None
     m = Manager(g, data, driver, robots, ai=ai, db=db)
     if ai:
         ai.bind(m)

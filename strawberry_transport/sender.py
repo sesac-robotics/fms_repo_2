@@ -19,7 +19,9 @@ def main():
     from farmmate_msgs.msg import RobotPose
     from std_srvs.srv import SetBool
 
-    p=argparse.ArgumentParser();p.add_argument('--robot-id', type=int, required=True);p.add_argument('--camera-id', default='side');p.add_argument('--device', default='/dev/video0');p.add_argument('--host', required=True);p.add_argument('--port', type=int, default=5100);p.add_argument('--fps', type=float, default=15);p.add_argument('--width', type=int, default=640);p.add_argument('--height', type=int, default=480);p.add_argument('--quality', type=int, default=85);p.add_argument('--pose-max-age', type=float, default=.6);p.add_argument('--packet-interval-us',type=float,default=0);p.add_argument('--frame-log');p.add_argument('--active', action='store_true');a=p.parse_args(remove_ros_args()[1:])
+    p=argparse.ArgumentParser();p.add_argument('--robot-id', type=int, required=True);p.add_argument('--camera-id', default='side');p.add_argument('--device', default='/dev/video0');p.add_argument('--host', required=True);p.add_argument('--port', type=int, default=5100);p.add_argument('--fps', type=float, default=15);p.add_argument('--width', type=int, default=640);p.add_argument('--height', type=int, default=480);p.add_argument('--quality', type=int, default=85);p.add_argument('--pose-max-age', type=float, default=.6);p.add_argument('--packet-interval-us',type=float,default=0);p.add_argument('--frame-log');p.add_argument('--active', action='store_true')
+    p.add_argument('--camera-side', choices=('left', 'right'), default='right')
+    a=p.parse_args(remove_ros_args()[1:])
     if a.fps <= 0 or a.pose_max_age <= 0 or a.packet_interval_us < 0 or not 1 <= a.quality <= 100: p.error('invalid fps, pose age or quality')
     class Sender(Node):
         def __init__(self):
@@ -49,7 +51,7 @@ def main():
             if not ok:return
             pose=self.pose;stamp=(pose.stamp.sec+pose.stamp.nanosec/1e9) if pose else None;age=(capture-stamp)*1000 if stamp is not None else None
             valid=bool(pose and pose.localized and age is not None and 0<=age<=a.pose_max_age*1000)
-            meta={'version':1,'robot_id':a.robot_id,'camera_id':a.camera_id,'camera_side':'right','stream_id':self.stream,'frame_id':self.frame,'capture_timestamp':capture,'pose_timestamp':stamp,'pose_age_ms':age,'pose_valid':valid,'coordinate_frame':'map','x':float(pose.x) if valid else None,'y':float(pose.y) if valid else None,'yaw':float(pose.yaw) if valid else None,'speed':float(pose.speed) if valid else None,'pose_source':'robot_pose_message_stamp'}
+            meta={'version':1,'robot_id':a.robot_id,'camera_id':a.camera_id,'camera_side':a.camera_side,'stream_id':self.stream,'frame_id':self.frame,'capture_timestamp':capture,'pose_timestamp':stamp,'pose_age_ms':age,'pose_valid':valid,'coordinate_frame':'map','x':float(pose.x) if valid else None,'y':float(pose.y) if valid else None,'yaw':float(pose.yaw) if valid else None,'speed':float(pose.speed) if valid else None,'pose_source':'robot_pose_message_stamp'}
             try:
                 for packet in packetize(jpeg.tobytes(),meta):
                     self.sock.sendto(packet,(a.host,a.port));self.bytes+=len(packet)

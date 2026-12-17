@@ -49,6 +49,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `STRAWBERRY_AI_URL` | 미설정 | 딸기 AI HTTP 주소. 설정 시 순찰 연동, 세션 API 프록시와 딸기 UDP 릴레이 활성화 |
 | `STRAWBERRY_RELAY_BIND`, `STRAWBERRY_RELAY_PORT` | `0.0.0.0`, `5100` | 딸기 릴레이 수신 주소와 UDP 포트 |
 | `STRAWBERRY_AI_HOST`, `STRAWBERRY_AI_PORT` | `127.0.0.1`, `5101` | 딸기 AI 영상 수신 주소와 UDP 포트 |
+| `FM_STRAWBERRY_MAP` | 그래프의 옆 파일 `strawberry_inspection.json` | 랙·면 및 방향성 검사 구간 설정. Docker에서는 컨테이너에서 읽을 수 있는 경로 사용 |
 
 ### 딸기 검사 순찰
 
@@ -63,6 +64,10 @@ STRAWBERRY_AI_HOST=farmmate-ai.local \
 FM은 `ALL` 순찰이 그래프의 `farm` 구역에 진입할 때 세션을 자동 생성한다. 현재 경계는 진입 `O1 → F2E`, 이탈 `F2E → O1`이다. 차량에서 `/mate3/strawberry_udp_sender/enable`을 제공하도록 [차량 송신기를 실행한다](../AI/docs/DEPLOYMENT.md). 운영자는 관리자 GUI에서 순찰을 요청하고 모니터링과 순찰 이력을 확인한다.
 
 FM은 진입·이탈과 임무 상태를 기존 관제 루프에서 읽고, HTTP·ROS 제어와 결과 수집은 별도 스레드에서 처리한다. 미배정 임무를 취소하면 검사 세션이 없다. 검사 중 관리자 복귀나 임무 종료는 진행 중인 검사도 종료한다. 최종 결과와 이미지가 저장되면 FM DB로 보고서를 조회할 수 있다. API 순서 및 저장 상태는 [딸기 AI 연동 가이드](../AI/docs/INTEGRATION_GUIDE.md)에 있다.
+
+관리자 순찰 보고서는 한 임무의 저장된 모든 검사 세션을 읽어 농장 전체, 랙, 면, 위치 미분류를 집계한다. 랙 또는 면의 지도 버튼은 해당 관측 방향을 기존 보고서 지도에 표시한다. DB에는 객체별 랙·면과 세션의 지도 설정·면별 처리 프레임 수를 저장한다. 랙별 결과표와 농장 전체 결과표는 조회할 때 계산한다.
+
+`map/strawberry_inspection.json`에는 운영 지도에서 도출한 후보 구간이 있다. 현장에서 왼쪽 카메라 시야, 로봇과 FM 지도 정합, 랙 이름을 확인한 환경에서만 설정 사본을 `verified: true`로 활성화한다. 현재 `ALL` 경로의 왼쪽 카메라는 북쪽 랙 두 면의 후보 관측 방향만 포함한다. [관측 구간과 방향](../AI/docs/INTEGRATION_GUIDE.md#랙과-면의-관측-구간)
 
 ## 구현
 

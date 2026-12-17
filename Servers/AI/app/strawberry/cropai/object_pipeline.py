@@ -15,7 +15,7 @@ from .observations import ObservationPool,capture,containment,intersection
 
 
 class ObjectPipeline:
-    def __init__(self,detector,tracker,models,config=None,output=None):
+    def __init__(self,detector,tracker,models,config=None,output=None,*,journals=('objects','inspections','observations','batches')):
         self.detector,self.tracker=detector,tracker;self.config=config or {};self.mode=self.config.get('mode','D')
         if self.mode not in ('B','C','D'):raise ValueError('Object mode must be B/C/D; A uses preserved runner')
         self.models={c['model_id']:(adapter,c) for adapter,c in models}
@@ -29,7 +29,7 @@ class ObjectPipeline:
         self.output=Path(output) if output else None;self.files={};self.recent_final=deque(maxlen=16)
         if self.output:
             self.output.mkdir(parents=True,exist_ok=True)
-            for name in ('objects','inspections','observations','batches'):
+            for name in journals:
                 self.files[name]=(self.output/(name+'.jsonl')).open('a')
 
     def log(self,kind,row):

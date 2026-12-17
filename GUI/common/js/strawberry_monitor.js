@@ -62,16 +62,97 @@ var StrawberryMonitor = (function () {
     poll();
   }
 
-  async function report(task, el, live) {
+  function distributions(group, complete) {
+    var headings = ["ripeness", "disease"].map(function (kind) {
+      return h("section", {}, [h("h4", {}, names[kind]), h("dl", { class: "strawberry-counts" },
+        Object.entries(group.attributes[kind]).flatMap(function (entry) {
+          var ratio = group.ratios && group.ratios[kind][entry[0]];
+          return [h("dt", {}, names[entry[0]] || entry[0]),
+            h("dd", { class: "num" }, entry[1] + "개" + (ratio == null ? "" : " · " + (ratio * 100).toFixed(1) + "%"))];
+        }))]);
+    });
+    return [h("p", {}, [h("strong", {}, group.finalized_count + "개"),
+      complete ? " · 병해 정상 " + group.normal_count + "개 · 두 항목 판정 " + group.completed_count +
+        "개 · 실패 " + group.failed_count + "개 · 미판정 " + group.uncertain_count +
+        "개 · 미수행 " + group.not_inspected_count + "개" : ""]),
+      h("div", { class: "strawberry-final-groups" }, headings)];
+  }
+
+  function renderPatrolReport(task, el, data, map) {
+    var listUrl = base + "/report/objects?task_id=" + encodeURIComponent(task);
+    var open = function (query) { showResults(listUrl + query, 0, true); };
+    var detailButton = function (title, query) {
+      return h("button", { class: "btn sm", type: "button", onclick: function () { open(query); } }, title);
+    };
+    var stateLabel = { unconfigured: "위치 확인 필요", inspected: "검사 영상 처리 완료",
+      not_inspected: "미검사", partial: "검사 부분 완료", partial_coverage: "일부 면 검사" };
+    el.hidden = false;
+    var farm = h("div", { class: "strawberry-farm" }, [
+      h("h3", {}, "농장 전체 검사 현황"),
+      h("p", { class: "muted" }, data.sessions.map(status).join(" · ")),
+      ...data.sessions.filter(function (session) { return session.error; }).map(function (session) {
+        return h("p", { class: "muted" }, session.error);
+      }),
+      ...(data.sessions.some(function (session) { return session.phase === "STORED"; }) ? [
+        ...distributions(data.farm, true),
+        h("p", {}, "위치 미분류 " + data.unclassified.finalized_count + "개"),
+        detailButton("객체별 결과 보기", ""),
+        data.unclassified.finalized_count ? detailButton("미분류 결과", "&unclassified=true") : null,
+        detailButton("병해 증거 이미지", "&disease=true")
+      ] : [])
+    ]);
+    var rackRows = data.racks.map(function (rack) {
+      var rackQuery = "&rack=" + encodeURIComponent(rack.id);
+      return h("details", { class: "strawberry-rack" }, [
+        h("summary", {}, rack.label + " · " + rack.finalized_count + "개 · " + stateLabel[rack.inspection_status]),
+        ...distributions(rack, true),
+        h("div", { class: "strawberry-faces" }, rack.faces.map(function (face) {
+          var query = rackQuery + "&face=" + encodeURIComponent(face.id);
+          var paths = data.paths.filter(function (lane) { return lane.rack_id === rack.id && lane.face_id === face.id; });
+          return h("section", {}, [
+            h("h4", {}, face.label + " · " + stateLabel[face.inspection_status]),
+            face.frames ? h("p", { class: "muted" }, face.frames + " 프레임 처리") : null,
+            ...distributions(face, true),
+            detailButton("이 면 결과", query),
+            detailButton("병해 증거", query + "&disease=true"),
+            map && paths.length ? h("button", { class: "btn sm", type: "button", onclick: function () {
+              map.inspection(paths);
+              map.svg.scrollIntoView({ block: "nearest" });
+            } }, "지도에서 보기") : null
+          ]);
+        }))
+      ]);
+    });
+    el.replaceChildren(farm, ...rackRows);
+    if (data.racks.length && !data.verified_layout) {
+      el.insertBefore(h("p", { class: "muted" }, "현장 확인 전 후보 검사 구간입니다. 객체는 위치 미분류로 집계합니다."), rackRows[0]);
+    }
+    if (map) map.inspection(data.paths);
+  }
+
+  async function report(task, el, live, map) {
     if (API.mode !== "server" || !el.isConnected || el.closest("[data-view][hidden]")) return;
     try {
+      var patrol = await API.get(base + "/report?task_id=" + encodeURIComponent(task));
+      if (!el.isConnected) return;
+      if (patrol.sessions.length) {
+        var busy = patrol.sessions.some(function (session) { return !finished[session.status]; });
+        if (live && !patrol.sessions.some(function (session) { return session.phase === "STORED"; })) return;
+        renderPatrolReport(task, el, patrol, map);
+        if (busy && !live) setTimeout(function () { report(task, el, false, map); }, 3000);
+        return;
+      }
       var response = await taskSessions(task);
-      if (!el.isConnected || !response.sessions.length) return;
+      if (!el.isConnected) return;
+      if (!response.sessions.length) {
+        if (!live) el.textContent = "이 순찰의 딸기 검사 기록이 없습니다";
+        return;
+      }
       var pending = response.sessions.find(function (item) { return !finished[item.status]; });
       if (pending) {
         if (live) return;
         el.textContent = status(pending);
-        setTimeout(function () { report(task, el); }, 3000);
+        setTimeout(function () { report(task, el, false, map); }, 3000);
         return;
       }
       el.hidden = false;
@@ -137,19 +218,23 @@ var StrawberryMonitor = (function () {
       if (detail === request && dialog.open) body.textContent = error.message;
     }
   }
-  function showResults(url, offset) {
+  function showResults(url, offset, patrol) {
     var limit = 20;
-    loadDetail(url, "/results?limit=" + limit + "&offset=" + offset, function (body, data) {
+    var back = function () { showResults(url, offset, patrol); };
+    loadDetail(url, (patrol ? "&" : "/results?") + "limit=" + limit + "&offset=" + offset, function (body, data) {
       body.replaceChildren(...data.results.map(function (row) {
         var attrs = row.result.attributes || {};
         return h("p", { class: "strawberry-result-row" }, [
-          h("button", { class: "btn sm num", type: "button", onclick: openObject.bind(null, url, row.object_uuid) }, row.object_uuid.slice(0, 8)),
+          h("button", { class: "btn sm num", type: "button",
+            onclick: openObject.bind(null, patrol ? sessionUrl(row.session) : url, row.object_uuid, back) }, row.object_uuid.slice(0, 8)),
           h("span", {}, attributeLabel(attrs.ripeness, "ripeness") + " · " + attributeLabel(attrs.disease, "disease"))
         ]);
       }));
       if (!data.results.length) body.appendChild(h("p", {}, "이 페이지에 확정 결과가 없습니다"));
-      if (offset) body.appendChild(h("button", { class: "btn sm", onclick: showResults.bind(null, url, offset - limit) }, "이전"));
-      if (data.results.length === limit) body.appendChild(h("button", { class: "btn sm", onclick: showResults.bind(null, url, offset + limit) }, "다음"));
+      if (offset) body.appendChild(h("button", { class: "btn sm", onclick: showResults.bind(null, url, offset - limit, patrol) }, "이전"));
+      if (patrol ? data.more : data.results.length === limit) {
+        body.appendChild(h("button", { class: "btn sm", onclick: showResults.bind(null, url, offset + limit, patrol) }, "다음"));
+      }
     });
   }
   function attributeLabel(item, kind) {
@@ -159,13 +244,14 @@ var StrawberryMonitor = (function () {
     if (item.state !== "COMPLETED" || !attrs) return names.uncertain;
     return kind === "ripeness" ? names[(attrs.ripeness || {}).label] || names.uncertain : attrs.class_name || names.uncertain;
   }
-  function openObject(url, uid) {
+  function openObject(url, uid, back) {
     loadDetail(url, "/objects/" + encodeURIComponent(uid), function (body, data) {
       var result = data.result || {}, attrs = result.attributes || {}, location = result.robot_pose;
       body.replaceChildren(h("p", { class: "num" }, uid));
       body.appendChild(h("p", {}, data.result ? "숙성도 " + attributeLabel(attrs.ripeness, "ripeness") +
         " · 병해 " + attributeLabel(attrs.disease, "disease") : "확정 결과 대기 중"));
       if (data.result) {
+        body.appendChild(h("p", {}, data.location ? data.location.rack_label + " · " + data.location.face_label : "검사 위치 미분류"));
         body.appendChild(h("p", {}, result.pose_valid && location ?
           "관측 당시 차량 위치 · " + (result.coordinate_frame || "좌표계 미상") + " · " +
           ["x", "y", "yaw"].map(function (key) { return key + " " + (location[key] ?? "—"); }).join(" · ") :
@@ -186,7 +272,7 @@ var StrawberryMonitor = (function () {
           h("figcaption", {}, roles[obs.role] + (used.length ? " · " + used.map(function (kind) { return names[kind]; }).join(", ") + " 판정에 사용" : ""))
         ]);
       })));
-      body.appendChild(h("button", { class: "btn sm", onclick: showResults.bind(null, url, 0) }, "결과 목록"));
+      body.appendChild(h("button", { class: "btn sm", onclick: back }, "결과 목록"));
     });
   }
 

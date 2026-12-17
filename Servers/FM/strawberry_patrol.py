@@ -12,6 +12,7 @@ from contextlib import closing
 import httpx
 
 from strawberry_archive import CONTROL, TERMINAL
+from strawberry_transport.inspection_map import InspectionMap
 
 LOG = logging.getLogger(__name__)
 PAGE_SIZE = 12
@@ -20,10 +21,11 @@ STOP_TIMEOUT = 55
 
 
 class StrawberryPatrol:
-    def __init__(self, service, archive, camera):
+    def __init__(self, service, archive, camera, layout=None):
         self.service = service
         self.archive = archive
         self.camera = camera
+        self.layout = layout
         self.observed = ((), ())
         self.changed = threading.Event()
         self.attempted = set()
@@ -91,7 +93,7 @@ class StrawberryPatrol:
             return
         for visit in eligible:
             if visit not in self.attempted:
-                self.archive.create(uuid.uuid4().hex, *visit)
+                self.archive.create(uuid.uuid4().hex, *visit, layout=self.layout)
                 self.attempted.add(visit)
                 return
 
@@ -147,7 +149,7 @@ class StrawberryPatrol:
                                     completion=row["completion"] or remote.get("completion") or
                                     ("completed" if remote["status"] == "COMPLETED" else "failed"),
                                     error=row["error"] or remote.get("error") or ("; ".join(remote.get("problems") or []) or None),
-                                    transfer_error=None)
+                                    transfer_error=None, coverage=json.dumps(remote.get("coverage", {})))
                 return
 
             if phase == "STARTING":
@@ -161,6 +163,7 @@ class StrawberryPatrol:
                         response = self.service.start_session({
                             "session_id": sid, "task_id": str(row["task_id"]), "robot_id": f'mate{row["robot_id"]}',
                             "location_id": row["location_id"], "input": f'udp://0.0.0.0:{self.service.relay_args[1][1]}',
+                            "inspection_map": json.loads(row["inspection_map"]) if row["inspection_map"] else None,
                         })
                         if response.get("session_id") != sid:
                             raise ValueError("AI returned a different inspection session ID")
@@ -220,6 +223,7 @@ class StrawberryPatrol:
         if row["summary"] is None:
             self.archive.update(sid, summary=json.dumps(summary, ensure_ascii=False))
         total = summary["finalized_count"]
+        layout = InspectionMap(json.loads(row["inspection_map"]) if row["inspection_map"] else None)
         offset = row["offset"]
         # A full sequence is visible only after the last page and all its PNGs commit together.
         response = self.service.results(session, PAGE_SIZE, offset)
@@ -244,5 +248,6 @@ class StrawberryPatrol:
                 images.append((oid, obs["role"], content))
             if result.get("observation_id") and not any(role == "representative" for _, role, _ in images):
                 raise ValueError("Expected representative observation is missing")
-            objects.append((item, images))
+            position = layout.locate(result.get("frame_metadata") or {})
+            objects.append((item, images, position))
         self.archive.save_page(sid, offset, objects, total)

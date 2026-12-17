@@ -33,6 +33,12 @@ class Db:
             self.c.executescript(f.read())
         if "end_reason" not in [r[1] for r in self.c.execute("PRAGMA table_info(TaskInfo)")]:   # 12-16 전에 만든 FM.db: 칸 추가
             self.c.execute("ALTER TABLE TaskInfo ADD COLUMN end_reason TEXT CHECK (end_reason IN ('완료', '작업자 취소', '관리자 복귀', '관제 중단'))")
+        for table, columns in (("StrawberrySession", ("inspection_map", "coverage")),
+                               ("StrawberryObject", ("rack_id", "face_id"))):
+            present = {r[1] for r in self.c.execute(f"PRAGMA table_info({table})")}
+            for column in columns:
+                if column not in present:
+                    self.c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         if not self.c.execute("SELECT 1 FROM UserInfo").fetchone():
             self._first_users(old_web_db)
         for rid in robots or {}:

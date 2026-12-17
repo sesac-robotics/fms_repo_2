@@ -213,9 +213,14 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
         return await relay("GET", "/logs", dict(req.query_params))
 
     @app.get("/api/strawberry/{view}")
-    async def strawberry_listing(view: Literal["health", "sessions"], req: Request):
+    async def strawberry_listing(view: Literal["health", "sessions", "report"], req: Request):
         need(req, admin=True)
         return await relay("GET", f"/strawberry/{view}", dict(req.query_params))
+
+    @app.get("/api/strawberry/report/objects")
+    async def strawberry_report_objects(req: Request):
+        need(req, admin=True)
+        return await relay("GET", "/strawberry/report/objects", dict(req.query_params))
 
     @app.get("/api/strawberry/sessions/{session}/{view}")
     async def strawberry_session(req: Request, view: Literal["monitor", "results", "preview.mjpg"],

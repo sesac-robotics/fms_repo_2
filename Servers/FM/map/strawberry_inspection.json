@@ -1,0 +1,18 @@
+{
+  "id": "course-racks-v1",
+  "verified": false,
+  "coordinate_frame": "map",
+  "max_offset_m": 0.11,
+  "turn_margin_m": 0.23,
+  "heading_tolerance_deg": 28,
+  "max_pose_age_s": 0.6,
+  "racks": [
+    {"id": "north", "label": "북쪽 랙", "faces": {"north": "북면", "south": "남면"}},
+    {"id": "south", "label": "남쪽 랙", "faces": {"north": "북면", "south": "남면"}}
+  ],
+  "lanes": [
+    {"nodes": ["F1W", "F1M", "F1E"], "forward": null, "reverse": ["north", "north"]},
+    {"nodes": ["F2W", "F2M", "F2E"], "forward": ["north", "south"], "reverse": ["south", "north"]},
+    {"nodes": ["F3W", "F3M", "F3E"], "forward": ["south", "south"], "reverse": null}
+  ]
+}

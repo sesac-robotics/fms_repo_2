@@ -502,8 +502,8 @@
         document.body.appendChild(a); a.click(); a.remove();
       }
       if (into) into.replaceChildren(rep); else document.body.appendChild(bg);
-      if (strawberry) StrawberryMonitor.report(tid, strawberry, live);
       var rm = UI.Map(box, { showPatrol: true, labels: false });
+      if (strawberry) StrawberryMonitor.report(tid, strawberry, live, rm);
       rm.mark(found.map(function (l) { return { location_id: l.point_code }; }).concat(obs.filter(function (o) { return o.point; }).map(function (o) { return { location_id: o.point }; })));
     }).catch(function (e) { UI.toast(e.message, "bad"); });
   }

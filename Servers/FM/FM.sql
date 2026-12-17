@@ -70,7 +70,9 @@ CREATE TABLE IF NOT EXISTS StrawberrySession (
   offset INTEGER NOT NULL DEFAULT 0,
   summary TEXT,
   camera_pending INTEGER NOT NULL DEFAULT 0,
-  updated REAL NOT NULL
+  updated REAL NOT NULL,
+  inspection_map TEXT,
+  coverage TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_strawberry_task ON StrawberrySession(task_id, updated);
 CREATE TABLE IF NOT EXISTS StrawberryObject (
@@ -79,6 +81,8 @@ CREATE TABLE IF NOT EXISTS StrawberryObject (
   position INTEGER NOT NULL,
   finalized REAL NOT NULL,
   result TEXT NOT NULL,
+  rack_id TEXT,
+  face_id TEXT,
   PRIMARY KEY (session_id, object_uuid),
   UNIQUE (session_id, position)
 );

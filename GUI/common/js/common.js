@@ -120,6 +120,8 @@ var UI = (function () {
       locs.appendChild(mk);
     });
     svg.appendChild(locs);
+    var inspectionPaths = sv("g", { class: "inspection-paths" });
+    svg.appendChild(inspectionPaths);
     var marks = sv("g", { class: "marks" }), paths = sv("g", { class: "paths" }), waits = sv("g", { class: "waits" }), tags = sv("g", { class: "tags" }), drafts = sv("g", { class: "drafts" }), bots = sv("g", { class: "bots" });
     svg.appendChild(marks); svg.appendChild(paths); svg.appendChild(waits); svg.appendChild(tags); svg.appendChild(drafts); svg.appendChild(bots);
     container.appendChild(svg);
@@ -168,6 +170,18 @@ var UI = (function () {
       var c = sv("circle", { cx: p[0], cy: p[1], r: 100, class: "ping" }); marks.appendChild(c);
       setTimeout(function () { c.remove(); }, 2400);
     }
+    function inspection(list) {
+      inspectionPaths.replaceChildren();
+      list.forEach(function (lane) {
+        var points = lane.points.map(function (q) { return P(q[0], q[1]); });
+        inspectionPaths.appendChild(sv("polyline", { points: points.map(function (p) { return p.join(","); }).join(" "),
+          class: lane.verified ? "inspection-edge" : "inspection-edge candidate" }));
+        var a = points[0], b = points[points.length - 1], mid = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+        var angle = Math.atan2(b[1] - a[1], b[0] - a[0]) * 180 / Math.PI;
+        inspectionPaths.appendChild(sv("path", { d: "M -55 -35 L 0 0 L -55 35",
+          transform: "translate(" + mid.join(",") + ") rotate(" + angle + ")", class: "inspection-arrow" }));
+      });
+    }
     // 요청 중인 지점: 주황 네모 + 순번 + 상차/하차/호출
     function draft(list) {
       drafts.innerHTML = "";
@@ -192,7 +206,7 @@ var UI = (function () {
         tags.appendChild(g);
       });
     }
-    return { update: update, mark: mark, focus: focus, draft: draft, targets: targets, svg: svg };
+    return { update: update, mark: mark, focus: focus, inspection: inspection, draft: draft, targets: targets, svg: svg };
   }
 
   // ---------- 모의 카메라 (CM) — 서버 모드에서는 <img src="/camera/..."> ----------

@@ -160,6 +160,7 @@ class SessionStart(BaseModel):
     task_id: str | None = None
     session_id: str | None = None
     location_id: str | None = None
+    inspection_map: dict | None = None
     input: str = Field(min_length=1)
 
 

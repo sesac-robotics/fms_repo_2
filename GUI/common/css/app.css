@@ -455,6 +455,15 @@ body.worker, .phone { background: var(--bg); }
 /* 딸기 검사 모니터링 */
 .strawberry-header { display: flex; align-items: start; justify-content: space-between; flex-wrap: wrap; gap: 8px 16px; }
 .strawberry-final { margin-bottom: 12px; }
+.strawberry-farm, .strawberry-rack { padding: 8px 10px; border: 1px solid var(--line); margin-bottom: 8px; }
+.strawberry-rack > summary { cursor: pointer; font-weight: 600; }
+.strawberry-rack[open] > summary { margin-bottom: 8px; }
+.strawberry-faces { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap: 8px; }
+.strawberry-faces > section { padding: 8px; border-top: 1px solid var(--line); min-width: 0; }
+.strawberry-final button { margin: 2px 5px 2px 0; }
+.inspection-paths { pointer-events: none; }
+.inspection-edge, .inspection-arrow { fill: none; stroke: #087965; stroke-width: 22; stroke-linecap: round; }
+.inspection-edge.candidate { stroke: #9c610d; stroke-dasharray: 55 35; }
 .strawberry-final h3, .strawberry-final h4, .strawberry-final p { margin: 4px 0; }
 .strawberry-final-groups { display: flex; flex-wrap: wrap; gap: 0 20px; }
 .strawberry-final-groups > section { flex: 1 1 140px; }

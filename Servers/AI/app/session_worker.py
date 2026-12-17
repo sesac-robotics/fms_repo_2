@@ -10,6 +10,7 @@ import textwrap
 import threading
 import time
 import uuid
+from collections import Counter
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -37,6 +38,7 @@ def main():
     from motion import MotionTracker
     from quality import capture_edge
     from durable import atomic_write
+    from strawberry_transport.inspection_map import InspectionMap
     from types import SimpleNamespace
     runs=Path(os.environ['STRAWBERRY_RUNS_DIR']).resolve();runs.mkdir(parents=True,exist_ok=True)
     status_path=Path(os.environ['STRAWBERRY_STATUS_FILE']);sockpath=runs/'engine.sock'
@@ -75,6 +77,7 @@ def main():
         atomic_write(state_file, json.dumps(prior).encode())
         if prior['recovery_incomplete'] or problems: raise RuntimeError('session recovery failed: '+previous.name)
     lock=threading.Lock();shutdown=threading.Event();active={'thread':None,'stop':None,'session':None};op.capture=capture_edge
+    diagnostics_enabled=os.getenv('STRAWBERRY_DIAGNOSTICS')=='1'
     class Track:
         def __init__(self,t):self.t=t
         def reset(self):self.t.reset()
@@ -90,19 +93,23 @@ def main():
     def run_session(config,stop):
         sid=config['session_id'];out=runs/('run_'+sid)
         def session_status(state,**kw):atomic_write(out/'session_status.json',json.dumps({'status':state,'session_id':sid,'task_id':config.get('task_id'),'robot_id':config['robot_id'],'location_id':config.get('location_id'),**kw}).encode())
-        pipeline=disp=cap=receiver=None;error=None;frames=0;received_ids=[];processed_ids=[];arrival_times=[];processing_times=[];metrics={}
+        pipeline=disp=cap=receiver=None;error=None;frames=received=0
+        received_ids=[];processed_ids=[];arrival_times=[];processing_times=[];metrics={}
+        coverage=Counter();previous_location=None
         try:
+            layout=InspectionMap(config.get('inspection_map'))
             session_status('RUNNING');disp=dispatcher(out,shared)
             tracker=Track(MotionTracker(Tracker(cfg.get('tracker',{}).get('type','botsort'),cfg.get('tracker',{}).get('config'))))
-            pipeline=Pipeline(GateDetector(Detector(detector),gate),tracker,[],{**cfg['object'],'mode':cfg['mode'],'lost_seconds':1.0},out,dispatcher=disp)
+            pipeline=Pipeline(GateDetector(Detector(detector),gate),tracker,[],{**cfg['object'],'mode':cfg['mode'],'lost_seconds':1.0},
+                              out,dispatcher=disp,journals=('objects','observations'))
             path=config['input'];is_file=Path(path).is_file();latest={'frame':None,'id':0,'done':False,'error':None};frame_lock=threading.Lock();read_stop=threading.Event()
             def read():
-                nonlocal cap,receiver
+                nonlocal cap,receiver,received
                 try:
                     if path.startswith('udp://'):
                         from urllib.parse import urlparse
                         from strawberry_transport.receiver import Receiver
-                        url=urlparse(path);receiver=Receiver(url.hostname or '0.0.0.0',url.port or 5101,robot_id=str(config['robot_id']).removeprefix('mate'),trace_frames=os.getenv('STRAWBERRY_TRACE_FRAMES')=='1').start();seen=None;stream=None;last=time.monotonic()
+                        url=urlparse(path);receiver=Receiver(url.hostname or '0.0.0.0',url.port or 5101,robot_id=str(config['robot_id']).removeprefix('mate'),trace_frames=diagnostics_enabled and os.getenv('STRAWBERRY_TRACE_FRAMES')=='1').start();seen=None;stream=None;last=time.monotonic()
                         status('ready',input='running',session_id=sid)
                         while not read_stop.is_set():
                             got=receiver.get()
@@ -117,7 +124,9 @@ def main():
                             if image is None:continue
                             seen=(stream,meta['frame_id']);last=time.monotonic()
                             with frame_lock:
-                                latest.update(frame=(stamp,image,meta),id=meta['frame_id']+1);received_ids.append(meta['frame_id']);arrival_times.append(stamp)
+                                latest.update(frame=(stamp,image,meta),id=meta['frame_id']+1);received+=1
+                                if diagnostics_enabled:
+                                    received_ids.append(meta['frame_id']);arrival_times.append(stamp)
                     else:
                         cap=cv2.VideoCapture(path)
                         if not cap.isOpened():raise RuntimeError('input_open_failed')
@@ -128,7 +137,9 @@ def main():
                                 if not is_file:latest['error']='stream_disconnected'
                                 break
                             with frame_lock:
-                                latest.update(frame=(stamp,image,{}),id=latest['id']+1);received_ids.append(latest['id']);arrival_times.append(stamp)
+                                latest.update(frame=(stamp,image,{}),id=latest['id']+1);received+=1
+                                if diagnostics_enabled:
+                                    received_ids.append(latest['id']);arrival_times.append(stamp)
                             if is_file:read_stop.wait(1/float(os.getenv('STRAWBERRY_INPUT_FPS','30')))
                 except Exception as exc:latest['error']=repr(exc)
                 finally:
@@ -141,8 +152,16 @@ def main():
             while not stop.is_set() and not shutdown.is_set():
                 with frame_lock:frame,fid,done=latest['frame'],latest['id'],latest['done']
                 if frame is not None and fid>last:
-                    stamp,image,meta=frame;last=fid;processed_ids.append(fid-1 if meta else fid);processing_times.append(time.monotonic());gate.next_deadline=time.monotonic()+period
+                    stamp,image,meta=frame;last=fid;gate.next_deadline=time.monotonic()+period
+                    if diagnostics_enabled:
+                        processed_ids.append(fid-1 if meta else fid);processing_times.append(time.monotonic())
                     result=pipeline.process(FramePacket('camera',sid,fid,stamp,image,robot_id=str(config['robot_id']),metadata=meta),media_timestamp=stamp);frames+=1
+                    location=layout.locate(meta)
+                    if location:
+                        coverage['/'.join(location)]+=1
+                    if location != previous_location:
+                        print(f'Strawberry session {sid}: frame {fid}, rack face {location}',flush=True)
+                        previous_location=location
                     if result:
                         with disp.spool.lock:
                             jobs=dict(disp.spool.db.execute('SELECT state,count(*) FROM jobs GROUP BY state').fetchall())
@@ -150,7 +169,8 @@ def main():
                         row={'session_id':sid,'frame_id':fid,'objects':result['objects'],'previews':{},'jobs':jobs,'finalized_count':finalized,'frame_metadata':meta,'preview_overlay':'boxes'}
                         encoded=json.dumps(row,ensure_ascii=False,default=str).encode()
                         atomic_write(out/'preview.json',encoded)
-                        with (out/'frames_ai.jsonl').open('ab') as journal:journal.write(encoded+b'\n')
+                        if diagnostics_enabled:
+                            with (out/'frames_ai.jsonl').open('ab') as journal:journal.write(encoded+b'\n')
                         view=image.copy()
                         for obj in result['objects']:
                             if obj.get('tracking') != 'active':
@@ -183,8 +203,9 @@ def main():
             terminal='FAILED' if error or problems else 'COMPLETED'
             pending=summary.get('pending',0)
             diagnostics=dict(error=error,problems=problems,completion=completion,pending=pending,
-                             processed_frames=frames,received_frames=len(received_ids),receiver_stats=metrics.get('receiver_stats',{}))
-            atomic_write(out/'transport_metrics.json',json.dumps({'received_frame_ids':received_ids,'processed_frame_ids':processed_ids,'arrival_monotonic':arrival_times,'processing_monotonic':processing_times,**metrics}).encode())
+                             processed_frames=frames,received_frames=received,coverage=dict(coverage),receiver_stats=metrics.get('receiver_stats',{}))
+            if diagnostics_enabled:
+                atomic_write(out/'transport_metrics.json',json.dumps({'received_frame_ids':received_ids,'processed_frame_ids':processed_ids,'arrival_monotonic':arrival_times,'processing_monotonic':processing_times,**metrics}).encode())
             if disp and disp.thread.is_alive():
                 session_status(terminal,archive_ready=False,**diagnostics)
                 # Publish the final SQLite snapshot only after its writer has stopped.

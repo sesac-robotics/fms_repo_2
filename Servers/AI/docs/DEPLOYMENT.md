@@ -23,11 +23,28 @@ curl http://127.0.0.1:8200/health
 
 ```bash
 export ROS_DOMAIN_ID=<robot-domain>
-python3 -m strawberry_transport.sender --robot-id 3 --host <FM_HOST> --port 5100 --device /dev/video0 --ros-args -r __ns:=/mate3
+python3 -m strawberry_transport.sender --robot-id 3 --host <FM_HOST> --port 5100 --device /dev/video0 --camera-side left --ros-args -r __ns:=/mate3
 ros2 service list | rg '/mate3/strawberry_udp_sender/enable'
 ```
 
 차량 번호, ROS 네임스페이스와 장치 경로는 차량에 맞춘다. 운영 중에는 FM이 카메라를 활성화하므로 송신기를 기본 비활성 상태로 켠다. FM의 `STRAWBERRY_AI_URL`을 설정하면 릴레이도 함께 시작한다. 릴레이 기본 수신 버퍼 요청은 4 MiB이며 시작 로그의 effective 값을 확인한다. [FM 실행 설정](../../FM/README.md)
+
+운영 차량에서는 `--camera-side left`로 장착 방향을 명시한다. 인자를 생략한 기존 송신 명령은 `right` 메타데이터를 보낸다. 랙·면 분류는 FM의 검증된 구간 설정, 카메라 방향, 촬영 당시의 유효 위치·자세를 모두 사용한다.
+
+### 운영 저장과 AI 원본 확인
+
+동적 세션의 기본 실행은 `frames_ai.jsonl`, 상세 `transport_metrics.json`, 인라인 검사 모드에서 쓰는 빈 `inspections.jsonl`·`batches.jsonl`을 생성하지 않는다. `STRAWBERRY_DIAGNOSTICS=1`을 설정하면 프레임 저널과 상세 전송 로그를 기록한다. 재조립 프레임 ID까지 필요하면 진단과 함께 `STRAWBERRY_TRACE_FRAMES=1`을 설정한다. 실시간 BBox 미리보기, 세션 상태, 복구 저널, SQLite 큐와 선택 관측 이미지는 기본 저장한다.
+
+저장이 끝난 성공 세션의 AI 원본은 보관 기간이 지난 뒤 작업자가 정리할 수 있다. 두 서버가 분리돼 있으면 SQLite의 온라인 백업으로 FM DB 스냅샷을 만들어 AI 실행 디렉터리와 함께 읽을 수 있는 곳에서 아래 검증을 실행한다. 실행 중인 FM DB 본체 파일만 복사하면 WAL에 남은 커밋이 빠질 수 있다.
+
+```bash
+python3 Servers/FM/verify_strawberry_archive.py \
+  --ai-runs <AI_RUNS_DIR> --fm-db <FM_DB_OR_BACKUP> --session-id <SESSION_ID>
+```
+
+검증기는 AI와 FM의 임무·차량·구역, 완료 상태, 집계 수·저장 오프셋, 객체 JSON, 관측 저널에 기록된 이미지 목록과 PNG 바이트를 대조한다. 성공하면 세션·객체·이미지 수와 이미지 목록의 SHA-256을 출력한다. FM 백업에서 보고서를 열어 확인하고 운영 보존 기간이 지난 세션만 별도의 정리 대상으로 삼는다. 자동 삭제는 수행하지 않는다. `run_active`, 진행 중, 전송 재시도, 부분 완료, 검사 실패 및 복구 대기 자료는 보존한다.
+
+FM 이미지 정책은 정상·병해 결과 모두 원래 조회 기능을 유지한다. 향후에는 병해가 확정된 객체의 실제 판정 관측과 대표 이미지를 장기 보존하고, 정상 객체는 대표 이미지를 우선 보존하는 정책을 검토한다. 예비·추가 관측의 만료는 감사 기간과 재검사 근거 보존 조건이 정해진 뒤 적용한다. 미판정과 검사 실패는 별도 검토 기간을 둔다. 현재 BLOB이나 AI 원본을 이 정책으로 삭제하지 않는다.
 
 결과는 `STRAWBERRY_RUNS_DIR/run_<session_id>/` 아래 SQLite 큐, JSONL 및 선택 crop으로 보존된다. 기존 입력 방식은 `run_active`를 사용한다. 실행 로그는 표준 출력이며 셸 또는 서비스 관리자가 수집한다. 출력 디렉터리를 저장소 밖에 두는 것을 권장한다. 모델 초기화 실패 시 서버 로그, GPU 접근 및 엔진 호환성을 확인한다. 세션 실패 시 세션 상태의 `error`/`problems`, 작업 큐 및 저장 공간을 확인한다. 미완료 큐나 선택 이미지를 임의 삭제하면 복구가 불가능할 수 있다.
 

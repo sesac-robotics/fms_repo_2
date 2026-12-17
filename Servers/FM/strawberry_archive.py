@@ -5,11 +5,14 @@ import json
 import sqlite3
 import time
 
+from strawberry_transport.inspection_map import InspectionMap
+import strawberry_report
+
 CONTROL = ("STARTING", "RUNNING", "STOPPING", "STOP_TIMEOUT")
 TERMINAL = ("COMPLETED", "FAILED", "CANCELLED")
 COLUMNS = ("session_id", "task_id", "robot_id", "location_id", "phase", "ai_status",
-           "completion", "error", "transfer_error", "offset", "summary", "camera_pending")
-UPDATABLE = frozenset(COLUMNS[4:]) - {"offset"}
+           "completion", "error", "transfer_error", "offset", "summary", "camera_pending", "inspection_map", "coverage")
+UPDATABLE = frozenset(COLUMNS[4:]) - {"offset", "inspection_map"}
 
 
 class StrawberryArchive:
@@ -26,10 +29,11 @@ class StrawberryArchive:
             return None
         return next(iter(self.rows("WHERE session_id=?", (session[4:],))), None)
 
-    def create(self, sid, task_id, robot_id, location):
+    def create(self, sid, task_id, robot_id, location, *, layout=None):
         self.db.q("""INSERT INTO StrawberrySession
-            (session_id, task_id, robot_id, location_id, phase, updated)
-            VALUES (?, ?, ?, ?, 'STARTING', ?)""", sid, task_id, robot_id, location, time.time())
+            (session_id, task_id, robot_id, location_id, phase, updated, inspection_map)
+            VALUES (?, ?, ?, ?, 'STARTING', ?, ?)""", sid, task_id, robot_id, location, time.time(),
+                  json.dumps(layout, ensure_ascii=False) if layout else None)
 
     def update(self, sid, **changes):
         if not changes.keys() <= UPDATABLE:
@@ -58,10 +62,12 @@ class StrawberryArchive:
             row = conn.execute("SELECT offset FROM StrawberrySession WHERE session_id=?", (sid,)).fetchone()
             if row != (offset,):
                 raise ValueError("Result checkpoint changed")
-            for index, (item, images) in enumerate(objects, offset):
+            for index, (item, images, location) in enumerate(objects, offset):
                 uid = item["object_uuid"]
-                conn.execute("INSERT INTO StrawberryObject VALUES (?,?,?,?,?)",
-                             (sid, uid, index, item["finalized"], json.dumps(item["result"], ensure_ascii=False)))
+                rack, face = location or (None, None)
+                conn.execute("""INSERT INTO StrawberryObject
+                    (session_id,object_uuid,position,finalized,result,rack_id,face_id) VALUES (?,?,?,?,?,?,?)""",
+                             (sid, uid, index, item["finalized"], json.dumps(item["result"], ensure_ascii=False), rack, face))
                 conn.executemany("INSERT INTO StrawberryImage VALUES (?,?,?,?,?)",
                                  [(sid, uid, oid, role, sqlite3.Binary(png)) for oid, role, png in images])
             conn.execute("""UPDATE StrawberrySession SET offset=?, phase=?, transfer_error=NULL, updated=?
@@ -76,15 +82,30 @@ class StrawberryArchive:
         return [{"object_uuid": uid, "result": json.loads(result), "finalized": ts} for uid, result, ts in rows]
 
     def object(self, sid, uid):
-        rows, _ = self.db.q("SELECT result FROM StrawberryObject WHERE session_id=? AND object_uuid=?", sid, uid)
+        rows, _ = self.db.q("""SELECT o.result,o.rack_id,o.face_id,s.inspection_map FROM StrawberryObject o
+            JOIN StrawberrySession s USING(session_id) WHERE o.session_id=? AND o.object_uuid=?""", sid, uid)
         if not rows:
             return None
         images, _ = self.db.q("""SELECT observation_id,role FROM StrawberryImage
             WHERE session_id=? AND object_uuid=? ORDER BY role <> 'representative', rowid""", sid, uid)
-        return {"object_uuid": uid, "result": json.loads(rows[0][0]),
+        result, rack, face, layout = rows[0]
+        location = InspectionMap(json.loads(layout) if layout else None).describe(rack, face)
+        return {"object_uuid": uid, "result": json.loads(result), "location": location,
                 "observations": [{"observation_id": oid, "role": role} for oid, role in images]}
 
     def image(self, sid, uid, oid):
         rows, _ = self.db.q("""SELECT png FROM StrawberryImage
             WHERE session_id=? AND object_uuid=? AND observation_id=?""", sid, uid, oid)
         return rows[0][0] if rows else None
+
+    def report(self, task_id):
+        with self.db.lock:
+            cursor = self.db.c.execute(f"SELECT {','.join(COLUMNS)} FROM StrawberrySession WHERE task_id=? ORDER BY rowid",
+                                       (task_id,))
+            sessions = [dict(zip(COLUMNS, row)) for row in cursor]
+            rows = self.db.c.execute(strawberry_report.OBSERVATIONS, (task_id,)).fetchall()
+        result = strawberry_report.summarize(rows, sessions)
+        return {**result, "sessions": [self.metadata(row) for row in sessions]}
+
+    def report_objects(self, task_id, limit, offset, rack, face, unclassified, disease):
+        return strawberry_report.objects(self.db, task_id, limit, offset, rack, face, unclassified, disease)
