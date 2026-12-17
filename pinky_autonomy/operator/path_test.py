@@ -51,9 +51,11 @@ class FakeIO:
         self.vision = vision
         self.enable_t, self.v_start, self.v_done, self.v_runs, self.v_text, self.v_t = -10.0, 0.0, None, 0, None, 0.0
         self.offset, self.vision_while_path = 0.0, 0
+        self.warm_ts, self.en_ts = [], []                # 12-17 jiu: 준비 · 허가 신호 시각
         if vision is not None:
             self.vision_enable = self._vision_enable
             self.vision_status = self._vision_status
+            self.vision_warm = self._vision_warm
         if check:
             self.heading_check = self._heading_check
             self.set_heading = self._set_heading
@@ -67,7 +69,13 @@ class FakeIO:
     def _vision_driving(self):
         return self.t - self.enable_t < 1.0 and self.v_done is None
 
+    def _vision_warm(self, on):
+        if on:
+            self.warm_ts.append(round(self.t, 2))
+
     def _vision_enable(self, on):
+        if on:
+            self.en_ts.append(round(self.t, 2))
         if on and self.nav_state == 'ACTIVE':
             self.vision_while_path += 1
         if on:
@@ -822,6 +830,15 @@ r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0
 ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M']))], until=90.0)
 expect('ARRIVED F1M (REROUTE · FAIL 아님)', short(ev)[-1][:3] == ('ARRIVED', 1, 'F1M'), short(ev))
 expect('목표 8cm 안', math.dist((io.x, io.y), G['F1M']) <= 0.08, (round(io.x, 3), round(io.y, 3)))
+
+print('38) (12-17 jiu) path 모드: 라이다로 서서 기다리는 동안 비전 준비(warm) → 비켜 가기 시작부터는 허가(enable)만')
+r, io = mc.MoveRunner(cfg_a, bays, robot_id=4), FakeIO(*G['F1W'], 0, obstacle=(0.55, G['F1W'][1] + 0.06, None),
+                                                     vision=dict(side=-1.0))
+ev = run(r, io, [(0, C(1, mc.MOVE, ['F1M', 'F1E']))], until=90.0)
+expect('도착', short(ev)[-1][:3] == ('ARRIVED', 1, 'F1E'), short(ev)[-1])
+expect('준비 신호 ≥ 1.8초 먼저 · 첫 허가 뒤로는 없음', bool(io.warm_ts) and bool(io.en_ts)
+       and io.en_ts[0] - io.warm_ts[0] >= 1.8 and max(io.warm_ts) <= io.en_ts[0],
+       (io.warm_ts[:1], io.warm_ts[-1:], io.en_ts[:1]))
 
 print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
 sys.exit(1 if fails else 0)

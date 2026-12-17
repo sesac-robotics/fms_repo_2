@@ -36,6 +36,7 @@ class FakeIO:
         self.watch, self.clear_since, self.last = None, None, None
         self.enable_t, self.v_text, self.v_t, self.v_start, self.v_done = -10.0, None, -10.0, None, None
         self.v_runs = 0
+        self.warm_ts = []              # 12-17 jiu: 준비 신호 보낸 시각
         self.logs = []
 
     # ---- io ----
@@ -112,6 +113,12 @@ class FakeIO:
 
     def vision_driving(self):
         return self.t - self.enable_t < 1.0 and self.v_done is None
+
+    def vision_warm(self, on):
+        if on and self.nav_active():
+            raise Violation(f't={self.t:.1f} Nav2 가 가는 중 비전 준비')
+        if on:
+            self.warm_ts.append(round(self.t, 2))
 
     def vision_enable(self, on):
         if on and self.nav_active():
@@ -311,6 +318,45 @@ def main():
     io.step()
     expect('비켜 가기까지 감', segs[0].phase == 'avoid', segs[0].phase)
     expect('abort 뒤 비전 꺼짐', not io.vision_driving())
+
+    print('K. (12-17 jiu) 라이다로 서서 기다리는 2초 동안 비전 준비(warm) 신호 → 비켜 가기 시작하면 멈춤')
+    io = FakeIO(obs_x=0.8)
+    en_ts = []
+    orig_en = io.vision_enable
+    def en2(on, io=io, en_ts=en_ts, orig_en=orig_en):
+        if on:
+            en_ts.append(round(io.t, 2))
+        orig_en(on)
+    io.vision_enable = en2
+    res = run([NAV], io)
+    blk = [float(l.split()[0]) for l in io.logs if '라이다 정지' in l]
+    expect('DONE', res and res[-1][1] == core.DONE, res)
+    expect('준비 신호가 비켜 가기(첫 enable) 전 2초 동안 나감', bool(io.warm_ts) and bool(en_ts) and bool(blk)
+           and io.warm_ts[0] <= blk[0] + 0.2 and max(io.warm_ts) <= en_ts[0] and en_ts[0] - io.warm_ts[0] >= 1.8,
+           (io.warm_ts[:2], io.warm_ts[-1:], en_ts[:1], blk[:1]))
+    expect('비켜 가는 중 · 다시 Nav2 간 뒤에는 준비 신호 없음', not any(t > en_ts[0] for t in io.warm_ts), io.warm_ts[-3:])
+    io = FakeIO(obs_x=0.8, obs_gone=4.7)
+    run([NAV], io)
+    expect('A (1초 뒤 치워짐): 준비만 하고 비전은 안 켬, 치운 뒤엔 준비 끊김', io.v_runs == 0 and bool(io.warm_ts)
+           and max(io.warm_ts) < 4.8, (io.v_runs, io.warm_ts[-1:]))
+    io = FakeIO(obs_x=1.45)
+    run([dict(NAV, obstacle_timeout=5.0)], io)
+    expect('D (목표 30cm 안, 비켜 가기 안 함): 준비 신호 없음', not io.warm_ts, io.warm_ts[:3])
+    io = FakeIO(obs_x=0.8)
+    run([dict(NAV, avoid=False, obstacle_timeout=5.0)], io)
+    expect('avoid 끔: 준비 신호 없음', not io.warm_ts, io.warm_ts[:3])
+    io = FakeIO(obs_x=0.8, vision_mode='stuck')
+    starts = []
+    orig_en = io.vision_enable
+    def en3(on, io=io, starts=starts, orig_en=orig_en):
+        n = io.v_runs
+        orig_en(on)
+        if io.v_runs > n:
+            starts.append(io.t)
+    io.vision_enable = en3
+    run([dict(NAV, obstacle_timeout=30.0)], io)
+    expect('C (2번 다 실패): 마지막 시도를 시작한 뒤로는 준비 신호 없음 (더 비켜 갈 일 없음)',
+           len(starts) == 2 and bool(io.warm_ts) and max(io.warm_ts) <= starts[-1] + 1e-6, (starts, io.warm_ts[-2:]))
 
     print('J. move_core: obstacle_stop 이면 FM 이동 nav 구간에 obstacle · avoid 들어감')
     import move_core as mc

@@ -20,7 +20,7 @@
   python3 orchestrator.py route_bay.yaml --ns mate4 # mate4 (토픽·액션·서비스·TF 모두 /mate4/…, 12-09)
 
 토픽:
-  발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
+  발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /path_follow/warm (Bool, 라이다로 서서 비켜 가기를 기다리는 동안 — 12-17), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
         /orch/status (String)
   구독  /path_follow/status, /dock/status (String)
   액션  navigate_to_pose (Nav2)   서비스  /global_costmap/clear_entirely_global_costmap, /local_costmap/...
@@ -85,6 +85,7 @@ class RosIO(Node):
         self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
         self.en_pub = self.create_publisher(Bool, '/path_follow/enable', 10)
+        self.warm_pub = self.create_publisher(Bool, '/path_follow/warm', 10)   # 12-17 jiu: 비전 --idle 준비 신호
         self.st_pub = self.create_publisher(String, f'{pre}/orch/status', 10)
         self.v_text, self.v_t = None, 0.0
         self.create_subscription(String, '/path_follow/status', self.on_vstatus, 10)
@@ -222,6 +223,10 @@ class RosIO(Node):
 
     def vision_enable(self, on):
         self.en_pub.publish(Bool(data=bool(on)))
+
+    def vision_warm(self, on):
+        """비전 노드(--idle)에 준비 하트비트: 추론만 돌려 영상 · 판단을 채워 둠, 주행은 안 함 (12-17 jiu, 라이다로 선 동안)"""
+        self.warm_pub.publish(Bool(data=bool(on)))
 
     # ---- 도킹 ----
     def on_dstatus(self, msg):

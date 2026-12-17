@@ -33,6 +33,7 @@ io 객체(ROS 노드 또는 시험용 가짜)가 가져야 할 메서드:
                                              NavigateThroughPoses (through 구간만. 남은 지점 수 = Nav2 피드백 number_of_poses_remaining)
   clear_costmaps()
   vision_enable(on: bool)                    /path_follow/enable 발행 (True = 하트비트 한 번)
+  vision_warm(on: bool)                      (선택) /path_follow/warm 발행 — 비전 노드(--idle)가 추론만 미리 돌림, 주행은 안 함 (12-17 jiu)
   vision_status() -> (text | None, age_s)    마지막 /path_follow/status 문자열과 받은 뒤 지난 시간
   (12-16, nav obstacle: true 일 때만) 라이다 정지 감시 — won5 scan_monitor.ScanPathMonitor
   obstacle_watch(goal | None)               감시 시작 (Nav2 경로를 따라감, goal = 경로 받기 전 직선 대용) / None = 끝
@@ -69,6 +70,8 @@ def parse_status(text):
     parts = text.split()
     if parts[0] == 'STALE':
         return 'STALE', 'STALE'
+    if parts[0] == 'IDLE':                     # 12-17 jiu: 비전 노드 --idle 쉼 (준비 · 허가 신호 없음)
+        return 'IDLE', 'IDLE'
     return parts[0], (parts[1] if len(parts) > 1 else None)
 
 
@@ -318,8 +321,11 @@ class NavSeg(Segment):
             return self._resume(io, now, f'장애물 없어짐 ({now - self.block_t:.1f}s 섬)')
         waited = now - max(self.block_t, getattr(self, 'wait_t', None) or self.block_t)   # 비켜 가던 시간은 안 셈
         left = self._left(io)
-        if (p['avoid'] and self.avoids < int(p['avoid_tries']) and waited >= float(p['obstacle_wait'])
-                and io.obstacle_is_object() and left is not None and left >= float(p['avoid_min_left'])):
+        can_avoid = (p['avoid'] and self.avoids < int(p['avoid_tries']) and io.obstacle_is_object()
+                     and left is not None and left >= float(p['avoid_min_left']))
+        if can_avoid and hasattr(io, 'vision_warm'):
+            io.vision_warm(True)    # 12-17 jiu: 기다리는 동안 비전 추론만 미리 (--idle 이면 평소엔 쉼) → 비켜 갈 때 바로 판단
+        if can_avoid and waited >= float(p['obstacle_wait']):
             self.avoids += 1
             self._avoid_ref_start(io)         # 감시를 끄기 전에 (장애물 위치는 감시기가 앎)
             io.obstacle_watch(None)           # 비켜 가는 동안은 비전 노드의 lidar_guard 가 지킴
