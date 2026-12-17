@@ -10,7 +10,6 @@ uint8 REASON_LOST=1                # 추종자 놓침 (AT 5프레임 연속 못 
 uint8 REASON_PAUSED=2              # 작업자가 [잠깐 멈춤]
 uint8 REASON_FOUND=3               # 다시 찾음
 uint8 REASON_RESUMED=4             # 작업자가 [다시 따라오기]
-uint8 REASON_YIELD=5               # 다른 로봇에 양보 (PAUSE: 제자리 멈춤 · START: 다시 따라감)
 
 uint8   robot_id
 uint8   action                     # 위 START ~ STOP
