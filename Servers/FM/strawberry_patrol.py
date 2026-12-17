@@ -35,6 +35,7 @@ class StrawberryPatrol:
         self.retry_at = {}
         self.cleanup_enabled = bool(getattr(service, "archive_headers", None))
         self.cleanup_retry_at = {}
+        self.camera_renew_at = 0
 
     def observe(self, visits, eligible=None):
         # Only replace an immutable snapshot here. This runs under the driving lock.
@@ -214,6 +215,17 @@ class StrawberryPatrol:
                         self.deadline = time.monotonic() + STOP_TIMEOUT
                     else:
                         self.archive.update(sid, phase="RUNNING", ai_status="RUNNING", transfer_error=None)
+                        self.camera_renew_at = time.monotonic() + 4
+                return
+
+            if phase == "RUNNING" and time.monotonic() >= self.camera_renew_at:
+                try:
+                    self.camera(row["robot_id"], True)
+                except (RuntimeError, TimeoutError) as exc:
+                    self.archive.update(sid, phase="STOPPING", error=f"camera_renew_failed: {exc}")
+                    self.deadline = time.monotonic() + STOP_TIMEOUT
+                else:
+                    self.camera_renew_at = time.monotonic() + 4
                 return
 
             if phase in ("STOPPING", "STOP_TIMEOUT"):

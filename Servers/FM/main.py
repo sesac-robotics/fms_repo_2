@@ -7,6 +7,7 @@ import threading
 import time
 import traceback
 from pathlib import Path
+from urllib.parse import urlparse
 
 import uvicorn
 
@@ -77,7 +78,7 @@ def main():
             strawberry_url,
             os.environ.get("STRAWBERRY_RELAY_BIND", "0.0.0.0"),
             int(os.environ.get("STRAWBERRY_RELAY_PORT", "5100")),
-            os.environ.get("STRAWBERRY_AI_HOST", "127.0.0.1"),
+            os.environ.get("STRAWBERRY_AI_HOST") or urlparse(strawberry_url).hostname or "127.0.0.1",
             int(os.environ.get("STRAWBERRY_AI_PORT", "5101")),
         )
         strawberry.start()

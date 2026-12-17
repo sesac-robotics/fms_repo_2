@@ -113,16 +113,16 @@ psetupbash
 
 ## 3. 로봇별 설정 (mate.env)
 
-딸기 영상 송신기를 차량 시작과 함께 실행하려면 `mate.env`에 FM의 접근 가능한 주소를 지정한다. 송신기는 카메라와 촬영 타이머가 꺼진 상태로 시작하며 FM의 `/mateN/strawberry_udp_sender/enable` 서비스 요청으로 켜고 끈다. 차량 종료 시 기존 bringup 종료 절차가 송신기도 종료한다.
+딸기 영상 송신기는 차량 시작과 함께 실행된다. 송신기는 카메라와 촬영 타이머가 꺼진 상태로 시작하며 FM의 `/mateN/strawberry_udp_sender/enable` 서비스 요청으로 켜고 끈다. 차량 종료 시 기존 bringup 종료 절차가 송신기도 종료한다.
 
 ```bash
-STRAWBERRY_FM_HOST=192.168.0.10
+STRAWBERRY_FM_HOST=farmmate.local
 STRAWBERRY_FM_PORT=5100
 STRAWBERRY_CAMERA_DEVICE=/dev/video0
 STRAWBERRY_CAMERA_SIDE=left
 ```
 
-주소와 장치 경로는 차량 환경에 맞춘다. `STRAWBERRY_FM_HOST`를 비우면 송신기는 시작하지 않는다. 카메라 및 FM 릴레이는 기존 네트워크와 ROS 도메인을 사용한다. 송신기와 서버의 FSV1 구현은 `farmmate/strawberry_transport/protocol.py` 한 파일을 공유한다. 서버 및 차량에 같은 저장소 커밋이 반영돼야 한다.
+주소와 장치 경로는 차량 환경에 맞춘다. 송신기를 끄려면 `STRAWBERRY_SENDER_ENABLED=0`을 설정한다. FM이 활성 상태를 4초마다 갱신하며, 갱신이 15초 동안 없으면 카메라를 해제한다. 서비스 ON 성공은 장치 열기를 확인한 결과이며 영상 수신 여부는 AI 세션 상태로 확인한다. 기존 `camera_ros` 등이 같은 USB 장치를 사용하면 장치 점유가 충돌할 수 있으므로 실제 장치 경로와 기존 프로세스를 확인한다. 카메라 및 FM 릴레이는 기존 네트워크와 ROS 도메인을 사용한다. 송신기와 서버의 FSV1 구현은 `farmmate/strawberry_transport/protocol.py` 한 파일을 공유한다. 서버 및 차량에 같은 저장소 커밋이 반영돼야 한다.
 
 현재 자동 배포 워크플로는 `main`의 `Hardware/Mate` 변경을 `deploy/mate`로 게시한다. `feature/strawberry_edit`에 푸시한 변경은 팀이 main에 병합하고 해당 워크플로가 완료된 뒤 차량 배포 브랜치에 도착한다.
 

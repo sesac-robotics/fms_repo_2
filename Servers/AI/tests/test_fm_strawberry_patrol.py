@@ -193,6 +193,26 @@ def test_cancel_or_disconnect_inside_drains_without_restarting_same_visit(setup)
     assert cameras == [(3, True), (3, False)]
 
 
+def test_camera_lease_renewal_failure_stops_session(setup):
+    control, ai, archive, cameras, _ = setup
+    sid = start(control, archive)
+    control.camera_renew_at = 0
+    control.step()
+    assert cameras == [(3, True), (3, True)]
+
+    def lost_camera(robot, enabled):
+        raise TimeoutError("ROS link lost")
+
+    control.camera = lost_camera
+    control.camera_renew_at = 0
+    control.step()
+    row = archive.get("run_" + sid)
+    assert row["phase"] == "STOPPING"
+    assert "camera_renew_failed" in row["error"]
+    control.step()
+    assert ai.stop_calls == [sid]
+
+
 def test_video_input_failure_has_distinct_archive_state(setup):
     control, ai, archive, _, _ = setup
     sid = start(control, archive)

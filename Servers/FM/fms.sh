@@ -107,9 +107,36 @@ if [ "${RUN_MODE:-auto}" != docker ] && [ -f /opt/ros/jazzy/setup.bash ]; then
   cd "$WS" && bash -c "$INNER"; exit
 fi
 echo "(ROS 2 Jazzy 가 없는 PC → Docker 이미지 ${SF_IMAGE:-fms-jazzy} 로)"
+# Host resolves mDNS and refreshes a dedicated hosts file for Docker's NSS.
+HOSTS_MOUNT=()
+NAMES=()
+if [[ "${STRAWBERRY_AI_URL:-}" =~ ^https?://([^/:]+\.local)(:|/|$) ]]; then NAMES+=("${BASH_REMATCH[1]}"); fi
+if [[ "${STRAWBERRY_AI_HOST:-}" == *.local ]]; then NAMES+=("$STRAWBERRY_AI_HOST"); fi
+if [ ${#NAMES[@]} -gt 0 ]; then
+  HOSTS_FILE="$(mktemp "${TMPDIR:-/tmp}/farmmate-hosts.XXXXXX")"
+  chmod 644 "$HOSTS_FILE"
+  update_hosts() {
+    local name ip
+    while :; do
+      {
+        cat /etc/hosts
+        for name in "${NAMES[@]}"; do
+          ip="$(getent ahostsv4 "$name" | awk 'NR==1 {print $1}')"
+          [ -z "$ip" ] && command -v avahi-resolve >/dev/null && ip="$(avahi-resolve -4 -n "$name" 2>/dev/null | cut -f2)"
+          [ -n "$ip" ] && printf '%s %s\n' "$ip" "$name"
+        done
+      } > "$HOSTS_FILE"
+      sleep 5
+    done
+  }
+  update_hosts &
+  HOSTS_PID=$!
+  CLEAN+="kill $HOSTS_PID 2>/dev/null; rm -f '$HOSTS_FILE'; "
+  HOSTS_MOUNT=(-v "$HOSTS_FILE:/etc/hosts:ro")
+fi
 TTY=(); [ -t 0 ] && TTY=(-it)
 docker run --rm --init "${TTY[@]}" --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE \
   -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_DOCK -e FM_ROLL -e FM_BATTERY_OK -e FM_HOME_ANY -e FM_FOLLOW_YIELD -e FM_RETRY_MAX -e FM_UTURN_BAN -e FM_PATROL_FLOW -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_DB -e FM_TASK_FILE -e TRACE -e VENV \
   -e STRAWBERRY_AI_URL -e STRAWBERRY_RELAY_BIND -e STRAWBERRY_RELAY_PORT -e STRAWBERRY_AI_HOST -e STRAWBERRY_AI_PORT -e FM_STRAWBERRY_MAP -e STRAWBERRY_ARCHIVE_TOKEN \
   -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
-  -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"
+  "${HOSTS_MOUNT[@]}" -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"

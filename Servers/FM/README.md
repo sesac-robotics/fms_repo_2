@@ -48,7 +48,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `FM_PATROL_FLOW` | `1` | 순찰: 지점에서 서지 않고 이어서 감 (지난 지점은 '점검 완료'). `0` = 지점마다 서서 AI 점검 |
 | `STRAWBERRY_AI_URL` | 미설정 | 딸기 AI HTTP 주소. 설정 시 순찰 연동, 세션 API 프록시와 딸기 UDP 릴레이 활성화 |
 | `STRAWBERRY_RELAY_BIND`, `STRAWBERRY_RELAY_PORT` | `0.0.0.0`, `5100` | 딸기 릴레이 수신 주소와 UDP 포트 |
-| `STRAWBERRY_AI_HOST`, `STRAWBERRY_AI_PORT` | `127.0.0.1`, `5101` | 딸기 AI 영상 수신 주소와 UDP 포트 |
+| `STRAWBERRY_AI_HOST`, `STRAWBERRY_AI_PORT` | AI URL의 호스트, `5101` | 딸기 AI 영상 수신 주소와 UDP 포트 |
 | `FM_STRAWBERRY_MAP` | 그래프의 옆 파일 `strawberry_inspection.json` | 랙·면 및 방향성 검사 구간 설정. Docker에서는 컨테이너에서 읽을 수 있는 경로 사용 |
 
 ### 딸기 검사 순찰
