@@ -2,6 +2,7 @@
 #include <rcl/rcl.h>
 #include <rclc/rclc.h>
 #include <rclc/executor.h>
+#include <rmw_microros/rmw_microros.h>
 #include <std_msgs/msg/string.h>
 #include <std_msgs/msg/int16.h>
 #include <LiquidCrystal.h>
@@ -21,7 +22,15 @@ char buffer[65];
 unsigned long last_lcd_ms = 0, last_step_ms = 0, last_status_ms = 0;
 bool have_lcd = false, servo_started = false;
 int roof_percent = 0, roof_target = 0;
-#define CHECK(call) do { if ((call) != RCL_RET_OK) { lcd.clear(); lcd.print("ROS INIT ERROR"); while (true) delay(1000); } } while (0)
+// agent(노트북 · FMS PC)가 늦게 켜지거나 재시작돼도 스스로 다시 붙는다 (micro-ROS 재접속 방식).
+enum class Link { WAITING_AGENT, AGENT_AVAILABLE, CONNECTED, DISCONNECTED };
+Link link_state = Link::WAITING_AGENT;
+unsigned long last_ping_ms = 0;
+#define TRY(call) do { if ((call) != RCL_RET_OK) return false; } while (0)
+
+void show(const char *line1, const char *line2 = "") {
+  lcd.clear(); lcd.print(line1); lcd.setCursor(0, 1); lcd.print(line2);
+}
 
 void receive_lcd(const void *data) {
   const auto *m = static_cast<const std_msgs__msg__String *>(data);
@@ -51,38 +60,82 @@ void receive_roof(const void *data) {
   }
   roof_target = target;
 }
-void setup() {
-  lcd.begin(16, 2); lcd.print("WAITING FOR PC");
-  set_microros_wifi_transports(FARM_WIFI_SSID, FARM_WIFI_PASSWORD, FARM_AGENT_IP, FARM_AGENT_PORT);
-  delay(2000); allocator = rcl_get_default_allocator();
+bool create_entities() {
+  allocator = rcl_get_default_allocator();
   rcl_init_options_t options = rcl_get_zero_initialized_init_options();
-  CHECK(rcl_init_options_init(&options, allocator));
-  CHECK(rcl_init_options_set_domain_id(&options, FARM_DOMAIN_ID));
-  CHECK(rclc_support_init_with_options(&support, 0, NULL, &options, &allocator));
-  CHECK(rcl_init_options_fini(&options));
-  CHECK(rclc_node_init_default(&node, "farmmate_lcd_esp", "", &support));
-  CHECK(rclc_subscription_init_default(&lcd_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "/farmmate/display/lcd"));
-  CHECK(rclc_subscription_init_default(&roof_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int16), "/farmmate/roof/set_percent"));
-  CHECK(rclc_publisher_init_best_effort(&roof_pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int16), "/farmmate/roof/output_percent"));
+  TRY(rcl_init_options_init(&options, allocator));
+  TRY(rcl_init_options_set_domain_id(&options, FARM_DOMAIN_ID));
+  rcl_ret_t ret = rclc_support_init_with_options(&support, 0, NULL, &options, &allocator);
+  rcl_init_options_fini(&options);
+  TRY(ret);
+  TRY(rclc_node_init_default(&node, "farmmate_lcd_esp", "", &support));
+  TRY(rclc_subscription_init_default(&lcd_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, String), "/farmmate/display/lcd"));
+  TRY(rclc_subscription_init_default(&roof_sub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int16), "/farmmate/roof/set_percent"));
+  TRY(rclc_publisher_init_best_effort(&roof_pub, &node, ROSIDL_GET_MSG_TYPE_SUPPORT(std_msgs, msg, Int16), "/farmmate/roof/output_percent"));
   lcd_message.data.data = buffer; lcd_message.data.size = 0; lcd_message.data.capacity = sizeof(buffer);
-  CHECK(rclc_executor_init(&executor, &support.context, 2, &allocator));
-  CHECK(rclc_executor_add_subscription(&executor, &lcd_sub, &lcd_message, receive_lcd, ON_NEW_DATA));
-  CHECK(rclc_executor_add_subscription(&executor, &roof_sub, &roof_message, receive_roof, ON_NEW_DATA));
+  executor = rclc_executor_get_zero_initialized_executor();
+  TRY(rclc_executor_init(&executor, &support.context, 2, &allocator));
+  TRY(rclc_executor_add_subscription(&executor, &lcd_sub, &lcd_message, receive_lcd, ON_NEW_DATA));
+  TRY(rclc_executor_add_subscription(&executor, &roof_sub, &roof_message, receive_roof, ON_NEW_DATA));
+  return true;
 }
+
+void destroy_entities() {
+  // agent 가 이미 없으므로 세션 정리를 기다리지 않는다
+  rmw_context_t *rmw_context = rcl_context_get_rmw_context(&support.context);
+  (void)rmw_uros_set_context_entity_destroy_session_timeout(rmw_context, 0);
+  (void)rcl_subscription_fini(&lcd_sub, &node);
+  (void)rcl_subscription_fini(&roof_sub, &node);
+  (void)rcl_publisher_fini(&roof_pub, &node);
+  (void)rclc_executor_fini(&executor);
+  (void)rcl_node_fini(&node);
+  (void)rclc_support_fini(&support);
+}
+
+void setup() {
+  lcd.begin(16, 2); show("CONNECTING WIFI");
+  // Wi-Fi 연결 (2.4 GHz) 후 agent 로 가는 UDP 통로를 정한다. agent 접속은 loop 에서 계속 시도
+  set_microros_wifi_transports(FARM_WIFI_SSID, FARM_WIFI_PASSWORD, FARM_AGENT_IP, FARM_AGENT_PORT);
+  WiFi.setAutoReconnect(true);
+  show("WAITING FOR PC");
+}
+
 void loop() {
-  rclc_executor_spin_some(&executor, RCL_MS_TO_NS(20));
-  unsigned long now = millis();
+  const unsigned long now = millis();
+  switch (link_state) {
+    case Link::WAITING_AGENT:
+      if (now - last_ping_ms >= 1000) {
+        last_ping_ms = now;
+        if (rmw_uros_ping_agent(200, 1) == RMW_RET_OK) link_state = Link::AGENT_AVAILABLE;
+      }
+      break;
+    case Link::AGENT_AVAILABLE:
+      if (create_entities()) link_state = Link::CONNECTED;
+      else { destroy_entities(); link_state = Link::WAITING_AGENT; }
+      break;
+    case Link::CONNECTED:
+      if (now - last_ping_ms >= 1000) {
+        last_ping_ms = now;
+        if (rmw_uros_ping_agent(200, 3) != RMW_RET_OK) { link_state = Link::DISCONNECTED; break; }
+      }
+      rclc_executor_spin_some(&executor, RCL_MS_TO_NS(20));
+      if (now - last_status_ms >= 1000) {
+        roof_status.data = servo_started ? roof_percent : -1; // PWM setpoint, not measured position.
+        rcl_ret_t result = rcl_publish(&roof_pub, &roof_status, NULL); (void)result;
+        last_status_ms = now;
+      }
+      if (have_lcd && now - last_lcd_ms > 5000) { show("PC LINK LOST"); have_lcd = false; }
+      break;
+    case Link::DISCONNECTED:
+      destroy_entities(); have_lcd = false;
+      show("PC LINK LOST", "WAITING FOR PC");
+      link_state = Link::WAITING_AGENT;
+      break;
+  }
+  // 지붕 서보: ROOF_MOTORS_ENABLED=0 이면 servo_started 가 false 라 움직이지 않는다. 연결이 끊겨도 마지막 목표까지만 천천히 간다
   if (servo_started && roof_percent != roof_target && now - last_step_ms >= 100) {
     roof_percent += roof_target > roof_percent ? 1 : -1;
     write_roof(); last_step_ms = now;
-  }
-  if (now - last_status_ms >= 1000) {
-    roof_status.data = servo_started ? roof_percent : -1; // PWM setpoint, not measured position.
-    rcl_ret_t result = rcl_publish(&roof_pub, &roof_status, NULL); (void)result;
-    last_status_ms = now;
-  }
-  if (have_lcd && now - last_lcd_ms > 5000) {
-    lcd.clear(); lcd.print("PC LINK LOST"); have_lcd = false;
   }
   delay(10);
 }
