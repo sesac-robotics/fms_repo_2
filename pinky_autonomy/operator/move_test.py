@@ -338,7 +338,7 @@ cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
 cfg3.update(obstacle_stop=False, obstacle_avoid=False, drive_mode='nav')   # 시험은 현장 설정(12-16 jiu 켬, 12-17 path)과 무관하게 — 가짜 로봇엔 감시 · 비전 · FollowPath 없음 (path 는 path_test)
 cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
 cfg3['charger_mode'] = 'map'
-expect('칸 14개(1-1~4-4), 재배지 비전 길 0 (12-16 지도 비전 구간 뺌), 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 0 and len(cfg3['graph_nodes']) == 60)
+expect('칸 14개(1-1~4-4), 재배지 비전 길 0 (12-16 지도 비전 구간 뺌), 그래프 노드 59 (12-17 N3 뺌 = FM 그래프)', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 0 and len(cfg3['graph_nodes']) == 59)
 for slot in bays3:
     ex, ey, oyaw = bays3[slot]
     c = mc.Cmd(1, mc.DOCK_IN, ['A', slot], [ex + 0.2 * math.cos(oyaw), 0], [ey + 0.2 * math.sin(oyaw), 0], [0, 0], slot, 4)
@@ -597,10 +597,10 @@ raw, _ = mc.plan(CG(3, mc.DOCK_IN, ['W3', '1-3'], '1-3'), cfg3, bays3, None, Non
 al = [x for x in raw if x['type'] == 'align'][0]
 expect('plan flip: nav yaw 90 (axis 없음), align yaw 90 either 없음', raw[0].get('yaw') == 90.0 and 'axis' not in raw[0] and al['yaw'] == 90.0 and not al.get('either'), (raw[0], al))
 
-print('32) move_continue (12-17, 050 D): CA2 → N3 가는 중 다음 MOVE 가 N3 를 빼고 CA3 부터 → N3 를 앞에 붙임')
+print('32) move_continue (12-17, 050 D): R4 → N1 가는 중 다음 MOVE 가 N1 을 빼고 CA2 부터 → N1 을 앞에 붙임')
 import types as _ty
 cfgm, baysm = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
-def _cont_runner(on=True, last='CA2', old_nodes=('CA1', 'CA2', 'N3'), kind='path', phase='driving'):
+def _cont_runner(on=True, last='R4', old_nodes=('R3', 'R4', 'N1'), kind='path', phase='driving'):
     c = dict(cfgm, move_continue=on)
     r = mc.MoveRunner(c, baysm, robot_id=4)
     xy = [cfgm['graph_nodes'][n] for n in old_nodes]
@@ -612,17 +612,17 @@ def _cmd(no, names):
     xy = [cfgm['graph_nodes'][n] for n in names]
     return mc.Cmd(no, mc.MOVE, names, [p[0] for p in xy], [p[1] for p in xy], [0.0] * len(xy), '', 4)
 adj = cfgm['graph_adj']
-expect('그래프 전제: CA2-N3, N3-CA3 이웃 · CA2-CA3 아님', 'N3' in adj['CA2'] and 'CA3' in adj['N3'] and 'CA3' not in adj['CA2'], (adj.get('CA2'), adj.get('N3')))
-c = _cont_runner()._continue_move(_cmd(6, ['CA3', 'R5']))
-expect('켜면 [N3, CA3, R5] (N3 좌표 = 앞 MOVE 끝)', c.nodes == ['N3', 'CA3', 'R5'] and c.x[0] == cfgm['graph_nodes']['N3'][0] and c.cmd_no == 6, c.nodes)
-for why, r, cm in [('끄면 그대로', _cont_runner(on=False), _cmd(6, ['CA3', 'R5'])),
-                   ('번호가 이어지지 않으면 그대로', _cont_runner(), _cmd(8, ['CA3', 'R5'])),
-                   ('nav 구간이면 그대로', _cont_runner(kind='nav'), _cmd(6, ['CA3', 'R5'])),
-                   ('새 MOVE 에 N3 가 있으면 그대로', _cont_runner(), _cmd(6, ['N3', 'CA3'])),
-                   ('아직 CA2 를 안 지났으면 그대로', _cont_runner(last='CA1'), _cmd(6, ['CA3', 'R5']))]:
+expect('그래프 전제: R4-N1, N1-CA2 이웃 · R4-CA2 아님', 'N1' in adj['R4'] and 'CA2' in adj['N1'] and 'CA2' not in adj['R4'], (adj.get('R4'), adj.get('N1')))
+c = _cont_runner()._continue_move(_cmd(6, ['CA2']))
+expect('켜면 [N1, CA2] (N1 좌표 = 앞 MOVE 끝)', c.nodes == ['N1', 'CA2'] and c.x[0] == cfgm['graph_nodes']['N1'][0] and c.cmd_no == 6, c.nodes)
+for why, r, cm in [('끄면 그대로', _cont_runner(on=False), _cmd(6, ['CA2'])),
+                   ('번호가 이어지지 않으면 그대로', _cont_runner(), _cmd(8, ['CA2'])),
+                   ('nav 구간이면 그대로', _cont_runner(kind='nav'), _cmd(6, ['CA2'])),
+                   ('새 MOVE 에 N1 이 있으면 그대로', _cont_runner(), _cmd(6, ['N1', 'CA2'])),
+                   ('아직 R4 를 안 지났으면 그대로', _cont_runner(last='R3'), _cmd(6, ['CA2']))]:
     out = r._continue_move(cm) if r.cfg.get('move_continue') else cm
     expect(why, out is cm, out.nodes)
-fs = [mc.fill_skipped(_cmd(6, ['CA3']), dict(cfgm, move_continue=True), 'CA2').nodes for _ in range(3)]
+fs = [mc.fill_skipped(_cmd(6, ['CA2']), dict(cfgm, move_continue=True), 'R4').nodes for _ in range(3)]
 expect('켜면 fill_skipped 사이 노드 순서가 늘 같음', fs[0] == fs[1] == fs[2], fs)
 
 print('\n결과: ' + ('모두 통과' if fails == 0 else f'{fails}개 실패'))

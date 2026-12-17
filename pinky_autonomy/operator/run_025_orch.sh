@@ -22,7 +22,11 @@ set +u
 if [ -f "$ENV" ]; then set -a; . "$ENV"; set +a; fi
 source /opt/ros/jazzy/setup.bash
 set -u
-echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}  enable=/path_follow/enable  cmd=/$robot/cmd_vel_nav"
+# 12-17 jiu: 비전 토픽을 로봇 이름표 아래로 (/<robot>/path_follow/enable · warm · status) — 같은 도메인 여러 대에서 섞이지 않게.
+#   임무 노드(move_node · orchestrator --ns)도 같은 이름을 씀. 바구니 없는 로봇은 REAR=5 (몸 뒤로 튀어나온 cm, 기본 16 = 바구니)
+VT="/$robot/path_follow"
+REAR=${REAR:-16}
+echo "ROS_DOMAIN_ID=${ROS_DOMAIN_ID:-0}  enable=$VT/enable  cmd=/$robot/cmd_vel_nav  뒤 ${REAR}cm"
 if [ "${CAM:-topic}" = url ]; then cam=(--camera-url "${CAM_URL:-http://127.0.0.1:5003/video_feed}")
 else cam=(--topic "/$robot/camera/image_raw" --rotate 180); fi
 echo "영상: ${cam[*]}"
@@ -31,16 +35,18 @@ VISION_DIR=${VISION_DIR:-$REPO/vision/onboard_025}
 [ -d "$VISION_DIR" ] || VISION_DIR=$HOME/path_follow_025          # 저장소를 아직 안 받았으면 예전 자리
 MODEL=${MODEL:-$REPO/vision/to_robot/path_v4.onnx}
 [ -f "$MODEL" ] || MODEL=$VISION_DIR/path_v4.onnx
-idle=(--idle --warm-topic /path_follow/warm)
+idle=(--idle --warm-topic "$VT/warm")
 [ "${IDLE:-1}" = 0 ] && idle=()
 grep -q -- '--warm-topic' "$VISION_DIR/path_follow_onboard.py" || idle=()   # --idle 없는 예전 025
+st=(--status-topic "$VT/status")
+grep -q -- '--status-topic' "$VISION_DIR/path_follow_onboard.py" || { st=(); echo "!! 예전 025 (상태 토픽이 /path_follow/status) — 임무 노드와 이름이 달라 상태를 못 받음. 저장소 vision/onboard_025 를 쓰세요"; }
 echo "비전 코드: $VISION_DIR  모델: $MODEL  ${idle[*]:-(늘 추론)}"
 cd "$VISION_DIR"
 # (12-16 19:28) nice 10 은 뺌: CPU 가 찬 상태에서 영상 받기가 0.5초 넘게 밀려 'camera frame expired' 로 3번 섬.
 #   (19:38) 카메라 8장으로 줄여도 실제로 3.7장/s, 0.5s 넘는 틈 15초에 5번 (CPU 부하로 영상 늦게 옴) → 17장으로 되돌리고
 #   --stale 1.0 (025 원래 옵션: 영상이 1초 넘게 끊기면 정지. 6cm/s 라 1초 6cm, 앞은 라이다 가드)
 exec python3 -B path_follow_onboard.py --model "$MODEL" --corridor-cm "$corridor" "${idle[@]}" \
-    --no-nudge --scan-front-deg 180 --robot-half-width 0.055 --lidar-guard --rear-overhang-cm 16 \
+    --no-nudge --scan-front-deg 180 --robot-half-width 0.055 --lidar-guard --rear-overhang-cm "$REAR" \
     "${cam[@]}" --scan-topic "/$robot/scan" --odom-topic "/$robot/odom" \
-    --cmd-topic "/$robot/cmd_vel_nav" --enable-topic /path_follow/enable \
+    --cmd-topic "/$robot/cmd_vel_nav" --enable-topic "$VT/enable" "${st[@]}" \
     --short-test-state AUTO --speed-cm-s 6 --max-ang 0.2 --max-time 600 --stale 1.0 --debug-hz 4 --cv-threads 2

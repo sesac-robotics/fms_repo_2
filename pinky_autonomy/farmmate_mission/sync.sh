@@ -24,4 +24,6 @@ cp "$SRC"/operator/map_farm_1cm.yaml "$SRC"/operator/map_farm_1cm.pgm "$HERE/con
 for c in "$SRC"/operator/move_config*.yaml; do
   sed 's|^bays: \.\./dock/|bays: |' "$c" > "$HERE/config/$(basename "$c")"; done
 cp "$SRC/operator/call_profile.json" "$LIB/"
+# 바구니 없는 로봇 (mate1 · mate3, 12-17): move_config.yaml + operator/no_basket.yaml (뒤 값이 이김) → config/move_config_no_basket.yaml
+{ sed 's|^bays: \.\./dock/|bays: |' "$SRC/operator/move_config.yaml"; echo; cat "$SRC/operator/no_basket.yaml"; } > "$HERE/config/move_config_no_basket.yaml"
 echo "복사 끝 → 다시 빌드: colcon build --symlink-install --packages-select farmmate_mission"
