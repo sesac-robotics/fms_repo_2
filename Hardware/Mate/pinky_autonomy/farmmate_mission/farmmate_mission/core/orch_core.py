@@ -564,6 +564,16 @@ class PathSeg(NavSeg):
         n = min(nodes, key=lambda k: math.dist(nodes[k], pose[:2]))
         return n if math.dist(nodes[n], pose[:2]) <= float(self.p['here_r']) else None
 
+    @staticmethod
+    def _past(pose, a, b, d01, lat_max=0.08):
+        """지금 자리가 노드 a 를 지나 a → b 선분 위에 있나: b 에 a 보다 가깝고 (041 prev 규칙) + 선분 쪽으로 나가 있고 (t > 0)
+        + 선분에서 옆으로 lat_max 안 (12-17: E1 북서 13cm 에서 TM 이 T2 보다 가깝다고 T2 를 뺌 → 모퉁이를 대각선으로 지름)"""
+        if d01 < 1e-6 or math.dist(pose[:2], b) > d01 - 0.01:
+            return False
+        ux, uy = (b[0] - a[0]) / d01, (b[1] - a[1]) / d01
+        dx, dy = pose[0] - a[0], pose[1] - a[1]
+        return dx * ux + dy * uy > 0 and abs(dy * ux - dx * uy) <= lat_max
+
     def _nodes_left(self):
         return [(float(v['x']), float(v['y'])) for v in self.via[self.passed:]] + [self.goal[:2]]
 
@@ -574,13 +584,15 @@ class PathSeg(NavSeg):
         self.rev = None
         left = list(range(self.passed, len(self.via) + 1))          # 남은 노드 번호 (len(via) = 목표)
         pts = self._nodes_left()
+        full_pts, full_left, skipped_past = list(pts), list(left), False
         if pose is not None:
             while len(pts) > 1:
                 d0, d01 = math.dist(pose[:2], pts[0]), math.dist(pts[0], pts[1])
                 if d0 < 0.03:
                     why = None                       # 바로 앞 노드 위
-                elif math.dist(pose[:2], pts[1]) <= d01 - 0.01:
-                    why = '이미 지남'                 # 그 노드보다 다음 노드에 더 가까움 → 되돌아가지 않음 (041 prev 규칙)
+                elif self._past(pose, pts[0], pts[1], d01):
+                    why = '이미 지남'                 # 그 노드를 지나 다음 노드 쪽 선분 위에 있음 → 되돌아가지 않음 (041 prev 규칙)
+                    skipped_past = True
                 elif (d0 <= float(self.p['near_node']) and not self.p['moving'] and float(self.p['turn_deg']) > 0
                       and abs(wrap(math.atan2(pts[1][1] - pose[1], pts[1][0] - pose[0]) - pose[2]))
                       > math.radians(float(self.p['turn_deg']))):
@@ -608,6 +620,14 @@ class PathSeg(NavSeg):
             self.kind_note = f'경로 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m ({kind})'
             return None                            # 나란히 서 있음 → 제자리 회전 안 함
         self.poses, kind, corners = path_plan.plan(pts, self.fit, bool(self.p['arc_fit']))
+        if kind == 'old' and skipped_past and pose is not None:
+            # 12-17 mate1 E1 → [T2, TM]: T2 를 '지남' 으로 빼서 E1 → TM 대각선이 선반 모서리에 걸림 (Nav2 collision ahead × 6).
+            # 뺀 노드를 다시 넣어 지도에 맞으면 그 길로
+            p2, k2, c2 = path_plan.plan([pose[:2]] + full_pts, self.fit, bool(self.p['arc_fit']))
+            if k2 != 'old':
+                io.log(f'{self.label()} 뺀 노드를 빼면 지도에 안 맞음 ({kind}) → 다시 넣음 ({k2})')
+                pts, left = [pose[:2]] + full_pts, full_left
+                self.poses, kind, corners = p2, k2, c2
         self.prog = 0
         self.via_base, self.via_idx, k = self.passed, [], 0     # 남은 경유 노드마다 경로 점 번호 (앞으로만 찾음)
         for v in self.via[self.passed:]:
