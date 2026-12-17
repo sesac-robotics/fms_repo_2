@@ -161,7 +161,7 @@ try:
 
     pan, tilt = send("c")
 
-    scan_angles = [30, 85, 120]
+    scan_angles = [30, 65, 120]
     scan_index = 0
     scan_since = None
     scan_phase = "MOVE_TO_ZONE"
