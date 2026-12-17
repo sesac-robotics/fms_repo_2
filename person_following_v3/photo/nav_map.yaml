@@ -1,0 +1,327 @@
+# Nav2 on the saved farm map (mate2_aligned_swapped, 2 cm cells) with AMCL, for photo_chase.py --nav.
+# Copied from pinky_navigation/params/nav2_params.yaml; only these keys changed:
+#   waypoint_follower: removed (not used)
+#   smoother_server: removed (not used)
+#   map_saver: removed (not used)
+#   controller_server.ros__parameters.FollowPath.desired_linear_vel: 0.2 -> 0.05
+#   controller_server.ros__parameters.FollowPath.max_angular_accel: 3.2 -> 1.5
+#   controller_server.ros__parameters.FollowPath.lookahead_dist: 0.6 -> 0.15
+#   controller_server.ros__parameters.FollowPath.min_lookahead_dist: 0.3 -> 0.1
+#   controller_server.ros__parameters.FollowPath.max_lookahead_dist: 0.9 -> 0.3
+#   controller_server.ros__parameters.FollowPath.use_velocity_scaled_lookahead_dist: True -> False
+#   controller_server.ros__parameters.FollowPath.curvature_lookahead_dist: 0.6 -> 0.2
+#   controller_server.ros__parameters.FollowPath.rotate_to_heading_angular_vel: 1.0 -> 0.4
+#   controller_server.ros__parameters.FollowPath.rotate_to_heading_min_angle: 0.35 -> 0.5
+#   controller_server.ros__parameters.FollowPath.regulated_linear_scaling_min_speed: 0.05 -> 0.02
+#   controller_server.ros__parameters.FollowPath.min_approach_linear_velocity: 0.05 -> 0.02
+#   controller_server.ros__parameters.FollowPath.approach_velocity_scaling_dist: 0.6 -> 0.15
+#   controller_server.ros__parameters.FollowPath.cost_scaling_dist: 0.6 -> 0.1
+#   controller_server.ros__parameters.FollowPath.max_robot_pose_search_dist: 1.4875 -> 0.6
+#   controller_server.ros__parameters.controller_frequency: 20.0 -> 10.0
+#   controller_server.ros__parameters.costmap_update_timeout: 0.3 -> 1.0
+#   controller_server.ros__parameters.general_goal_checker.xy_goal_tolerance: 0.25 -> 0.06
+#   controller_server.ros__parameters.general_goal_checker.yaw_goal_tolerance: 0.25 -> 3.14
+#   controller_server.ros__parameters.progress_checker.required_movement_radius: 0.5 -> 0.05
+#   bt_navigator.ros__parameters.navigators: ['navigate_to_pose', 'navigate_through_poses'] -> ['navigate_to_pose']
+#   local_costmap.local_costmap.ros__parameters.resolution: 0.05 -> 0.02
+#   local_costmap.local_costmap.ros__parameters.inflation_layer.inflation_radius: 0.15 -> 0.05
+#   local_costmap.local_costmap.ros__parameters.inflation_layer.cost_scaling_factor: 3.0 -> 8.0
+#   global_costmap.global_costmap.ros__parameters.resolution: 0.05 -> 0.02
+#   global_costmap.global_costmap.ros__parameters.inflation_layer.inflation_radius: 0.15 -> 0.05
+#   global_costmap.global_costmap.ros__parameters.inflation_layer.cost_scaling_factor: 3.0 -> 8.0
+#   local_costmap.local_costmap.ros__parameters.width: 3 -> 1
+#   local_costmap.local_costmap.ros__parameters.height: 3 -> 1
+#   global_costmap.global_costmap.ros__parameters.footprint_padding: 0.03 -> 0.01
+#   local/global footprint: basket [-0.17..0.06]x[±0.06] -> basic Pinky (no basket, wiki collision) [-0.076..0.042]x[±0.077]  (12-12)
+#   planner_server.ros__parameters.GridBased.tolerance: 0.5 -> 0.1
+#   planner_server.ros__parameters.expected_planner_frequency: 20.0 -> 2.0
+#   behavior_server.ros__parameters.max_rotational_vel: 1.0 -> 0.4
+#   behavior_server.ros__parameters.min_rotational_vel: 0.4 -> 0.2
+#   behavior_server.ros__parameters.rotational_acc_lim: 3.2 -> 1.5
+#   velocity_smoother.ros__parameters.max_velocity: [0.25, 0.0, 1.5] -> [0.05, 0.0, 0.4]
+#   velocity_smoother.ros__parameters.min_velocity: [-0.25, 0.0, -1.5] -> [-0.03, 0.0, -0.4]
+#   velocity_smoother.ros__parameters.max_accel: [2.5, 0.0, 3.2] -> [0.3, 0.0, 1.2]
+#   velocity_smoother.ros__parameters.max_decel: [-2.5, 0.0, -3.2] -> [-0.6, 0.0, -2.0]
+#   velocity_smoother.ros__parameters.velocity_timeout: 1.0 -> 0.5
+#   amcl.ros__parameters.laser_max_range: 100.0 -> 3.0
+#   amcl.ros__parameters.update_min_d: 0.15 -> 0.03
+#   amcl.ros__parameters.update_min_a: 0.1 -> 0.1
+# Map lanes are 16-41 cm (median 26 cm) and Pinky is 12 cm wide -> small inflation, short lookahead, 0.05 m/s.
+amcl:
+  ros__parameters:
+    alpha1: 0.2
+    alpha2: 0.2
+    alpha3: 0.2
+    alpha4: 0.2
+    alpha5: 0.2
+    base_frame_id: base_footprint
+    beam_skip_distance: 0.5
+    beam_skip_error_threshold: 0.9
+    beam_skip_threshold: 0.3
+    do_beamskip: false
+    global_frame_id: map
+    lambda_short: 0.1
+    laser_likelihood_max_dist: 2.0
+    laser_max_range: 3.0
+    laser_min_range: -1.0
+    laser_model_type: likelihood_field
+    max_beams: 60
+    max_particles: 2000
+    min_particles: 500
+    odom_frame_id: odom
+    pf_err: 0.05
+    pf_z: 0.99
+    recovery_alpha_fast: 0.0
+    recovery_alpha_slow: 0.0
+    resample_interval: 1
+    robot_model_type: nav2_amcl::DifferentialMotionModel
+    save_pose_rate: 0.5
+    sigma_hit: 0.2
+    tf_broadcast: true
+    transform_tolerance: 1.0
+    update_min_a: 0.1
+    update_min_d: 0.03
+    z_hit: 0.5
+    z_max: 0.05
+    z_rand: 0.5
+    z_short: 0.05
+    scan_topic: scan
+    set_initial_pose: true
+    initial_pose:
+    - 0
+    - 0
+    - 0
+bt_navigator:
+  ros__parameters:
+    global_frame: map
+    robot_base_frame: base_link
+    odom_topic: odom
+    bt_loop_duration: 10
+    default_server_timeout: 20
+    wait_for_service_timeout: 1000
+    action_server_result_timeout: 900.0
+    navigators:
+    - navigate_to_pose
+    navigate_to_pose:
+      plugin: nav2_bt_navigator::NavigateToPoseNavigator
+    error_code_names:
+    - compute_path_error_code
+    - follow_path_error_code
+controller_server:
+  ros__parameters:
+    /bond_disable_heartbeat_timeout: true
+    FollowPath:
+      plugin: nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController
+      stateful: true
+      desired_linear_vel: 0.05
+      allow_reversing: false
+      max_angular_accel: 1.5
+      lookahead_dist: 0.15
+      use_velocity_scaled_lookahead_dist: false
+      lookahead_time: 1.5
+      min_lookahead_dist: 0.1
+      max_lookahead_dist: 0.3
+      curvature_lookahead_dist: 0.2
+      use_fixed_curvature_lookahead: false
+      use_rotate_to_heading: true
+      rotate_to_heading_min_angle: 0.5
+      rotate_to_heading_angular_vel: 0.4
+      use_regulated_linear_velocity_scaling: false
+      regulated_linear_scaling_min_radius: 0.5
+      regulated_linear_scaling_min_speed: 0.02
+      use_cost_regulated_linear_velocity_scaling: true
+      cost_scaling_dist: 0.1
+      cost_scaling_gain: 1.5
+      inflation_cost_scaling_factor: 3.0
+      approach_velocity_scaling_dist: 0.15
+      min_approach_linear_velocity: 0.02
+      use_collision_detection: true
+      max_allowed_time_to_collision_up_to_carrot: 1.0
+      max_robot_pose_search_dist: 0.6
+      transform_tolerance: 0.2
+      use_cancel_deceleration: false
+      cancel_deceleration: 3.2
+      interpolate_curvature_after_goal: false
+    controller_plugins:
+    - FollowPath
+    controller_frequency: 10.0
+    action_server_result_timeout: 10.0
+    autostart_node: false
+    bond_heartbeat_period: 0.1
+    costmap_update_timeout: 1.0
+    enable_stamped_cmd_vel: false
+    failure_tolerance: 0.3
+    publish_zero_velocity: true
+    speed_limit_topic: speed_limit
+    odom_topic: odom
+    use_realtime_priority: false
+    use_sim_time: false
+    start_type_description_service: true
+    min_theta_velocity_threshold: 0.001
+    min_x_velocity_threshold: 0.001
+    min_y_velocity_threshold: 0.5
+    goal_checker_plugins:
+    - general_goal_checker
+    general_goal_checker:
+      plugin: nav2_controller::SimpleGoalChecker
+      stateful: true
+      xy_goal_tolerance: 0.06
+      yaw_goal_tolerance: 3.14
+    progress_checker_plugins:
+    - progress_checker
+    progress_checker:
+      plugin: nav2_controller::SimpleProgressChecker
+      movement_time_allowance: 10.0
+      required_movement_radius: 0.05
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      update_frequency: 5.0
+      publish_frequency: 2.0
+      global_frame: odom
+      robot_base_frame: base_footprint
+      rolling_window: true
+      width: 1
+      height: 1
+      resolution: 0.02
+      footprint: '[[-0.076,-0.077],[0.042,-0.077],[0.042,0.077],[-0.076,0.077]]'
+      plugins:
+      - voxel_layer
+      - inflation_layer
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.05
+      voxel_layer:
+        plugin: nav2_costmap_2d::VoxelLayer
+        enabled: true
+        publish_voxel_map: true
+        origin_z: 0.0
+        z_resolution: 0.05
+        z_voxels: 16
+        max_obstacle_height: 2.0
+        mark_threshold: 0
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          data_type: LaserScan
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+      always_send_full_costmap: true
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      footprint_padding: 0.01
+      update_frequency: 1.0
+      publish_frequency: 1.0
+      global_frame: map
+      robot_base_frame: base_footprint
+      footprint: '[[-0.076,-0.077],[0.042,-0.077],[0.042,0.077],[-0.076,0.077]]'
+      resolution: 0.02
+      track_unknown_space: true
+      plugins:
+      - static_layer
+      - obstacle_layer
+      - inflation_layer
+      obstacle_layer:
+        plugin: nav2_costmap_2d::ObstacleLayer
+        enabled: true
+        observation_sources: scan
+        scan:
+          topic: /scan
+          max_obstacle_height: 2.0
+          clearing: true
+          marking: true
+          data_type: LaserScan
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.0
+          obstacle_max_range: 2.5
+          obstacle_min_range: 0.0
+      static_layer:
+        plugin: nav2_costmap_2d::StaticLayer
+        map_subscribe_transient_local: true
+      inflation_layer:
+        plugin: nav2_costmap_2d::InflationLayer
+        cost_scaling_factor: 8.0
+        inflation_radius: 0.05
+      always_send_full_costmap: true
+planner_server:
+  ros__parameters:
+    expected_planner_frequency: 2.0
+    planner_plugins:
+    - GridBased
+    costmap_update_timeout: 1.0
+    GridBased:
+      plugin: nav2_navfn_planner::NavfnPlanner
+      tolerance: 0.1
+      use_astar: false
+      allow_unknown: true
+behavior_server:
+  ros__parameters:
+    local_costmap_topic: local_costmap/costmap_raw
+    global_costmap_topic: global_costmap/costmap_raw
+    local_footprint_topic: local_costmap/published_footprint
+    global_footprint_topic: global_costmap/published_footprint
+    cycle_frequency: 10.0
+    behavior_plugins:
+    - spin
+    - backup
+    - drive_on_heading
+    - assisted_teleop
+    - wait
+    spin:
+      plugin: nav2_behaviors::Spin
+    backup:
+      plugin: nav2_behaviors::BackUp
+    drive_on_heading:
+      plugin: nav2_behaviors::DriveOnHeading
+    wait:
+      plugin: nav2_behaviors::Wait
+    assisted_teleop:
+      plugin: nav2_behaviors::AssistedTeleop
+    local_frame: odom
+    global_frame: map
+    robot_base_frame: base_footprint
+    transform_tolerance: 0.1
+    simulate_ahead_time: 2.0
+    max_rotational_vel: 0.4
+    min_rotational_vel: 0.2
+    rotational_acc_lim: 1.5
+    enable_stamped_cmd_vel: false
+velocity_smoother:
+  ros__parameters:
+    smoothing_frequency: 20.0
+    scale_velocities: false
+    feedback: OPEN_LOOP
+    max_velocity:
+    - 0.05
+    - 0.0
+    - 0.4
+    min_velocity:
+    - -0.03
+    - 0.0
+    - -0.4
+    max_accel:
+    - 0.3
+    - 0.0
+    - 1.2
+    max_decel:
+    - -0.6
+    - 0.0
+    - -2.0
+    odom_topic: odom
+    odom_duration: 0.1
+    deadband_velocity:
+    - 0.0
+    - 0.0
+    - 0.0
+    velocity_timeout: 0.5
+    enable_stamped_cmd_vel: false

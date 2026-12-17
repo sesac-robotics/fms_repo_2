@@ -1,0 +1,5 @@
+run_log.py          # 실험용 CSV·스냅샷 (로컬에만)
+logs/
+venv/
+__pycache__/
+yolo26n_ncnn_model/  # 모델 파일 (9.4 MB, 저장소 제외)
