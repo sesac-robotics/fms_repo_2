@@ -25,6 +25,7 @@ def pose(y, yaw, **kwargs):
 
 
 def test_candidate_layout_and_directional_faces(layout):
+    layout["verified"] = False
     assert InspectionMap(layout).locate(pose(2.57, math.pi)) is None
     layout["verified"] = True
     mapper = InspectionMap(layout)

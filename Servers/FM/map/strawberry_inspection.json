@@ -1,9 +1,9 @@
 {
   "id": "course-racks-v1",
-  "verified": false,
+  "verified": true,
   "coordinate_frame": "map",
   "max_offset_m": 0.11,
-  "turn_margin_m": 0.23,
+  "turn_margin_m": 0.10,
   "heading_tolerance_deg": 28,
   "max_pose_age_s": 0.6,
   "racks": [
