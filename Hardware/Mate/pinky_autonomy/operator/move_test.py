@@ -333,29 +333,30 @@ io.x, io.y = 2.30, 2.50
 run(r, io, [(0, gc(1, mc.MOVE, ['R_S']))], until=1.0)
 expect('15cm 밖이면 모름 → Nav2', not any('지금 노드' in l for l in io.logs) and any('nav:R_S' in l for l in io.logs))
 
-print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(통로 가운데 0.175m) → 통로 방향 정렬 → 도킹')
+print('15) 새 지도 설정 (move_config.yaml, bays_mate2): DOCK_IN = 칸 앞(bay_stage, 12-15 0.21m) → 통로 방향 정렬 → 도킹')
 cfg3, bays3 = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+cfg3.update(obstacle_stop=False, obstacle_avoid=False, drive_mode='nav')   # 시험은 현장 설정(12-16 jiu 켬, 12-17 path)과 무관하게 — 가짜 로봇엔 감시 · 비전 · FollowPath 없음 (path 는 path_test)
 cfg3l = dict(cfg3)                    # 12-14: 기본 = 충전 칸 V 라이다 도킹 (28). 18 ~ 27 은 지도 방식(map)으로 시험
 cfg3['charger_mode'] = 'map'
-expect('칸 14개(1-1~4-4), 재배지 비전 길 12, 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 12 and len(cfg3['graph_nodes']) == 60)
+expect('칸 14개(1-1~4-4), 재배지 비전 길 0 (12-16 지도 비전 구간 뺌), 그래프 노드 60', len(bays3) == 14 and '2-2' in bays3 and len(cfg3['vision_edges']) == 0 and len(cfg3['graph_nodes']) == 60)
 for slot in bays3:
     ex, ey, oyaw = bays3[slot]
     c = mc.Cmd(1, mc.DOCK_IN, ['A', slot], [ex + 0.2 * math.cos(oyaw), 0], [ey + 0.2 * math.sin(oyaw), 0], [0, 0], slot, 4)
     raw, marks = mc.plan(c, cfg3, bays3, None)
     segs = core.build_segments(raw, bays3)
     d = math.hypot(segs[0].p['x'] - ex, segs[0].p['y'] - ey)
-    if not ([s_.kind for s_ in segs] == ['nav', 'align', 'dock'] and abs(d - 0.175) < 0.002 and segs[1].p['either']):
-        expect(f'{slot} 칸 앞 0.175 → 정렬 → 도킹', False, (d, [s_.kind for s_ in segs]))
-expect('14칸 모두 칸 앞 0.175 → 정렬(가까운 쪽) → 도킹', True)
+    if not ([s_.kind for s_ in segs] == ['nav', 'align', 'dock'] and abs(d - float(cfg3['bay_stage'])) < 0.002 and segs[1].p['either']):
+        expect(f'{slot} 칸 앞 {cfg3["bay_stage"]} → 정렬 → 도킹', False, (d, [s_.kind for s_ in segs]))
+expect(f'14칸 모두 칸 앞 {cfg3["bay_stage"]} → 정렬(가까운 쪽) → 도킹', True)
 
-print('16) 재배지: F1M → [F1W, F2W, F2M] = 비전(F1 서쪽, 베드 끝 15cm 안쪽까지) → Nav2 모서리·세로 → Nav2 F2 입구 → 정렬 → 비전')
+print('16) 재배지 (12-16 지도 비전 구간 뺌): F1M → [F1W, F2W, F2M] = 모두 Nav2 지나가기 한 번 (F1W·F2W 경유)')
 N3 = json.load(open(os.path.join(HERE, 'robot_graph_mate2.json'), encoding='utf-8'))['nodes']
 names = ['F1W', 'F2W', 'F2M']
 c = mc.Cmd(1, mc.MOVE, names, [N3[n][0] for n in names], [N3[n][1] for n in names], [-1.57, 0, 0], '', 4)
 raw, marks = mc.plan(c, cfg3, bays3, 'F1M')
-expect('구간 (F1W 는 F2W nav 의 경유 지점으로 묶임)', [r_['type'] for r_ in raw] == ['vision', 'nav', 'nav', 'align', 'vision']
-       and [v['name'] for v in raw[1].get('via', [])] == ['F1W'], [r_['type'] for r_ in raw])
-expect('보고 표시', [m_ for m_ in marks if m_] == [(mc.PASSED, 'F2W', ''), (mc.ARRIVED, 'F2M', '')], marks)
+expect('구간 = nav 하나, 경유 F1W · F2W', [r_['type'] for r_ in raw] == ['nav']
+       and [v['name'] for v in raw[0].get('via', [])] == ['F1W', 'F2W'], [(r_['type'], [v['name'] for v in r_.get('via', [])]) for r_ in raw])
+expect('보고 표시 (경유 PASSED 는 Nav2 피드백으로)', [m_ for m_ in marks if m_] == [(mc.ARRIVED, 'F2M', '')], marks)
 
 print('17) 정렬 either: 통로 방향 90° 인데 로봇이 -85° 로 서 있으면 -90° 로 (180° 돌지 않음)')
 io = FakeIO(); io.yaw = math.radians(-85)
@@ -595,6 +596,34 @@ expect('두 번째: 반대 +90° 로 칸 앞 → 정렬(반대쪽) → DONE, 기
 raw, _ = mc.plan(CG(3, mc.DOCK_IN, ['W3', '1-3'], '1-3'), cfg3, bays3, None, None, 90.0)
 al = [x for x in raw if x['type'] == 'align'][0]
 expect('plan flip: nav yaw 90 (axis 없음), align yaw 90 either 없음', raw[0].get('yaw') == 90.0 and 'axis' not in raw[0] and al['yaw'] == 90.0 and not al.get('either'), (raw[0], al))
+
+print('32) move_continue (12-17, 050 D): CA2 → N3 가는 중 다음 MOVE 가 N3 를 빼고 CA3 부터 → N3 를 앞에 붙임')
+import types as _ty
+cfgm, baysm = mc.load_config(os.path.join(HERE, 'move_config.yaml'))
+def _cont_runner(on=True, last='CA2', old_nodes=('CA1', 'CA2', 'N3'), kind='path', phase='driving'):
+    c = dict(cfgm, move_continue=on)
+    r = mc.MoveRunner(c, baysm, robot_id=4)
+    xy = [cfgm['graph_nodes'][n] for n in old_nodes]
+    r.cmd = mc.Cmd(5, mc.MOVE, list(old_nodes), [p[0] for p in xy], [p[1] for p in xy], [0.0] * len(xy), '', 4)
+    r.mission = _ty.SimpleNamespace(cur=_ty.SimpleNamespace(kind=kind, phase=phase))
+    r.last_node = last
+    return r
+def _cmd(no, names):
+    xy = [cfgm['graph_nodes'][n] for n in names]
+    return mc.Cmd(no, mc.MOVE, names, [p[0] for p in xy], [p[1] for p in xy], [0.0] * len(xy), '', 4)
+adj = cfgm['graph_adj']
+expect('그래프 전제: CA2-N3, N3-CA3 이웃 · CA2-CA3 아님', 'N3' in adj['CA2'] and 'CA3' in adj['N3'] and 'CA3' not in adj['CA2'], (adj.get('CA2'), adj.get('N3')))
+c = _cont_runner()._continue_move(_cmd(6, ['CA3', 'R5']))
+expect('켜면 [N3, CA3, R5] (N3 좌표 = 앞 MOVE 끝)', c.nodes == ['N3', 'CA3', 'R5'] and c.x[0] == cfgm['graph_nodes']['N3'][0] and c.cmd_no == 6, c.nodes)
+for why, r, cm in [('끄면 그대로', _cont_runner(on=False), _cmd(6, ['CA3', 'R5'])),
+                   ('번호가 이어지지 않으면 그대로', _cont_runner(), _cmd(8, ['CA3', 'R5'])),
+                   ('nav 구간이면 그대로', _cont_runner(kind='nav'), _cmd(6, ['CA3', 'R5'])),
+                   ('새 MOVE 에 N3 가 있으면 그대로', _cont_runner(), _cmd(6, ['N3', 'CA3'])),
+                   ('아직 CA2 를 안 지났으면 그대로', _cont_runner(last='CA1'), _cmd(6, ['CA3', 'R5']))]:
+    out = r._continue_move(cm) if r.cfg.get('move_continue') else cm
+    expect(why, out is cm, out.nodes)
+fs = [mc.fill_skipped(_cmd(6, ['CA3']), dict(cfgm, move_continue=True), 'CA2').nodes for _ in range(3)]
+expect('켜면 fill_skipped 사이 노드 순서가 늘 같음', fs[0] == fs[1] == fs[2], fs)
 
 print('\n결과: ' + ('모두 통과' if fails == 0 else f'{fails}개 실패'))
 sys.exit(1 if fails else 0)

@@ -4,7 +4,8 @@
 
 bays: bays_mate2.yaml    # 칸 좌표 (그래프 slot 이름 1-1~4-4). DOCK_IN slot_id 가 여기 이름이면 라이다 도킹, C1~C4 는 아래 충전 칸 후진 도킹
 
-bay_stage: 0.175                 # 칸 입구 → 칸 앞 Nav2 목표 (m) = 35cm 통로 가운데 (12-11 11시: 0.20 → 0.175)
+bay_stage: 0.21                  # 칸 입구 → 칸 앞 Nav2 목표 (m). 12-15: 0.175 → 0.21 (새 칸 위치 · 통로 32 ~ 33cm 에서 제자리 90° 회전에
+                                 #   칸 입구까지 약 18.5cm 필요. 12-14 · 15 실물: 22cm 는 제자리로 돌고 13cm 는 비켜서기 → 4-2 한 번 FAIL)
 #   칸 앞 통로 실측 35cm (사용자 12-11, A·B 둘 다) — 지도는 약 30cm 로 벽이 한쪽 2.5cm 두껍게 그려짐. 지도로 계산 (12-11):
 #   통로를 따라 나란히 선 로봇이 제자리 90° 돌아 바구니를 칸 쪽으로 돌릴 수 있는 곳 = 칸 입구에서 0.18~0.21m (통로 가운데 조금 너머),
 #   그때 벽까지 여유 지도상 2~3cm → 실측 35cm 면 약 2.5cm 더 (통로 가운데 = 입구에서 0.175)
@@ -48,72 +49,112 @@ dock_timeout: 120
 #   비전 = 베드 옆 줄 안쪽만: 베드 끝에서 15cm 안쪽(x 0.51 · 1.33)부터 F*M 까지 (12-09 run 17: 벽이 끝나는 곳에서 AVOID/PASS 로 틀어짐)
 #   모서리·세로 통로(F1W–F2W–F3W, F1E–F2E–F3E)는 Nav2: 노드 위 제자리 90° 회전은 여유 0cm (지도 벽을 실측만큼 2cm 얇게 해도),
 #     회전 반경 0.18 앞뒤 호(Nav2 Smac Reeds-Shepp 식)로는 모서리 7구간 모두 지나감 (12-11 지도 계산). F1W·F1E·F3W 노드에 서는 자세는 여유 0~1cm → 실물에서 먼저 볼 것
-#   줄 가운데 y (지도): F1 2.545 · F2 2.21 · F3 1.86 (그래프 노드 y 2.53 · 2.17 · 1.85 와 1~4cm)
+#   줄 가운데 y (지도): F1 2.57 · F2 2.22 · F3 1.873 (12-15 새 그래프 F 노드 y 와 같게)
 #   ※ 실물 미시험. 처음엔 한 줄씩 (예: MOVE [F1M] → [F1W]) 확인
-vision_edges:
-  - from: F1W
-    to: F1M
-    end_nav: false
-    segments:
-      - {type: nav, name: F1 서쪽 입구, x: 0.51, y: 2.545, yaw: 0, timeout: 60}
-      - {type: align, name: F1 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F1 동쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F1M
-    to: F1W
-    segments:
-      - {type: vision, name: F1 서쪽으로, exit: [0.51, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F1M
-    to: F1E
-    segments:
-      - {type: vision, name: F1 동쪽으로, exit: [1.33, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F1E
-    to: F1M
-    end_nav: false
-    segments:
-      - {type: nav, name: F1 동쪽 입구, x: 1.33, y: 2.545, yaw: 180, timeout: 60}
-      - {type: align, name: F1 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F1 서쪽으로, exit: [0.91, 2.545], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F2W
-    to: F2M
-    end_nav: false
-    segments:
-      - {type: nav, name: F2 서쪽 입구, x: 0.51, y: 2.21, yaw: 0, timeout: 60}
-      - {type: align, name: F2 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F2 동쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F2M
-    to: F2W
-    segments:
-      - {type: vision, name: F2 서쪽으로, exit: [0.51, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F2M
-    to: F2E
-    segments:
-      - {type: vision, name: F2 동쪽으로, exit: [1.33, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F2E
-    to: F2M
-    end_nav: false
-    segments:
-      - {type: nav, name: F2 동쪽 입구, x: 1.33, y: 2.21, yaw: 180, timeout: 60}
-      - {type: align, name: F2 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F2 서쪽으로, exit: [0.91, 2.21], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F3W
-    to: F3M
-    end_nav: false
-    segments:
-      - {type: nav, name: F3 서쪽 입구, x: 0.51, y: 1.86, yaw: 0, timeout: 60}
-      - {type: align, name: F3 정렬, yaw: 0, tol: 3}
-      - {type: vision, name: F3 동쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F3M
-    to: F3W
-    segments:
-      - {type: vision, name: F3 서쪽으로, exit: [0.51, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F3M
-    to: F3E
-    segments:
-      - {type: vision, name: F3 동쪽으로, exit: [1.33, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
-  - from: F3E
-    to: F3M
-    end_nav: false
-    segments:
-      - {type: nav, name: F3 동쪽 입구, x: 1.33, y: 1.86, yaw: 180, timeout: 60}
-      - {type: align, name: F3 정렬, yaw: 180, tol: 3}
-      - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.86], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+# 12-16: 지도에 정해 둔 비전 구간은 쓰지 않기로 함 → 비움. 대신 라이다로 섰을 때 비켜 가는 데 비전을 씀 (아래 obstacle_*)
+#   예전 목록 (F1·F2·F3 가로 줄 × 양방향) 은 아래 주석으로 남겨 둠
+vision_edges: []
+# vision_edges:                     # 12-15: 고랑 y 를 새 그래프에 맞춤 (F1 2.545→2.57, F2 2.21→2.22, F3 1.86→1.873)
+#   - from: F1W
+#     to: F1M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F1 서쪽 입구, x: 0.51, y: 2.57, yaw: 0, timeout: 60}
+#       - {type: align, name: F1 정렬, yaw: 0, tol: 3}
+#       - {type: vision, name: F1 동쪽으로, exit: [0.91, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F1M
+#     to: F1W
+#     segments:
+#       - {type: vision, name: F1 서쪽으로, exit: [0.51, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F1M
+#     to: F1E
+#     segments:
+#       - {type: vision, name: F1 동쪽으로, exit: [1.33, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F1E
+#     to: F1M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F1 동쪽 입구, x: 1.33, y: 2.57, yaw: 180, timeout: 60}
+#       - {type: align, name: F1 정렬, yaw: 180, tol: 3}
+#       - {type: vision, name: F1 서쪽으로, exit: [0.91, 2.57], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F2W
+#     to: F2M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F2 서쪽 입구, x: 0.51, y: 2.22, yaw: 0, timeout: 60}
+#       - {type: align, name: F2 정렬, yaw: 0, tol: 3}
+#       - {type: vision, name: F2 동쪽으로, exit: [0.91, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F2M
+#     to: F2W
+#     segments:
+#       - {type: vision, name: F2 서쪽으로, exit: [0.51, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F2M
+#     to: F2E
+#     segments:
+#       - {type: vision, name: F2 동쪽으로, exit: [1.33, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F2E
+#     to: F2M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F2 동쪽 입구, x: 1.33, y: 2.22, yaw: 180, timeout: 60}
+#       - {type: align, name: F2 정렬, yaw: 180, tol: 3}
+#       - {type: vision, name: F2 서쪽으로, exit: [0.91, 2.22], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F3W
+#     to: F3M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F3 서쪽 입구, x: 0.51, y: 1.873, yaw: 0, timeout: 60}
+#       - {type: align, name: F3 정렬, yaw: 0, tol: 3}
+#       - {type: vision, name: F3 동쪽으로, exit: [0.91, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F3M
+#     to: F3W
+#     segments:
+#       - {type: vision, name: F3 서쪽으로, exit: [0.51, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F3M
+#     to: F3E
+#     segments:
+#       - {type: vision, name: F3 동쪽으로, exit: [1.33, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+#   - from: F3E
+#     to: F3M
+#     end_nav: false
+#     segments:
+#       - {type: nav, name: F3 동쪽 입구, x: 1.33, y: 1.873, yaw: 180, timeout: 60}
+#       - {type: align, name: F3 정렬, yaw: 180, tol: 3}
+#       - {type: vision, name: F3 서쪽으로, exit: [0.91, 1.873], exit_radius: 0.08, end_on_no_path: false, timeout: 30}
+
+# 주행 방식 (12-16, PLAN_followpath_2026-12-16.md). nav = Nav2 NavigateToPose/ThroughPoses (예전)
+#   path = FM 노드들을 이은 경로(모퉁이 호, 지도로 반지름 고름)를 Nav2 FollowPath 로 — won5 041 실주행 방식.
+#          첫 방향이 path_turn_deg 넘게 다르면 먼저 제자리 회전. 실물 미시험 → 처음엔 한 대만 path 로
+drive_mode: path        # 12-17 jiu: 기본을 path 로 (mate4 실주행 12-16). 바구니 없는 로봇은 path_footprint · path_rev_exit: false 를 따로
+# path_turn_deg: 30.0
+# path_turn_w: 0.2
+# 충전 칸에서 나와 그래프로 (12-16): C1 · C2 (· C3 → N3) 는 CA 에서 다음 노드가 정면 → 그대로 앞으로.
+#   C3 → R5 · C4 → R6 은 90° 꺾임 → 몸(path_footprint)으로 CA 에서 제자리 회전이 되는지 지도로 봐서 되면 돌고,
+#   안 되면 (바구니형 mate2 · mate4) 조금 돌고 후진 호로 다음 노드까지 (Nav2 FollowPathReverse, nav2_basket.yaml)
+# path_footprint: [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]   # 바구니 없는 로봇 (기본 = 바구니형)
+#   바구니 없는 로봇은 충전 칸 앞에서 제자리 회전이 되고 nav2_no_basket.yaml 에 FollowPathReverse 가 없음 → path_rev_exit: false
+# path_turn_guard: true   # 12-16 jiu: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄. 물체가 있으면 서서 기다리고 0.8초 비면 마저 돎,
+#                         #   obstacle_timeout 넘게 막히면 FAILED. 끄면 예전처럼 지도(벽)만 봄
+# body: [[x, y], …]       # 12-16 jiu: 몸 꼭짓점 하나로 (base 기준, 바구니 · 라이다 포함 실측) — 주면 footprint(라이다 정지 감시)와
+#                         #   path_footprint(경로 지도 검사 · 제자리 회전) 둘 다 이 값. 없으면 예전처럼 따로 (감시 = 아래 footprint 네모)
+move_continue: true     # 12-17 jiu: 켬 (won5 050 D): path 로 u → v 가는 중 다음 MOVE 가 v 를 빼고 v 의 이웃 w 부터 오면 v 를 앞에 붙여 이어 감
+#                         #   (안 켜면 u → w 를 다른 사이 노드로 채우거나 질러감. 켜면 사이 노드 고르는 순서도 늘 같음). 시뮬: 33건 회복 · 새 실패 0
+path_reroute: false       # 12-16: 관제가 REROUTE 를 아직 처리 안 함 (관제 코드는 안 고침) → 끔. 켜면(true) 돌 자리가 없을 때
+                          #   서서 FAILED 'REROUTE at=<노드> fwd=<앞으로 갈 이웃>' (README_followpath.md 7-5)
+# path_back_out: true      # 앞으로 갈 이웃이 없는 막다른 곳에서만 곧은 줄을 따라 후진 (모퉁이는 후진 안 함, 12-16 mate4 F1E → F2E 충돌 판정)
+# path_obstacle_stop: true # path 는 obstacle_stop 이 false 여도 라이다로 경로 앞을 보고 섬 (FollowPathGraph 는 Nav2 충돌 검사 끔)
+
+# 라이다 정지 · 비켜 가기 (12-16, won5 026 scan_monitor + aisle_drive). 실물 미시험 → 처음엔 obstacle_stop 만 켜서 확인
+#   obstacle_stop: FM 이동 Nav2 구간마다 경로 앞 25cm(몸 폭 +2cm)에 지도(map)에 없는 라이다 점 → Nav2 취소하고 섬, 0.8초 비면 다시 감
+#   obstacle_avoid: obstacle_wait 초 지나도 막혀 있으면 비전으로 비켜 가기 → DONE 이면 Nav2 다시
+#     로봇에서 비전 노드를 이렇게 띄워 둘 것 (하트비트 없으면 2Hz 로 쉼):
+#     python3 path_follow_onboard.py --model path_v4.onnx --scan-front-deg 180 --robot-half-width 0.055 \
+#       --lidar-guard --avoid-planner --no-camera-contacts --corridor-cm 35 \
+#       --topic /mateN/camera/image_raw --scan-topic /mateN/scan --odom-topic /mateN/odom --cmd-topic /mateN/cmd_vel
+# obstacle_resume_hold: 1.5   # 12-16 jiu: 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (가장자리 깜빡임에 OBSTACLE · RESUME 반복 방지)
+obstacle_stop: true      # 12-16 jiu: 켬 (라이다 정지)
+obstacle_avoid: true     # 12-16 jiu: 켬 (비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것)
+obstacle_wait: 2.0
+obstacle_timeout: 30.0
+avoid_tries: 2
+avoid_min_left: 0.30
