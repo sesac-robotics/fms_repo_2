@@ -1,5 +1,6 @@
 import json
 import math
+from itertools import groupby
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,29 @@ def test_candidate_layout_and_directional_faces(layout):
     assert mapper.locate(pose(2.22, 0., x=float("nan"))) is None
     layout["transforms"] = {"3": {"inverse": [[0, 1], [-1, 0]], "offset": [10, 1]}}
     assert InspectionMap(layout).locate(pose(1.91, math.pi / 2, x=7.78)) == ("north", "south")
+
+
+def test_all_patrol_visits_four_left_camera_faces_in_order(layout):
+    graph = json.loads((FM / "map/course_graph.json").read_text())
+    routes = json.loads((FM / "map/patrol_routes.json").read_text())
+    assert graph["routes"] == routes
+    points = next(route["points"] for route in routes if route["id"] == "ALL")
+    farm = points[:points.index("O1", 1) + 1]
+    assert farm == ["O1", "F2E", "F2M", "F2W", "F3W", "F3M", "F3E", "F2E",
+                    "F1E", "F1M", "F1W", "F2W", "F2M", "F2E", "O1"]
+    assert all(n in graph["areas"]["farm"] for n in farm[1:-1])
+    layout["verified"] = True  # This test uses map geometry with simulated camera orientation.
+    mapper = InspectionMap(layout)
+    seen = []
+    for start, end in zip(farm, farm[1:]):
+        x1, y1 = graph["nodes"][start]
+        x2, y2 = graph["nodes"][end]
+        face = mapper.locate(pose((y1 + y2) / 2, math.atan2(y2 - y1, x2 - x1), x=(x1 + x2) / 2))
+        if face:
+            seen.append(face)
+    assert [face for face, _ in groupby(seen)] == [
+        ("south", "north"), ("south", "south"), ("north", "north"), ("north", "south"),
+    ]
 
 
 def test_migration_and_aggregate_existing_objects_across_sessions(tmp_path, monkeypatch, layout):

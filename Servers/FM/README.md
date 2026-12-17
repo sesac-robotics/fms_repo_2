@@ -23,7 +23,7 @@
 | `db.py` · `FM.sql` | 관제 SQLite 초기화 및 조회 (`run/FM.db`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
-| `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일) · `graph_final.png` (발표용 지도 + 그래프 그림, `Tools/draw_graph_final.py`). `Tools/final_map_web.py` 가 만듦 |
+| `map/` | 관제 지도. `course_graph.json`에는 FM 그래프, `farm_data.js`에는 Web 지도 데이터, `scan.png`와 `map_farm_1cm`에는 지도 이미지가 있다. 순찰 순서 원본은 `patrol_routes.json` |
 | `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
 | `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=10 Servers/FM/rviz.sh 1 2` |
 | `run/` | `FM.db` (관제 DB) · `web.db` (로그인) · 기록 (git 제외) |
@@ -67,7 +67,14 @@ FM은 진입·이탈과 임무 상태를 기존 관제 루프에서 읽고, HTTP
 
 관리자 순찰 보고서는 한 임무의 저장된 모든 검사 세션을 읽어 농장 전체, 랙, 면, 위치 미분류를 집계한다. 랙 또는 면의 지도 버튼은 해당 관측 방향을 기존 보고서 지도에 표시한다. DB에는 객체별 랙·면과 세션의 지도 설정·면별 처리 프레임 수를 저장한다. 랙별 결과표와 농장 전체 결과표는 조회할 때 계산한다.
 
-`map/strawberry_inspection.json`에는 운영 지도에서 도출한 후보 구간이 있다. 현장에서 왼쪽 카메라 시야, 로봇과 FM 지도 정합, 랙 이름을 확인한 환경에서만 설정 사본을 `verified: true`로 활성화한다. 현재 `ALL` 경로의 왼쪽 카메라는 북쪽 랙 두 면의 후보 관측 방향만 포함한다. [관측 구간과 방향](../AI/docs/INTEGRATION_GUIDE.md#랙과-면의-관측-구간)
+`map/strawberry_inspection.json`에는 운영 지도에서 도출한 후보 구간이 있다. 현장에서 왼쪽 카메라 시야, 로봇과 FM 지도 정합, 랙 이름을 확인한 환경에서만 설정 사본을 `verified: true`로 활성화한다. `ALL` 순찰은 재배지 중앙 통로를 양방향으로 지나 네 면의 후보 관측 방향을 포함한다. [관측 구간과 방향](../AI/docs/INTEGRATION_GUIDE.md#랙과-면의-관측-구간)
+
+`course_graph.json`과 두 `farm_data.js`에는 기존 지도 생성 도구의 출력이 들어 있다. 해당 도구는 이 저장소에서 관리하지 않는다. 순찰 순서를 바꿀 때는 `Servers/FM/map/patrol_routes.json`을 편집한 다음 저장소 루트에서 동기화한다. 동기화는 기존 그래프에서 연속 지점의 간선 연결을 검사하고 FM과 Web에 순찰 데이터만 반영한다.
+
+```bash
+python3 Servers/FM/map/sync_patrol_routes.py
+python3 Servers/FM/map/sync_patrol_routes.py --check
+```
 
 ## 구현
 
