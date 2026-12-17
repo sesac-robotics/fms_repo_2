@@ -20,6 +20,7 @@ fi
 set -a
 . "$DIR/mate.env"
 set +a
+export MATE_FARMMATE_DIR="$DIR"
 
 [ -n "$POSE_NOW" ] && export START_POSE="$POSE_NOW"
 

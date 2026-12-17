@@ -113,6 +113,19 @@ psetupbash
 
 ## 3. 로봇별 설정 (mate.env)
 
+딸기 영상 송신기를 차량 시작과 함께 실행하려면 `mate.env`에 FM의 접근 가능한 주소를 지정한다. 송신기는 카메라와 촬영 타이머가 꺼진 상태로 시작하며 FM의 `/mateN/strawberry_udp_sender/enable` 서비스 요청으로 켜고 끈다. 차량 종료 시 기존 bringup 종료 절차가 송신기도 종료한다.
+
+```bash
+STRAWBERRY_FM_HOST=192.168.0.10
+STRAWBERRY_FM_PORT=5100
+STRAWBERRY_CAMERA_DEVICE=/dev/video0
+STRAWBERRY_CAMERA_SIDE=left
+```
+
+주소와 장치 경로는 차량 환경에 맞춘다. `STRAWBERRY_FM_HOST`를 비우면 송신기는 시작하지 않는다. 카메라 및 FM 릴레이는 기존 네트워크와 ROS 도메인을 사용한다. 송신기와 서버의 FSV1 구현은 `farmmate/strawberry_transport/protocol.py` 한 파일을 공유한다. 서버 및 차량에 같은 저장소 커밋이 반영돼야 한다.
+
+현재 자동 배포 워크플로는 `main`의 `Hardware/Mate` 변경을 `deploy/mate`로 게시한다. `feature/strawberry_edit`에 푸시한 변경은 팀이 main에 병합하고 해당 워크플로가 완료된 뒤 차량 배포 브랜치에 도착한다.
+
 로봇마다 다른 Namespace, ROS Domain, 지도, 초기 위치 및 Nav2 설정은 `farmmate/mate.env`에서 관리한다.
 
 최초 실행 전 예제 파일을 복사한다.

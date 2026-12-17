@@ -113,6 +113,20 @@ if [[ $PARTS == *,report,* ]]; then
   ros2 launch farmmate_robot report.launch.py ns:="$MATE_NS" use_sim_time:=${SIM,,} &
 fi
 
+# The sender runs inactive until FM enables it. It shares the existing shutdown process group.
+if [ -n "${STRAWBERRY_FM_HOST:-}" ]; then
+  [[ "$MATE_NS" =~ ^mate([1-9])$ ]] || { echo "[farmmate] 딸기 송신기에는 mate1~mate9 네임스페이스가 필요합니다" >&2; stop_all; }
+  if [ -z "${MATE_FARMMATE_DIR:-}" ] || [ ! -f "$MATE_FARMMATE_DIR/strawberry_transport/sender.py" ]; then
+    echo "[farmmate] 딸기 송신기 경로가 없습니다. farmmate/start.sh로 시작하세요." >&2
+    stop_all
+  fi
+  echo "[farmmate] 딸기 카메라 대기 · FM $STRAWBERRY_FM_HOST:${STRAWBERRY_FM_PORT:-5100}"
+  PYTHONPATH="$MATE_FARMMATE_DIR${PYTHONPATH:+:$PYTHONPATH}" python3 -m strawberry_transport.sender \
+    --robot-id "${BASH_REMATCH[1]}" --host "$STRAWBERRY_FM_HOST" --port "${STRAWBERRY_FM_PORT:-5100}" \
+    --device "${STRAWBERRY_CAMERA_DEVICE:-/dev/video0}" --camera-side "${STRAWBERRY_CAMERA_SIDE:-left}" \
+    --ros-args -r "__ns:=/$MATE_NS" &
+fi
+
 # ④ 명령 노드 — 만들면 여기에:  ros2 launch farmmate_robot command.launch.py ns:="$MATE_NS" &
 
 wait
