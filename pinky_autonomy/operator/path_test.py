@@ -456,13 +456,15 @@ ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
 expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
 expect('후진 없음 · 회전 있음', all(x[2] == 'FollowPathGraph' for x in io.sends) and io.max_ang > 0, ([x[2] for x in io.sends], io.max_ang))
 
-print('15) C1 · C2 · C3→N3: CA 에서 다음 노드가 정면 → 돌지도 후진하지도 않고 바로 앞으로')
-for ca, yd, nodes in (('CA1', -90, ['N1', 'R4']), ('CA2', -90, ['N3', 'R4']), ('CA3', 90, ['N3', 'R4'])):
+print('15) C1: CA1 → N1 이 정면 → 돌지도 후진하지도 않고 바로 앞으로 · C2 · C3 (12-17 그래프 = FM 그래프, N3 없음): 후진 호로 나온 뒤 앞으로')
+for ca, yd, nodes, ctrls in (('CA1', -90, ['N1', 'R4'], ['FollowPathGraph']),
+                             ('CA2', -90, ['N1', 'R4'], ['FollowPathReverse', 'FollowPathGraph']),
+                             ('CA3', 90, ['R5', 'R4'], ['FollowPathReverse', 'FollowPathGraph'])):
     r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G[ca], yd)
     r.last_node = ca
     ev = run(r, io, [(0, C(1, mc.MOVE, nodes))])
-    expect(f'{ca} → {nodes}', short(ev)[-1] == ('ARRIVED', 1, nodes[-1]) and io.max_ang == 0 and
-           [x[2] for x in io.sends] == ['FollowPathGraph'], (short(ev), io.max_ang, [x[2] for x in io.sends]))
+    expect(f'{ca} → {nodes}: {ctrls}', short(ev)[-1] == ('ARRIVED', 1, nodes[-1]) and (io.max_ang == 0) == (len(ctrls) == 1) and
+           [x[2] for x in io.sends] == ctrls and all(FIT.fits_path(x[1]) for x in io.sends), (short(ev), io.max_ang, [x[2] for x in io.sends]))
 
 print('16) 후진 호는 충전 칸 앞에서 출발할 때만 (R5 에서 출발하면 rev_exit 없음)')
 raw, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'R5')
@@ -470,14 +472,14 @@ raw2, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'CA4')
 expect('R5 출발 False · CA4 출발 True (묶어도 유지)', raw[0]['rev_exit'] is False and raw2[0]['rev_exit'] is True and len(raw2) == 1,
        (raw[0]['rev_exit'], raw2[0]['rev_exit'], len(raw2)))
 
-print('17) 관제가 모퉁이 노드를 빼고 보냄 (FM_SKIP_CORNER): CA2 에서 MOVE [R4] (N3 빠짐) → 로봇이 그래프로 N3 를 채움')
+print('17) 관제가 모퉁이 노드를 빼고 보냄 (FM_SKIP_CORNER): CA2 에서 MOVE [R4] (N1 빠짐) → 로봇이 그래프로 N1 을 채움 (12-17 N3 없음)')
 r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA2'], -90)
 r.last_node = 'CA2'
 ev = run(r, io, [(0, C(1, mc.MOVE, ['R4']))])
-expect('보고 (채운 N3 도 PASSED)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N3'), ('ARRIVED', 1, 'R4')], short(ev))
-p0 = io.sends[0][1]
-expect('경로가 N3 모퉁이를 돎 (대각선 아님) · 몸이 지도에 들어감', min(math.dist(q[:2], G['N3']) for q in p0) < 0.10 and FIT.fits_path(p0),
-       round(min(math.dist(q[:2], G['N3']) for q in p0), 3))
+expect('보고 (채운 N1 도 PASSED)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N1'), ('ARRIVED', 1, 'R4')], short(ev))
+p0 = [q for x in io.sends for q in x[1]]
+expect('경로가 N1 을 지남 (대각선 아님) · 몸이 지도에 들어감', min(math.dist(q[:2], G['N1']) for q in p0) < 0.10 and all(FIT.fits_path(x[1]) for x in io.sends),
+       round(min(math.dist(q[:2], G['N1']) for q in p0), 3))
 expect('로그에 관제 설정 안내', any('FM_SKIP_CORNER=0' in l for l in io.logs))
 raw, _ = mc.plan(C(1, mc.MOVE, ['R4']), cfg_n, bays, 'CA2')
 expect('nav 모드는 채우지 않음 (예전 그대로)', [s_['name'] for s_ in raw] == ['R4'], [s_['name'] for s_ in raw])
