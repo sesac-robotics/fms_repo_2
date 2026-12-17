@@ -45,8 +45,8 @@ OPTIONS = dict(
 # (theory 17.9 cm: camera 6.5 cm high, pitch 0, 2 % edge.) Candidates 0.55 = 22 cm / 0.48 = 25 cm.
 PHOTO = dict(
     person_height=0.091, distance_mode='camera', max_goal=1.0, max_aspect=0.8, relock_min_h=0.15,
-    conf_lock=0.35, conf_track=0.25, stop_height=0.55, max_lin=0.05, k_lin=0.3, near_lost=0.2, goal_tol=0.06,
-    stop_dist=0.12)
+    conf_lock=0.35, conf_track=0.25, stop_height=0.55, max_lin=0.05, k_lin=0.3, near_lost=0.2, goal_tol=0.03,
+    stop_dist=0.12)   # goal_tol 0.06 -> 0.03: 12-17 user (PURSUE arrives within 3 cm)
 
 
 def parse(argv=None):

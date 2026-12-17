@@ -155,6 +155,10 @@ def load_follow_nav2(path):
         s = data['/**/velocity_smoother']['ros__parameters']
         linear = float(c['FollowPath']['desired_linear_vel'])
         yaw = float(c['general_goal_checker']['yaw_goal_tolerance'])
+        xy = c['general_goal_checker'].get('xy_goal_tolerance')     # 12-17: 있으면 같이 바꿈 (PURSUE 3 cm)
+        xy = None if xy is None else float(xy)
+        if xy is not None and not (math.isfinite(xy) and xy > 0):
+            raise ValueError('xy_goal_tolerance 가 올바르지 않습니다')
         maximum = [float(x) for x in s['max_velocity']]
         minimum = [float(x) for x in s['min_velocity']]
         if (len(maximum) != 3 or len(minimum) != 3 or
@@ -163,8 +167,10 @@ def load_follow_nav2(path):
             raise ValueError('속도·방향 허용값이 올바르지 않습니다')
     except (KeyError, TypeError, ValueError) as e:
         raise ValueError(f'추종 Nav2 설정 {path}: {e}') from e
-    return {'controller_server': {'FollowPath.desired_linear_vel': linear,
-                                  'general_goal_checker.yaw_goal_tolerance': yaw},
+    ctl = {'FollowPath.desired_linear_vel': linear, 'general_goal_checker.yaw_goal_tolerance': yaw}
+    if xy is not None:
+        ctl['general_goal_checker.xy_goal_tolerance'] = xy
+    return {'controller_server': ctl,
             'velocity_smoother': {'max_velocity': maximum, 'min_velocity': minimum}}
 
 

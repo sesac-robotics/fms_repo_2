@@ -258,7 +258,8 @@ class PhotoOptions(unittest.TestCase):
             self.setup_link(manual)
             self.pursuing()
             if kind == 'odom':
-                self.s.pose = (self.f.goal[0] - .059, 0., 0.)
+                # self.s.pose = (self.f.goal[0] - .059, 0., 0.)   # before 12-17: goal_tol 6 cm
+                self.s.pose = (self.f.goal[0] - .029, 0., 0.)     # 12-17 user: goal_tol 3 cm
             else:
                 self.nav.handle.future.complete(NS(status=4))
             self.tick()

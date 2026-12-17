@@ -17,9 +17,12 @@ import move_core as mc
 
 DT = 0.1
 fails = 0
-TEAM = {'controller_server': {'FollowPath.desired_linear_vel': 0.12, 'general_goal_checker.yaw_goal_tolerance': 0.15},
+# 12-17: xy_goal_tolerance 도 추종 중 바뀜 (팀 0.05 → 추종 0.03)
+TEAM = {'controller_server': {'FollowPath.desired_linear_vel': 0.12, 'general_goal_checker.yaw_goal_tolerance': 0.15,
+                              'general_goal_checker.xy_goal_tolerance': 0.05},
         'velocity_smoother': {'max_velocity': [0.14, 0.0, 0.55], 'min_velocity': [-0.08, 0.0, -0.55]}}
-BASKET = {'controller_server': {'FollowPath.desired_linear_vel': 0.10, 'general_goal_checker.yaw_goal_tolerance': 0.22},
+BASKET = {'controller_server': {'FollowPath.desired_linear_vel': 0.10, 'general_goal_checker.yaw_goal_tolerance': 0.22,
+                                'general_goal_checker.xy_goal_tolerance': 0.05},
           'velocity_smoother': {'max_velocity': [0.12, 0.0, 0.40], 'min_velocity': [-0.10, 0.0, -0.40]}}
 
 
@@ -273,6 +276,7 @@ r, io = new()
 seq, _ = watch([(0.5, ('F', S, 0)), (3.0, ('F', X, 0)), (3.1, ('F', S, 0))], 6.0)
 expect('OFF → … → LEAVE → (OFF) → ENTER → ON', [s for _, s in seq][-3:] == ['LEAVE', 'ENTER', 'ON'], seq)
 expect('추종 값', io.params['controller_server']['general_goal_checker.yaw_goal_tolerance'] == 3.14, io.params)
+expect('추종 값 도착 3 cm (12-17)', io.params['controller_server']['general_goal_checker.xy_goal_tolerance'] == 0.03, io.params)
 watch([(6.5, ('F', X, 0))], 8.0)
 expect('다시 끝내면 팀 값', io.params == TEAM, io.params)
 

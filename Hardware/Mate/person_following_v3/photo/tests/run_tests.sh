@@ -1,4 +1,5 @@
 #!/bin/bash
+# 12-17 user (PURSUE arrival 6 cm -> 3 cm): re-recorded; only the log text "at last-seen point" became "nav2 succeeded (0.06m from point)" (fake Nav2 stops at 6 cm), commands identical.
 # tests/golden.sha256, re-recorded 12-15 (photo stop 22 cm; fms+ = fake FM server, --fms); 12-17 six scenarios re-recorded: only the "search R" log text became "search R then L (did not move)".
 # tests/golden.sha256, re-recorded 12-15 (photo stop 22 cm; fms+ = fake FM server, --fms).
 # Same hash = same commands, terminal lines and CSV, frame by frame.
