@@ -211,9 +211,11 @@ class FSM:
             if self.hybrid_search_sweep is None:
                 delta = wrap(self.hybrid_search_world - yaw)
                 tol = math.radians(2.)
-                direction = self.side if min(abs(delta), math.pi - abs(delta)) <= tol else math.copysign(1., delta)
+                # direction = self.side if min(abs(delta), math.pi - abs(delta)) <= tol else math.copysign(1., delta)   # before 12-17
                 # amount = min(math.radians(25.), abs(delta) + math.radians(8.))   # before 12-17
-                amount = min(math.radians(90.), abs(delta) + math.radians(8.))
+                # amount = min(math.radians(90.), abs(delta) + math.radians(8.))   # 12-17 first try: PURSUE already faces the point, so only ~8 deg
+                # 12-17 user: always 90 deg toward the side the card left (L/R).
+                direction, amount = self.side, math.radians(90.)
                 self.hybrid_search_sweep = (yaw, direction, amount, now)
                 return 0., 'search zero before yaw'
             start, direction, amount, since = self.hybrid_search_sweep

@@ -55,8 +55,17 @@ class Handoff(unittest.TestCase):
         self.assertEqual(w, 0.)
         w, _ = fsm.search(1.05, (0., 0., 0.), None, 0., '')
         self.assertGreater(w, 0.)
+        # 12-17 user: SEARCH always sweeps 90 deg toward the lost side (was: last-seen heading + 8 deg, done at 20 deg).
+        # w, _ = fsm.search(1.1, (0., 0., math.radians(20.)), None, 0., '')   # before 12-17
         w, _ = fsm.search(1.1, (0., 0., math.radians(20.)), None, 0., '')
+        self.assertGreater(w, 0.)
+        self.assertEqual(fsm.state, 'SEARCH')
+        w, _ = fsm.search(5., (0., 0., math.radians(89.)), None, 0., '')
         self.assertEqual(w, 0.)
+        self.assertEqual(fsm.state, 'WAIT')
+        fsm.state, fsm.hybrid_search_sweep = 'SEARCH', None     # 10 s limit
+        fsm.search(20., (0., 0., 0.), None, 0., '')
+        fsm.search(30.1, (0., 0., 0.), None, 0., '')
         self.assertEqual(fsm.state, 'WAIT')
 
     def test_reacquisition_waits_for_nav_terminal(self):
