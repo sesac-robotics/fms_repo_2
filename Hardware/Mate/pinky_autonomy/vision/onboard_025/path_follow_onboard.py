@@ -93,9 +93,10 @@ class Onboard(Node):
         if args.idle and args.warm_topic:
             self.create_subscription(Bool, args.warm_topic, self.on_warm, 10)
         self.cmd_pub = self.create_publisher(Twist, args.cmd_topic, 10)
-        self.dbg_pub = self.create_publisher(CompressedImage, '/path_follow/debug/compressed',
+        vt = args.status_topic.rsplit('/', 1)[0] or '/path_follow'          # 12-17 jiu: 로봇 이름표 아래로 (/mate1/path_follow/…)
+        self.dbg_pub = self.create_publisher(CompressedImage, f'{vt}/debug/compressed',
                                              qos_profile_sensor_data)
-        self.status_pub = self.create_publisher(String, '/path_follow/status', 10)
+        self.status_pub = self.create_publisher(String, args.status_topic, 10)
         self.tf_buffer = None
         self.map_tf_t = 0.0
         if args.map_width:
@@ -419,6 +420,8 @@ def main():
     ap.add_argument('--local-start', action='store_true',
                     help='PC 허가 신호 없이 이 터미널의 Enter로 출발/정지 (--max-time 필요)')
     ap.add_argument('--enable-topic', default='/path_follow/enable')
+    ap.add_argument('--status-topic', default='/path_follow/status',
+                    help='12-17 jiu: 상태 문자열 토픽 (디버그 영상은 같은 폴더의 debug/compressed). 여러 대면 /<robot>/path_follow/status')
     ap.add_argument('--short-test-state', choices=('AVOID', 'GO', 'PASS', 'AUTO'),
                     help='AUTO = 빈 길·회피·가운데 복귀를 한 번에 (014)')
     ap.add_argument('--lidar-pass', action='store_true', help='Require side/rear tracking before recentering')

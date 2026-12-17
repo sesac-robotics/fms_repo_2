@@ -11,7 +11,6 @@ setup(
     data_files=[
         ('share/ament_index/resource_index/packages', [f'resource/{PKG}']),
         (f'share/{PKG}', ['package.xml', 'README.md']),
-        (f'lib/python/site-packages/{PKG}/core', ['farmmate_mission/core/call_profile.json']),
         (f'share/{PKG}/launch', glob('launch/*.py')),
         (f'share/{PKG}/config', glob('config/*.yaml') + glob('config/*.json') + glob('config/*.pgm')),
         (f'share/{PKG}/config/routes', glob('config/routes/*.yaml')),

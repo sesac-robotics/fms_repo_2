@@ -20,9 +20,9 @@
   python3 orchestrator.py route_bay.yaml --ns mate4 # mate4 (토픽·액션·서비스·TF 모두 /mate4/…, 12-09)
 
 토픽:
-  발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /path_follow/warm (Bool, 라이다로 서서 비켜 가기를 기다리는 동안 — 12-17), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
+  발행  [/<ns>]/path_follow/enable (Bool, 비전 구간에서만 10Hz, 12-17 이름표 아래로), [/<ns>]/path_follow/warm (Bool, 라이다로 서서 비켜 가기를 기다리는 동안 — 12-17), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
         /orch/status (String)
-  구독  /path_follow/status, /dock/status (String)
+  구독  [/<ns>]/path_follow/status, /dock/status (String)
   액션  navigate_to_pose (Nav2)   서비스  /global_costmap/clear_entirely_global_costmap, /local_costmap/...
 기록:
   orch_trace/run_XX.csv (0.1초마다 위치·구간·비전 상태), orch_runs.csv (회차 요약)
@@ -84,11 +84,14 @@ class RosIO(Node):
         self.goal_handle = None
         self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
-        self.en_pub = self.create_publisher(Bool, '/path_follow/enable', 10)
-        self.warm_pub = self.create_publisher(Bool, '/path_follow/warm', 10)   # 12-17 jiu: 비전 --idle 준비 신호
+        # 12-17 jiu: 비전 토픽을 로봇 이름표 아래로 (/mate1/path_follow/…). 예전엔 /path_follow/… 하나라 같은 도메인에서
+        #   두 대가 비켜 가기를 켜면 한 대의 허가(enable)로 다른 로봇 비전도 움직이고, 상태도 섞였음. 이름표 없이 켜면 예전 그대로
+        vt = f'{pre}/path_follow' if ns else '/path_follow'
+        self.en_pub = self.create_publisher(Bool, f'{vt}/enable', 10)
+        self.warm_pub = self.create_publisher(Bool, f'{vt}/warm', 10)   # 12-17 jiu: 비전 --idle 준비 신호
         self.st_pub = self.create_publisher(String, f'{pre}/orch/status', 10)
         self.v_text, self.v_t = None, 0.0
-        self.create_subscription(String, '/path_follow/status', self.on_vstatus, 10)
+        self.create_subscription(String, f'{vt}/status', self.on_vstatus, 10)
         self.dock_en_pub = self.create_publisher(Bool, f'{pre}/dock/enable', 10)
         self.dock_bay_pub = self.create_publisher(String, f'{pre}/dock/bay', 10)
         self.d_text, self.d_t = None, 0.0
