@@ -176,7 +176,10 @@ def main(argv=None):
         if a.drive and (gate is None or gate(lin, ang, nav.driving())):
             t = Twist()
             t.linear.x, t.angular.z = float(lin), float(ang)
-            if monitor is not None:
+            # 12-17 user trial: SEARCH turns skip the collision monitor (BasketSweepYaw stopped every search turn).
+            # The user keeps the area clear. Remove 'and fsm.state != SEARCH' to put SEARCH back under the monitor.
+            # if monitor is not None:   # before 12-17
+            if monitor is not None and fsm.state != 'SEARCH':
                 if monitor.process.poll() is not None:
                     pub.publish(Twist())
                     raise RuntimeError('추종 충돌 감시 노드가 예기치 않게 종료됐습니다')

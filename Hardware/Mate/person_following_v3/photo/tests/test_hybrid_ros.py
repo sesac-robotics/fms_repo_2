@@ -188,8 +188,10 @@ try:
  print('PASS existing main PURSUE terminal -> SEARCH pivot',flush=True)
  f.blocker=(270,.11)
  run(.8,lambda:send(reason=C.REASON_LOST,d=0.))
- assert commands and abs(commands[-1][2])<.001, ('SEARCH wall not stopped',commands[-8:])
- print('PASS existing main SEARCH stops at virtual side wall',flush=True)
+ # 12-17 user trial: SEARCH turns skip the collision monitor, so a side wall no longer stops the pivot.
+ # assert commands and abs(commands[-1][2])<.001, ('SEARCH wall not stopped',commands[-8:])   # before 12-17
+ assert commands and abs(commands[-1][2])>.01, ('SEARCH pivot should bypass the monitor (12-17)',commands[-8:])
+ print('PASS existing main SEARCH keeps pivoting at virtual side wall (monitor bypass, 12-17)',flush=True)
  f.blocker=None
  run(.8,lambda:send(theta=0.))
  f.no_scan=True

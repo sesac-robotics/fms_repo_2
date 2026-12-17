@@ -199,7 +199,8 @@ class FSM:
     def search(self, now, pose, seen, ang, reason):
         """SEARCH: turn toward the side it left, up to search_deg (photo: Nav2 spin); blocked -> back the other way."""
         if getattr(self.a, 'hybrid_follow', 0) and self.state == 'SEARCH':
-            # Offline candidate only; the live mode is rejected in config.py.
+            # Live with --fms + --team-nav2 + --ns (hybrid_follow auto). 12-17 user: up to 90 deg, 10 s limit
+            # (was 25 deg / 3 s: the collision monitor held the turn and 3 s ran out before it moved).
             if self.nav and self.nav.driving():
                 self.nav.cancel()
                 return 0., 'search waiting for Nav2'
@@ -211,13 +212,15 @@ class FSM:
                 delta = wrap(self.hybrid_search_world - yaw)
                 tol = math.radians(2.)
                 direction = self.side if min(abs(delta), math.pi - abs(delta)) <= tol else math.copysign(1., delta)
-                amount = min(math.radians(25.), abs(delta) + math.radians(8.))
+                # amount = min(math.radians(25.), abs(delta) + math.radians(8.))   # before 12-17
+                amount = min(math.radians(90.), abs(delta) + math.radians(8.))
                 self.hybrid_search_sweep = (yaw, direction, amount, now)
                 return 0., 'search zero before yaw'
             start, direction, amount, since = self.hybrid_search_sweep
             progress = direction * wrap(yaw - start)
             remain = amount - progress
-            if remain <= math.radians(2.) or now - since >= 3. or progress < -math.radians(2.):
+            # if remain <= math.radians(2.) or now - since >= 3. or progress < -math.radians(2.):   # before 12-17
+            if remain <= math.radians(2.) or now - since >= 10. or progress < -math.radians(2.):
                 self.state = 'WAIT'
                 return 0., 'search done (limit or timeout)'
             return direction * min(.24, 2. * remain), 'search yaw only'
