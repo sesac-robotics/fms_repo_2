@@ -56,3 +56,8 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 `build_agent.sh`는 별도 준비한 `agent_ws/src/micro-ROS-Agent` 및 `agent_ws/src/micro_ros_msgs`를 공백 없는 작업 경로로 복사해 빌드한다. 기본 빌드/실행 경로는 `$HOME/cctv_jazzy_agent_ws`이며 `CCTV_AGENT_WS`로 변경할 수 있다. 빌드와 실행에 같은 값을 사용한다. ROS 2 Jazzy 및 colcon 의존성이 필요하다.
 
 이번 반영에서는 정적 문법 및 변경 파일 검사를 수행한다. 실물 장치 제어, 새 펌웨어 업로드, PIR/tilt 통합 시험은 수행하지 않는다. 원본 보관본/중복 백업, 빌드 결과, toolchain, venv, 로그, 이벤트 이미지, 모델, 기기별 설정과 민감정보는 이번 커밋에서 제외한다.
+
+
+## FMS 연동 참고
+
+최신 main의 관련 서버 소스·통신 규격·지도 좌표는 [fms_reference/README.md](fms_reference/README.md)에 정리했다. 원본 기준 커밋과 파일 해시는 해당 폴더의 manifest에 있다. CCTV 영상 수신은 지원하지만 객체 탐지 이벤트 수신과 지도 구역 표시는 추가 구현이 필요하다.

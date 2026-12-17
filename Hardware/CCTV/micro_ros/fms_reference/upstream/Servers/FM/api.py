@@ -1,0 +1,162 @@
+"""FM 의 HTTP 입구 (정의서 v5: CF · TK · TC · SD · FL · ST · LQ · CM). Web 서버만 부른다. 판단은 모두 Manager 가 한다."""
+from __future__ import annotations
+
+import asyncio
+import re
+import sqlite3
+
+from fastapi import Body, FastAPI, Query
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, Response, StreamingResponse
+
+from manager import FmError, Manager
+
+
+def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
+    app = FastAPI(title="FarmMate FM")
+
+    @app.exception_handler(FmError)
+    async def _fm_error(_, e: FmError):
+        return JSONResponse({"detail": e.detail}, status_code=e.code)
+
+    @app.exception_handler(RequestValidationError)
+    async def _bad(_, e):
+        return JSONResponse({"detail": "요청 모양이 잘못되었습니다"}, status_code=400)
+
+    @app.get("/config")                                  # CF (지도 그림은 아직 없음)
+    def config():
+        return {"map": {"width_m": data["size_m"][0], "height_m": data["size_m"][1]}, "locations": data["locations"], "routes": data["routes"], "areas": data.get("areas", {}),
+                "robots": [{"id": i, "name": f"mate{i}"} for i in m.robots], "farms": [], "cctvs": [], "battery": {"low": 30, "full": 80}}
+
+    @app.post("/tasks", status_code=201)                 # TK
+    def create(b: dict = Body(...)):
+        return m.create_task(b)
+
+    @app.delete("/tasks/{tid}")                          # TC (본문이 없어 사람은 주소 뒤에)
+    def cancel(tid: int, user: int | None = None, role: str | None = None):
+        return m.cancel(tid, {"user": user, "role": role})
+
+    @app.post("/robots/{rid}/home")                      # RC 충전소로 복귀 (관리자) [시험용 TEST-RECALL, 시험 끝나면 지우기]
+    def home(rid: int, b: dict = Body(...)):
+        return m.recall(rid, b)
+
+    @app.post("/tasks/{tid}/stop_done")                  # SD
+    def stop_done(tid: int, b: dict = Body(...)):
+        return m.stop_done(tid, b)
+
+    @app.post("/tasks/{tid}/follow")                     # FL
+    def follow(tid: int, b: dict = Body(...)):
+        return m.follow(tid, b)
+
+    @app.get("/state")                                   # ST
+    def state(after: int = 0):
+        return m.state(after)
+
+    @app.get("/logs")                                    # LQ
+    def logs(robot_id: int | None = None, task_id: int | None = None, event_type: str | None = None, before: int | None = None,
+             since: str | None = Query(None, alias="from"), until: str | None = Query(None, alias="to")):
+        return m.log_list(robot_id, task_id, event_type, since, until, before)
+
+    # ---------- 계정 (UserInfo, 웹 서버만 부름. 로그인 확인 · 관리자 화면 작업자 관리) ----------
+    BIRTH = re.compile(r"\d{6}")
+
+    def _db():
+        if m.db is None:
+            raise FmError(503, "DB 없이 켰습니다 (FM_DB)")
+        return m.db
+
+    def _name_birth(b, need_both=True):
+        name = b.get("nick_name").strip() if isinstance(b.get("nick_name"), str) else ""
+        birth = b.get("birth").strip() if isinstance(b.get("birth"), str) else ""
+        if need_both and (not name or not BIRTH.fullmatch(birth)):
+            raise FmError(400, "이름과 생년월일 6자리를 입력하세요")
+        return name, birth
+
+    @app.post("/users/login")                            # 작업자 로그인 확인 (이름 + 생년월일)
+    def user_login(b: dict = Body(...)):
+        u = _db().login(*_name_birth(b))
+        if u is None:
+            raise FmError(401, "등록된 작업자가 아닙니다. 관리자에게 등록을 부탁하세요")
+        return u
+
+    @app.get("/users")                                   # UL
+    def user_list():
+        return {"users": _db().users()}
+
+    def _find(uid):
+        u = _db().user(uid)
+        if u is None:
+            raise FmError(404, "없는 작업자입니다")
+        return u
+
+    @app.post("/users", status_code=201)                 # UA
+    def user_add(b: dict = Body(...)):
+        try:
+            return _db().add_user(*_name_birth(b))
+        except sqlite3.IntegrityError:
+            raise FmError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
+
+    @app.patch("/users/{uid}")                           # UM
+    def user_change(uid: int, b: dict = Body(...)):
+        u = _find(uid)
+        name, birth = _name_birth(b, need_both=False)
+        if not name and not birth:
+            raise FmError(400, "바꿀 값이 없습니다")
+        name, birth = name or u["nick_name"], birth or u["birth"]
+        if not BIRTH.fullmatch(birth):
+            raise FmError(400, "생년월일은 6자리 숫자입니다 (예: 880412)")
+        try:
+            return _db().change_user(uid, name, birth)
+        except sqlite3.IntegrityError:
+            raise FmError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
+
+    @app.delete("/users/{uid}", status_code=204)         # UD (기록은 남기고 지운 표시만)
+    def user_remove(uid: int):
+        _find(uid)
+        _db().remove_user(uid)
+        return Response(status_code=204)
+
+    @app.get("/history")                                 # 지난 작업 (DB, 최신순)
+    def history(limit: int = 50, before: int | None = None):
+        return {"tasks": _db().tasks(max(1, min(limit, 200)), before)}
+
+    @app.get("/ai")                                      # AI 서버에 보낸 수 · 실패 수 · 마지막 오류 · 걸린 시간
+    def ai_status():
+        return ai.status() if ai else {"url": None, "ok": None, "detail": "AI_URL 없이 켬"}
+
+    @app.get("/cameras")                                 # 카메라마다 받은 장수 · 버린 장수 · 마지막 사진 나이
+    def cameras():
+        return {"port": cams.port if cams else None, "cameras": cams.status() if cams else []}
+
+    def _cam(kind, cid):
+        if cams is None or kind not in ("robot", "side", "cctv"):
+            return None
+        return cams.get(kind, cid)
+
+    @app.get("/camera/{kind}/{cid}/latest.jpg")          # 마지막 사진 한 장
+    def latest(kind: str, cid: int):
+        got = _cam(kind, cid)
+        if got is None:
+            return JSONResponse({"detail": "받은 영상이 없습니다"}, status_code=404)
+        return Response(got[0], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+    @app.get("/camera/{kind}/{cid}")                     # CM: MJPEG, 2초 동안 새 사진이 없으면 닫음
+    async def stream(kind: str, cid: int):
+        got = _cam(kind, cid)
+        if got is None or got[2] > 2.0:
+            return JSONResponse({"detail": "받은 영상이 없습니다"}, status_code=404)
+
+        async def frames():
+            last, idle = None, 0.0
+            yield b"--frame\r\n"
+            while idle < 2.0:
+                got = _cam(kind, cid)
+                if got and got[1] != last:
+                    last, idle = got[1], 0.0           # 사진 뒤에 바로 경계를 붙여야 브라우저가 다음 사진을 기다리지 않고 그린다
+                    yield b"Content-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(got[0]) + got[0] + b"\r\n--frame\r\n"
+                await asyncio.sleep(0.05)
+                idle += 0.05
+
+        return StreamingResponse(frames(), media_type="multipart/x-mixed-replace; boundary=frame")
+
+    return app

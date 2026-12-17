@@ -1,0 +1,55 @@
+{
+  "repository": "https://github.com/sesac-robotics/fms_repo_2",
+  "source_ref": "main",
+  "source_commit": "9697d1aca1e71fa31a5964517a5505b5ed2e5db2",
+  "files": [
+    {
+      "path": "Servers/FM/camera.py",
+      "sha256": "bae52bbcd477eea7268354e6b42f293c9b5291289f65081cea68978a788d5a17"
+    },
+    {
+      "path": "Servers/FM/api.py",
+      "sha256": "3f0034b1e3385d2c486b1bb9260fb7732b369b45847ce23e0b0b0019fa796f80"
+    },
+    {
+      "path": "Servers/FM/ai_client.py",
+      "sha256": "03299e9da0bf7d7ba61b5429c15e3efe2ec9885b10b772e4d8b542f83536827f"
+    },
+    {
+      "path": "Servers/FM/manager.py",
+      "sha256": "2a604a175f01a95801a9eaeba361f3eda34a0076cf28e195e31beb8e4d19bf8b"
+    },
+    {
+      "path": "Servers/FM/main.py",
+      "sha256": "8cad42f9f52248b8787cab0f591ebaeeb9c2f016f7c54b5ed51876a0574a4a15"
+    },
+    {
+      "path": "Servers/FM/db.py",
+      "sha256": "7f1c199f01f4dbfb153fb65689d25e7f2afa6af92eca7e8818a21fa5bd9933ed"
+    },
+    {
+      "path": "Servers/FM/FM.sql",
+      "sha256": "a6a5f85142138c00365ebba60834593e9b3430e579fcd89411a4df55d8feb0e5"
+    },
+    {
+      "path": "Servers/FM/navgraph.py",
+      "sha256": "97898726b55d6af10b97c6da25a1a06d148ca5c99343bc091e61a454fb34b4b8"
+    },
+    {
+      "path": "Servers/FM/README.md",
+      "sha256": "f0ab447264c857fec4857b3b55673fb469057a504da50c61823ab28ffb518c73"
+    },
+    {
+      "path": "Servers/FM/map/course_graph.json",
+      "sha256": "e7619a819e726af661b7c1cbc04d742156f90520a949156943518078e721bcb8"
+    },
+    {
+      "path": "Servers/FM/map/farm_data.js",
+      "sha256": "e7d5cf166f980b8c74b0a876e83bbc80fc3ed09a815718ccb678d37d4c2eed40"
+    },
+    {
+      "path": "Shared/API/ros_interface.md",
+      "sha256": "05c9ac79eb65ef9d97053e6e1df39063c60541d9a4f46614a7b6ae02acd6c930"
+    }
+  ]
+}
