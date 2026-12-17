@@ -26,6 +26,7 @@ import math
 import os
 import re
 import signal
+import subprocess
 import threading
 import time
 from datetime import datetime
@@ -284,6 +285,57 @@ def next_run_id(trace_dir):
     return n
 
 
+class FollowProc:
+    """추종 프로그램 (person_following_v3/photo/run.sh) 을 추종 중에만 켬 (12-17 사용자).
+    FollowMode 가 ENTER · ON 이면 켜고, LEAVE · OFF 가 되면 Ctrl+C (5초 뒤 SIGTERM, 다시 3초 뒤 SIGKILL).
+    START 는 이미 지나갔으므로 --fms-start 카드 로 넘김 → 추종 프로그램은 FM 의 다음 UPDATE 부터 따라감.
+    죽으면 다시 켜지 않음 (같은 추종 중 반복 시작 방지). 다음 START 때 다시 켬"""
+    def __init__(self, io, folder, rid, ns):
+        self.io, self.folder, self.rid, self.ns = io, os.path.expanduser(folder), rid, ns
+        self.proc, self.kill_at, self.done = None, None, False
+
+    def tick(self, want, person):
+        p = self.proc
+        if p is not None and p.poll() is not None:
+            self.io.log(f'추종 프로그램 꺼짐 (exit {p.returncode})')
+            self.proc, self.kill_at, p = None, None, None
+        if want and p is None and not self.done:
+            cmd = ['bash', 'run.sh', '--fms', str(self.rid), '--ns', '/' + self.ns, '--team-nav2', '1',
+                   '--fms-start', person or '-']
+            self.io.log(f'추종 시작 → 추종 프로그램 켬: {" ".join(cmd)} ({self.folder})')
+            self.proc = subprocess.Popen(cmd, cwd=self.folder, start_new_session=True)
+            self.done = True
+        elif not want:
+            self.done = False
+            if p is not None and self.kill_at is None:
+                self.io.log('추종 끝 → 추종 프로그램 끔 (Ctrl+C)')
+                self._signal(signal.SIGINT)
+                self.kill_at = (time.monotonic() + 5.0, signal.SIGTERM)
+            elif p is not None and time.monotonic() >= self.kill_at[0]:
+                self._signal(self.kill_at[1])
+                self.kill_at = (time.monotonic() + 3.0, signal.SIGKILL)
+
+    def _signal(self, sig):
+        try:
+            os.killpg(self.proc.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    def close(self):
+        """오케스트레이터가 꺼질 때: 켜져 있으면 Ctrl+C 하고 최대 8초 기다림"""
+        if self.proc is None or self.proc.poll() is not None:
+            return
+        self._signal(signal.SIGINT)
+        try:
+            self.proc.wait(timeout=5.0)
+        except subprocess.TimeoutExpired:
+            self._signal(signal.SIGTERM)
+            try:
+                self.proc.wait(timeout=3.0)
+            except subprocess.TimeoutExpired:
+                self._signal(signal.SIGKILL)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--ns', required=True, help='로봇 이름표 (mate4)')
@@ -294,6 +346,8 @@ def main():
     ap.add_argument('--map-frame', default='map')
     ap.add_argument('--base-frame', default='base_footprint')
     ap.add_argument('--trace-dir', default='move_trace')
+    ap.add_argument('--follow-dir', default='',
+                    help='추종 폴더 (person_following_v3/photo). 주면 FM 추종 START 때 추종 프로그램을 켜고 끝나면 끔 (12-17)')
     args = ap.parse_args()
     rid = args.robot_id or int((re.findall(r'\d+', args.ns) or ['0'])[-1])
     if not 1 <= rid <= 255:
@@ -323,6 +377,7 @@ def main():
     local = LocalServer(io, runner, cfg)
     from call_server import LocalServer
     local = LocalServer(io, runner, cfg)
+    fproc = FollowProc(io, args.follow_dir, rid, args.ns) if args.follow_dir else None
     try:
         orch.check_needs.update(vision=bool(cfg['vision_edges']) or bool(cfg.get('obstacle_avoid')), dock=True, bay=True,
                                 cdock=cfg.get('charger_mode') == 'lidar' and bool(cfg.get('chargers')))
@@ -369,6 +424,8 @@ def main():
                         local.tick(now)
                     else:
                         runner.tick(io, now)
+                if fproc is not None:
+                    fproc.tick(runner.follow.state in (mc.FollowMode.ENTER, mc.FollowMode.ON), runner.follow.person)
                 for state, no, node, msg in runner.events:
                     io.send_status(state, no, node, msg)
                     io.log(f'→ FM #{no} {mc.STATE_NAME[state]} {node} {msg}'.rstrip())
@@ -397,6 +454,8 @@ def main():
     finally:
         local.stop()
         local.stop()
+        if fproc is not None:
+            fproc.close()
         if runner.follow.active():           # 추종용 Nav2 값을 남겨 두지 않게 되돌리고 나감 (최대 follow_param_timeout + 1초)
             runner.follow.leave(io, time.monotonic(), '종료')
             t_end = time.monotonic() + float(cfg.get('follow_param_timeout', 3.0)) + 1.0
