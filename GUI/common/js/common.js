@@ -5,10 +5,21 @@ var UI = (function () {
     INIT: ["초기화", "idle"], IDLE: ["작업 대기", "idle"], CHARGING: ["충전", "charge"], TO_CHARGER: ["충전소 이동", "charge"],
     TO_STOP: ["상하차지 이동", "load"], DOCKING: ["정렬 · 도킹", "load"], LOAD_WAIT: ["상하차 대기", "wait"],
     TO_POINT: ["순찰 포인트 이동", "patrol"], INSPECTING: ["순찰 점검", "patrol"],
-    TO_CALL: ["호출지 이동", "follow"], REGISTERING: ["대상 등록", "wait"], FOLLOWING: ["추종", "follow"], FOLLOW_WAIT: ["추종 대기", "wait"]
+    TO_CALL: ["호출지 이동", "follow"], REGISTERING: ["대상 등록", "wait"], FOLLOWING: ["추종", "follow"], FOLLOW_WAIT: ["추종 대기", "wait"], FOLLOW_END: ["추종 끝 · 멈춤 확인", "wait"]
   };
   var TASK = { WAITING: "배정 대기", ASSIGNED: "배정 완료", IN_PROGRESS: "수행 중", COMPLETED: "완료", CANCELED: "취소", FAILED: "실패" };
   var TYPE = { load: "상하차", patrol: "순찰", follow: "추종" };
+  // 추종 중 화면: 로봇이 보낸 follow_status 그대로 (FM 이 정하지 않음) · AI 마지막 답
+  var FS = { FOLLOW: "따라가는 중", PURSUE: "사라진 곳으로 가는 중", SEARCH: "돌며 찾는 중" };
+  var FS_WAIT = { lost: "추종자를 놓쳤어요", idle: "시작을 기다리는 중", stale: "명령이 끊겨 멈춤", stopped: "멈춤",
+                  paused: "멈춤 (중단)", blocked: "길이 막혀 멈춤", depth: "위험 감지로 멈춤", "yield": "비켜 서는 중" };
+  function followText(r) {
+    var f = r && r.follow;
+    if (!f || !f.state) return "추종 프로그램 응답 없음";
+    if (f.state === "WAIT") return FS_WAIT[f.wait] || ("멈춤" + (f.wait ? " (" + f.wait + ")" : ""));
+    return FS[f.state] || f.state;
+  }
+  function aiText(r) { return !r || r.ai_seen == null ? "" : r.ai_seen ? "AI: 추종자 보임" : "AI: 추종자 안 보임"; }
   var cfg = null, LOC = {};
 
   function $(s, r) { return (r || document).querySelector(s); }
@@ -205,6 +216,6 @@ var UI = (function () {
 
   function logoSvg() { var s = document.createElementNS(NS, "svg"); s.setAttribute("viewBox", "0 0 24 24"); s.innerHTML = '<path d="M12 21c-4-3-7-6-7-10a7 7 0 0 1 14 0c0 4-3 7-7 10z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M12 8v6M9 11h6" stroke="currentColor" stroke-width="2"/>'; return s; }
 
-  return { defLoc: defLoc, STATE: STATE, TASK: TASK, TYPE: TYPE, $: $, $$: $$, h: h, toast: toast, hhmm: hhmm, locName: locName, batt: batt, stateChip: stateChip,
+  return { followText: followText, aiText: aiText, defLoc: defLoc, STATE: STATE, TASK: TASK, TYPE: TYPE, $: $, $$: $$, h: h, toast: toast, hhmm: hhmm, locName: locName, batt: batt, stateChip: stateChip,
     poll: poll, loadConfig: loadConfig, Map: Map, camera: camera, cfg: function () { return cfg; }, LOC: LOC, logo: logoSvg };
 })();

@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import asyncio
+import re
+import sqlite3
 
 from fastapi import Body, FastAPI, Query
 from fastapi.exceptions import RequestValidationError
@@ -23,7 +25,7 @@ def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
 
     @app.get("/config")                                  # CF (지도 그림은 아직 없음)
     def config():
-        return {"map": {"width_m": data["size_m"][0], "height_m": data["size_m"][1]}, "locations": data["locations"], "routes": data["routes"],
+        return {"map": {"width_m": data["size_m"][0], "height_m": data["size_m"][1]}, "locations": data["locations"], "routes": data["routes"], "areas": data.get("areas", {}),
                 "robots": [{"id": i, "name": f"mate{i}"} for i in m.robots], "farms": [], "cctvs": [], "battery": {"low": 30, "full": 80}}
 
     @app.post("/tasks", status_code=201)                 # TK
@@ -54,6 +56,69 @@ def make_app(m: Manager, data: dict, cams=None, ai=None) -> FastAPI:
     def logs(robot_id: int | None = None, task_id: int | None = None, event_type: str | None = None, before: int | None = None,
              since: str | None = Query(None, alias="from"), until: str | None = Query(None, alias="to")):
         return m.log_list(robot_id, task_id, event_type, since, until, before)
+
+    # ---------- 계정 (UserInfo, 웹 서버만 부름. 로그인 확인 · 관리자 화면 작업자 관리) ----------
+    BIRTH = re.compile(r"\d{6}")
+
+    def _db():
+        if m.db is None:
+            raise FmError(503, "DB 없이 켰습니다 (FM_DB)")
+        return m.db
+
+    def _name_birth(b, need_both=True):
+        name = b.get("nick_name").strip() if isinstance(b.get("nick_name"), str) else ""
+        birth = b.get("birth").strip() if isinstance(b.get("birth"), str) else ""
+        if need_both and (not name or not BIRTH.fullmatch(birth)):
+            raise FmError(400, "이름과 생년월일 6자리를 입력하세요")
+        return name, birth
+
+    @app.post("/users/login")                            # 작업자 로그인 확인 (이름 + 생년월일)
+    def user_login(b: dict = Body(...)):
+        u = _db().login(*_name_birth(b))
+        if u is None:
+            raise FmError(401, "등록된 작업자가 아닙니다. 관리자에게 등록을 부탁하세요")
+        return u
+
+    @app.get("/users")                                   # UL
+    def user_list():
+        return {"users": _db().users()}
+
+    def _find(uid):
+        u = _db().user(uid)
+        if u is None:
+            raise FmError(404, "없는 작업자입니다")
+        return u
+
+    @app.post("/users", status_code=201)                 # UA
+    def user_add(b: dict = Body(...)):
+        try:
+            return _db().add_user(*_name_birth(b))
+        except sqlite3.IntegrityError:
+            raise FmError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
+
+    @app.patch("/users/{uid}")                           # UM
+    def user_change(uid: int, b: dict = Body(...)):
+        u = _find(uid)
+        name, birth = _name_birth(b, need_both=False)
+        if not name and not birth:
+            raise FmError(400, "바꿀 값이 없습니다")
+        name, birth = name or u["nick_name"], birth or u["birth"]
+        if not BIRTH.fullmatch(birth):
+            raise FmError(400, "생년월일은 6자리 숫자입니다 (예: 880412)")
+        try:
+            return _db().change_user(uid, name, birth)
+        except sqlite3.IntegrityError:
+            raise FmError(409, "같은 이름 · 생년월일인 작업자가 이미 있습니다")
+
+    @app.delete("/users/{uid}", status_code=204)         # UD (기록은 남기고 지운 표시만)
+    def user_remove(uid: int):
+        _find(uid)
+        _db().remove_user(uid)
+        return Response(status_code=204)
+
+    @app.get("/history")                                 # 지난 작업 (DB, 최신순)
+    def history(limit: int = 50, before: int | None = None):
+        return {"tasks": _db().tasks(max(1, min(limit, 200)), before)}
 
     @app.get("/ai")                                      # AI 서버에 보낸 수 · 실패 수 · 마지막 오류 · 걸린 시간
     def ai_status():

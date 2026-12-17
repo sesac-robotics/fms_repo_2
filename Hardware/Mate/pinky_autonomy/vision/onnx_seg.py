@@ -34,6 +34,10 @@ class OnnxSeg:
         self.path_class = path_class
         self.max_det = max_det
         self.last_ms = 0.0
+        # 12-16 (won5 onnx_seg_opencv 에서 가져옴): 기본값이면 예전과 같은 결과
+        self.relaxed_conf = None      # conf 넘는 검출이 하나도 없을 때만 대신 쓰는 기준 (None = 끔)
+        self.ignore_top = 0.0         # 화면 위쪽 이 비율에 중심이 있는 검출은 버림 (floor_view 가린 부분)
+        self.best_score = 0.0         # 마지막 프레임의 path 최고 점수 (상태 표시용)
 
     # ---------- 전처리: letterbox (ultralytics와 동일하게 비율 유지 + 114 회색 패딩) ----------
     def _letterbox(self, img):
@@ -64,7 +68,13 @@ class OnnxSeg:
         scores_all = det[4:4 + nc]                          # (nc, N)
         cls = scores_all.argmax(0)
         scores = scores_all.max(0)
-        keep = (scores >= self.conf) & (cls == self.path_class)
+        # 회색 여백이나 가린 윗부분을 바닥으로 본 검출이 진짜 바닥보다 점수가 높을 때가 있음 (won5 12-13)
+        in_view = (det[1] > top + nh * self.ignore_top) & (det[1] < top + nh)
+        path_scores = np.where((cls == self.path_class) & in_view, scores, 0.0)
+        self.best_score = float(path_scores.max())
+        keep = path_scores >= self.conf
+        if not keep.any() and self.relaxed_conf is not None and self.best_score >= self.relaxed_conf:
+            keep = path_scores >= self.relaxed_conf
         out = np.zeros((H, W), np.uint8)
         if not keep.any():
             self.last_ms = (time.perf_counter() - t0) * 1000
