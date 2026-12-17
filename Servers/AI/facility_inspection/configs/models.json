@@ -1,0 +1,11 @@
+{
+  "building": {
+    "repo_id": "iaac-maai/day4-team1-building-defect-detector",
+    "revision": "7433e52a946add88a8cf2dcf3bee6403bf7343ce",
+    "filename": "model.pt",
+    "weights": "weights/building/model.pt",
+    "sha256": "cdca7ae0fff9b689e96085ee940375e7c105a4401cfe9a19ebe34031a1181c7d",
+    "backend": "ultralytics",
+    "confidence": 0.15
+  }
+}
