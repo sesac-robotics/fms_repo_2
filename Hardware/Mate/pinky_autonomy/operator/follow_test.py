@@ -9,6 +9,9 @@ FM follow_cmd 로 추종 상태에 들어가 Nav2 값을 추종용으로 바꾸�
 import copy
 import math
 import sys
+import tempfile
+from pathlib import Path
+import yaml
 
 import move_core as mc
 
@@ -133,7 +136,8 @@ class FakeIO:
 
 
 CFG = dict(mc.DEFAULT_CFG, graph_nodes={}, vision_edges={}, nav_through=False)
-CFG['follow_nav2'] = copy.deepcopy(mc.DEFAULT_CFG['follow_nav2'])
+CFG['follow_nav2'] = mc.load_follow_nav2('nav2_follow.yaml')
+CFG['follow_nav2_file'] = None
 FOLLOW = CFG['follow_nav2']
 
 
@@ -294,9 +298,25 @@ r, io = mc.MoveRunner(cfg3, None, robot_id=4), FakeIO()
 seq, _ = watch([(0.5, ('F', S, 0)), (1.0, ('F', U, 0))], 6.0)
 expect('4초 무렵 LEAVE → OFF', [s for _, s in seq][-2:] == ['LEAVE', 'OFF'] and io.params == TEAM, seq)
 
-print('14) 실제 설정 파일 move_config.yaml 로 불러도 follow_nav2 기본값')
+print('14) 실제 설정 파일에서 추종 YAML을 읽는다')
 cfg4, _ = mc.load_config('move_config.yaml')
-expect('follow_nav2 = nav2_follow.yaml 값', cfg4['follow_nav2'] == mc.DEFAULT_CFG['follow_nav2'], cfg4['follow_nav2'])
+expect('follow_nav2 = nav2_follow.yaml 값', cfg4['follow_nav2'] == mc.load_follow_nav2('nav2_follow.yaml'), cfg4['follow_nav2'])
+
+print('15) 다음 추종에서 변경된 YAML을 다시 읽고, 종료 시 팀 값을 복원한다')
+with tempfile.TemporaryDirectory() as directory:
+    path = Path(directory) / 'nav2_follow.yaml'
+    data = yaml.safe_load(Path('nav2_follow.yaml').read_text())
+    path.write_text(yaml.safe_dump(data))
+    cfg5 = dict(CFG, follow_nav2_file=str(path))
+    r, io = mc.MoveRunner(cfg5, None, robot_id=4), FakeIO(params=BASKET)
+    watch([(0.5, ('F', S, 0)), (3.0, ('F', X, 0))], 4.0)
+    expect('첫 추종 종료 후 바구니 팀 값 복원', io.params == BASKET, io.params)
+    data['/**/controller_server']['ros__parameters']['FollowPath']['desired_linear_vel'] = .035
+    path.write_text(yaml.safe_dump(data))
+    watch([(4.2, ('F', S, 0))], 6.0)
+    expect('두 번째 시작 때 YAML 변경값 적용', io.params['controller_server']['FollowPath.desired_linear_vel'] == .035, io.params)
+    watch([(6.1, ('F', X, 0))], 8.0)
+    expect('두 번째 종료 후 바구니 팀 값 복원', io.params == BASKET, io.params)
 
 print('\n결과: ' + ('모두 통과' if fails == 0 else f'{fails}개 실패'))
 sys.exit(1 if fails else 0)

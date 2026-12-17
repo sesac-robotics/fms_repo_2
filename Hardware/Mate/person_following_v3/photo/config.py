@@ -35,6 +35,7 @@ OPTIONS = dict(
     no_turn=0,    # 1: never turn in place (basket robots: team nav2_basket has no Spin and no rotate-to-heading).
                   # Close: stand still instead of turning to the card; lost: WAIT + lost at once instead of a search
                   # turn (the worker uses [추종 중단] / [추종 재개]); no Spin server needed to start
+    hybrid_follow=-1,  # auto: FM + team Nav2; 0: original Nav2-only follow; 1: direct follow + collision monitor
     seconds=0., frame_timeout=0.3, scan_topic='/scan', odom_topic='/odom', cmd_topic='/cmd_vel', view=0,
     model_dir=str(MODEL if MODEL.exists() else Path.home() / 'yolo26n_ncnn_model'))
 
@@ -63,6 +64,12 @@ def parse(argv=None):
         p.error('--drive and --dry-run together')
     # With the FM the program waits for START, so it drives by default (FM START is the go signal).
     a.drive = (a.drive or a.fms > 0) and not a.dry_run
+    if a.hybrid_follow == -1:
+        a.hybrid_follow = int(bool(a.fms and a.team_nav2 and a.ns))
+    if a.hybrid_follow not in (0, 1):
+        p.error('--hybrid-follow: -1(자동), 0 또는 1을 사용하세요')
+    if a.hybrid_follow and (not a.fms or not a.team_nav2 or not a.ns):
+        p.error('혼합 추종에는 --fms, --team-nav2 1, --ns가 필요합니다')
     if a.ns:
         a.scan_topic, a.odom_topic, a.cmd_topic = (a.ns.rstrip('/') + t for t in (a.scan_topic, a.odom_topic, a.cmd_topic))
     if not (0 < a.max_lin <= 0.10 and 0 <= a.max_ang <= 0.5 and 0 < a.search_ang <= 0.5):

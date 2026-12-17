@@ -1,6 +1,6 @@
 # 사진 모드 (`./run.sh photo`) · FMS 연동
 
-맵 위의 농부 사진 카드(9.1 cm)를 따라간다. 모든 이동은 사용자가 만든 맵 + AMCL + Nav2로 한다.
+맵 위의 농부 사진 카드(9.1 cm)를 따라간다. FM과 팀 Nav2를 함께 쓰면 FOLLOW·SEARCH는 직접 조향하고, PURSUE는 팀 Nav2를 사용한다.
 **FMS 연동은 이 모드만 쓴다.**
 
 **이 폴더(`photo/`)만으로 실행·개발할 수 있다.** 전체 안내는 [../README.md](../README.md), 동작 명세는 [`SPEC_photo.md`](SPEC_photo.md), 예외 상황은 [`SPEC_exceptions.md`](SPEC_exceptions.md), FM 담당자 협의 문서는 [`FMS_follow_proposal.md`](FMS_follow_proposal.md).
@@ -13,11 +13,13 @@ Picamera2 → YOLO26n(NCNN) → fsm.step ─(Nav2 목표)→ Nav2 → /cmd_vel_n
             /scan, /odom ↗
 
 FMS 연동 (--fms N)
-cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─▶ fsm.step → (Nav2) → /cmd_vel
+cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─▶ 추종 상태 판단
+  FOLLOW·SEARCH: 추종 속도 → Collision Monitor → /mateN/cmd_vel
+  PURSUE: 마지막 관측 위치 → 팀 Nav2 → /mateN/cmd_vel
                                                      ◀─/mateN/follow_status─┘
 ```
-- WAIT → FOLLOW(카드 쪽으로 Nav2 목표) → PURSUE(사라진 지점까지 Nav2) → SEARCH(Nav2 Spin)
-- `/cmd_vel`은 이 프로그램만 발행한다. Nav2 출력은 `/cmd_vel_nav_out`으로 받아 안전 검사 뒤에 내보낸다.
+- 팀 FM 모드: WAIT → FOLLOW(직접 조향) → PURSUE(사라진 위치까지 팀 Nav2) → SEARCH(사라진 방향으로 직접 회전).
+- 팀 Nav2는 자체 속도를 발행한다. 직접 조향은 별도의 Collision Monitor를 통과한 후 발행하며 Nav2 목표가 종료될 때까지 기다린다.
 - 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`nav.py`, `fms_link.py`, `nav_map.launch.py`/`nav_map.yaml`(사진 모드 전용)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`(혼자 실행 때만)
 
 ## 실행 방법
@@ -43,8 +45,8 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    ```bash
    export ROS_DOMAIN_ID=10
    python3 cam_udp.py 2                  # 카메라 영상 → fmserver.local:5000 (따로 켜 둔다)
-   ./run.sh --fms 2 --ns /mate2          # 기본 주행. START 전에는 안 움직임
-   ./run.sh --fms 2 --ns /mate2 --dry-run   # 안 움직이고 판단만 확인
+   ./run.sh --fms 2 --ns /mate2 --team-nav2 1          # FM START 후 추종
+   ./run.sh --fms 2 --ns /mate2 --team-nav2 1 --dry-run  # 무주행
    ```
    - 추종 프로그램은 카메라·YOLO를 켜지 않는다. 카메라 영상은 `cam_udp.py`가 FM에 보낸다 (mate3 `~/mate3/cam_udp.py`에서 가져옴, 12-16 mate2 → FM `camera.py` 수신 확인).
    - `farmmate_msgs`를 빌드해 둬야 한다 (`Hardware/Mate/farmmate`).
@@ -88,14 +90,14 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 
 ### 추종용 Nav2 값 (`nav2_follow.yaml`)
 
-팀 `nav2_no_basket.yaml`은 건드리지 않고, 추종 때만 아래 4개를 바꾼다. 나머지(맵, 차체 크기, 벽 여유, 경로계획, AMCL)는 팀 값 그대로다.
+팀 `nav2_basket.yaml`은 건드리지 않고, 추종 때만 아래 4개를 바꾼다. 나머지(맵, 차체 크기, 벽 여유, 경로계획, AMCL)는 팀 값 그대로다.
 
 | 항목 | 팀 값 | 추종 값 | 이유 |
 |---|---|---|---|
-| `FollowPath.desired_linear_vel` | 0.12 | 0.05 | 우리 속도 규칙 (직진 0.10 이하), 카드 22cm 앞 정지 |
-| `velocity_smoother.max_velocity` | [0.14, 0, 0.55] | [0.05, 0, 0.4] | 바퀴 직전 최종 상한 |
-| `velocity_smoother.min_velocity` | [-0.08, 0, -0.55] | [0.0, 0, -0.4] | 추종 중 후진 금지 (팀 설정은 후진·뒤로 빼기 복구 허용) |
-| `general_goal_checker.yaw_goal_tolerance` | 0.15 | 3.14 | 0.5초마다 새 목표라 도착 방향은 안 맞춘다 |
+| `FollowPath.desired_linear_vel` | 0.10 | 0.05 | 우리 속도 규칙 (직진 0.10 이하), 카드 22cm 앞 정지 |
+| `velocity_smoother.max_velocity` | [0.12, 0, 0.4] | [0.05, 0, 0.4] | 바퀴 직전 최종 상한 |
+| `velocity_smoother.min_velocity` | [-0.10, 0, -0.4] | [0.0, 0, -0.4] | 추종 중 후진 금지 (팀 설정은 후진·뒤로 빼기 복구 허용) |
+| `general_goal_checker.yaw_goal_tolerance` | 0.22 | 3.14 | 0.5초마다 새 목표라 도착 방향은 안 맞춘다 |
 
 - 적용 예: `ros2 param load /mate2/controller_server nav2_follow.yaml`, `ros2 param load /mate2/velocity_smoother nav2_follow.yaml`
 - ⚠️ 4개 모두 실행 중에 바뀌는 값인지 로봇에서 확인해야 한다 (적용 뒤 `ros2 param get`).
@@ -169,5 +171,19 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
   - `UPDATE(LOST)`와 `follow_status`는 명세에 없는 제안이다.
   - FM이 지금처럼 `PAUSE(LOST)`를 보내면 로봇은 바로 서고, PURSUE(사라진 지점으로 이동)를 하지 않는다.
   - FM은 [다시 따라오기]를 `wait_reason == paused`일 때만 받는다. `--pursue-hold`, `--depth-reason`을 켜면 FM 쪽 변경이 필요하다.
-  - 팀 Nav2와 하나로 합치는 건 나중 일이다 (`FMS_follow_proposal.md` 10장).
+  - 팀 Nav2 모드는 목표 추격과 직접 조향 사이의 인계를 사용한다. FM·팀 Nav2 실제 주행은 별도 확인이 필요하다.
 - **보정값:** 카메라 위치 `camera_x` 3.5 cm와 카메라 높이 6.5 cm는 위키 값이고, 실측하지 않았다.
+
+### FM·팀 Nav2 혼합 추종
+
+FM 번호와 팀 Nav2 네임스페이스를 함께 지정하면 혼합 추종이 자동으로 켜진다. 기존 `run.sh`를 사용한다.
+
+- FOLLOW는 FM의 카드 방향·거리로 전진·회전 속도를 직접 계산한다. 기존 속도 상한을 사용하며 제자리 회전도 가능하다.
+- PURSUE는 명시적인 LOST 이후 마지막 관측 위치에 팀 Nav2 목표 하나를 보낸다. 통신이 끊긴 것만으로 목표를 보내지 않는다.
+- SEARCH는 Nav2 목표의 실제 종료를 기다린 뒤 사라진 방향으로 회전한다. 재발견 시 먼저 0을 보내고 다음 관측에서 FOLLOW를 시작한다.
+- 직접 속도는 추종 프로그램이 시작한 `follow_collision_monitor`에 들어가고, 필터 결과만 `/mateN/cmd_vel`에 전달한다. 팀 Nav2가 목표를 수행하는 동안 직접 명령은 발행하지 않는다. 팀 Nav2 자체 출력은 기존 경로를 사용한다.
+- `nav2_follow.yaml`의 정지·감속·회전 영역은 모의시험에서 사용한 후보값이다. 실제 바구니 치수, LiDAR 장착·TF, 사각지대와 제동거리에 맞춘 검증이 필요하다. 장애물이 사라지면 관측이 유효한 동안 다시 움직일 수 있다.
+- 오케스트레이터는 추종 시작마다 이 `nav2_follow.yaml`에서 네 가지 Nav2 값을 읽어 적용하고 종료 시 시작 전에 저장한 팀 값으로 복원한다. YAML 오류 시 이전에 정상적으로 읽은 값을 사용하고 오류를 기록한다. 실제 적용값도 확인한다.
+- `farmmate_mission` 빌드 시 동일한 YAML이 패키지 설정으로 설치된다. 추종 코드의 Collision Monitor도 설치된 같은 파일을 사용한다. 저장소 YAML을 변경했다면 로봇에서 해당 패키지를 다시 빌드해야 설치본에 반영된다.
+- 통합 모의시험은 `farmmate_msgs`와 ROS 2 Jazzy 환경에서 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=217 ROS_LOCALHOST_ONLY=1 python3 tests/test_hybrid_ros.py`로 실행한다. 실제 FM·카메라·Nav2 경로와 바퀴는 모의시험 범위에 없다.
+- 혼합 추종에서는 `--no-turn 1`을 지정해도 FOLLOW·SEARCH 회전을 사용한다. 이전 Nav2 전용 추종 동작은 `--hybrid-follow 0`으로 선택할 수 있다.

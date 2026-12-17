@@ -20,12 +20,14 @@ class FSM:
         self.pursue_fault = None          # local stop, consumed by FmsLink on the control thread
         self.d_stop = a.person_height * a.fy / (a.stop_height * 480)       # follow distance (photo 0.25 m)
         self.search_limit = a.search_timeout or math.radians(a.search_deg) / a.search_ang + 5
+        self.hybrid_search_world = self.hybrid_search_sweep = None
 
     def reset(self, keep_target):
         """Server command (fms_link): stand still in WAIT; keep_target -> relock by the remembered colour."""
         if self.nav:
             self.nav.cancel()
         self.state, self.box, self.goal, self.srch_yaw, self.hold = 'WAIT', None, None, None, None
+        self.hybrid_search_world = self.hybrid_search_sweep = None
         if not keep_target:
             self.ref = None
 
@@ -55,6 +57,8 @@ class FSM:
     def seen_at(self, frame, seen, now, pose):
         """Target seen: FOLLOW. Keep where it is (odom), its world direction over 1 s, slowly its colour."""
         a = self.a
+        if getattr(a, 'hybrid_follow', 0):
+            self.hybrid_search_world = self.hybrid_search_sweep = None
         if self.state != 'FOLLOW':
             self.cx_hist.clear()
             if self.nav and self.state in ('PURSUE', 'SEARCH'):
@@ -78,6 +82,9 @@ class FSM:
         if self.nav:
             self.nav.cancel()                  # stop the FOLLOW goal
         last = lf if (lf and now - lf['t'] < a.last_full_s) else self.last_any
+        if getattr(a, 'hybrid_follow', 0):
+            self.hybrid_search_world = wrap(last['pose'][2] + last['bearing']) if last else None
+            self.hybrid_search_sweep = None
         if last is None or pose is None:
             self.state, self.box = 'WAIT', None
             return 'lost, no last-seen pose'
@@ -106,6 +113,11 @@ class FSM:
         toward it); arrived -> no goal, the camera turns in place."""
         a = self.a
         lin, ang, reason = command(seen, a)
+        # Experimental direct steering: exercise the hybrid FOLLOW state without
+        # sending a new Nav2 goal on each observation. Live output is disabled by
+        # config until arbitration and the collision monitor are integrated.
+        if getattr(a, 'hybrid_follow', 0):
+            return lin, ang, reason
         b, d = self.tgt
         if self.nav:
             if pose is None or (not lin and not reason.startswith('turn_first')):   # arrived/close: camera turns
@@ -185,6 +197,29 @@ class FSM:
 
     def search(self, now, pose, seen, ang, reason):
         """SEARCH: turn toward the side it left, up to search_deg (photo: Nav2 spin); blocked -> back the other way."""
+        if getattr(self.a, 'hybrid_follow', 0) and self.state == 'SEARCH':
+            # Offline candidate only; the live mode is rejected in config.py.
+            if self.nav and self.nav.driving():
+                self.nav.cancel()
+                return 0., 'search waiting for Nav2'
+            if pose is None or self.hybrid_search_world is None:
+                self.state = 'WAIT'
+                return 0., 'search done (no last heading)'
+            yaw = pose[2]
+            if self.hybrid_search_sweep is None:
+                delta = wrap(self.hybrid_search_world - yaw)
+                tol = math.radians(2.)
+                direction = self.side if min(abs(delta), math.pi - abs(delta)) <= tol else math.copysign(1., delta)
+                amount = min(math.radians(25.), abs(delta) + math.radians(8.))
+                self.hybrid_search_sweep = (yaw, direction, amount, now)
+                return 0., 'search zero before yaw'
+            start, direction, amount, since = self.hybrid_search_sweep
+            progress = direction * wrap(yaw - start)
+            remain = amount - progress
+            if remain <= math.radians(2.) or now - since >= 3. or progress < -math.radians(2.):
+                self.state = 'WAIT'
+                return 0., 'search done (limit or timeout)'
+            return direction * min(.24, 2. * remain), 'search yaw only'
         if self.state != 'SEARCH':
             self.srch_yaw = None
             return ang, reason
@@ -227,6 +262,8 @@ class FSM:
         something -> no turn; while Nav2 drives, pass its command (own Nav2 only; --team-nav2: see main.TeamGate)."""
         a, s = self.a, self.sensors
         blk, nav_driving = s.block(), bool(self.nav) and self.nav.driving()
+        if getattr(a, 'hybrid_follow', 0) and nav_driving and self.state != 'PURSUE':
+            return 0., 0., 'waiting for Nav2 terminal result'
         if blk and (lin or ang or nav_driving):        # reason shown even when Nav2 is the one driving
             lin, ang = (0., ang) if blk.startswith(('obstacle', 'hard stop')) else (0., 0.)
             reason = f'{reason} | {blk}'

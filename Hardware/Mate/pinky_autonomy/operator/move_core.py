@@ -117,20 +117,36 @@ DEFAULT_CFG = dict(
     footprint=(0.055, -0.177, 0.055),   # 감시 몸 (앞, 뒤, 반폭) m — 바구니 포함
     obstacle_fixtures='chargers',       # 지도에 없는 고정 설비 [[x, y, r], …] (원 안 차체 뒤쪽 점 무시).
                                         #   chargers = 그래프 충전 칸 노드마다 r 0.25 (V 팔, won5 026 현장)
-    # 추종 상태 (12-16). 추종 동안만 바꿀 Nav2 값 = person_following_v3/nav2_follow.yaml (팀원 seljb 19d064f) 그대로.
-    #   바꾸기 전에 지금 값을 읽어 두고 그 값으로 되돌림 (바구니 nav2_basket · 없음 nav2_no_basket 둘 다 맞음).
-    #   읽기에 실패한 노드는 바꾸지 않음 (되돌릴 값을 모르면 안 바꿈). follow_nav2: {} 면 상태만 바꾸고 값은 안 건드림
-    follow_nav2={
-        'controller_server': {'FollowPath.desired_linear_vel': 0.05,           # 팀 0.12 (바구니 0.10)
-                              'general_goal_checker.yaw_goal_tolerance': 3.14},  # 팀 0.15 · 0.22: 0.5초마다 새 목표라 방향 안 맞춤
-        'velocity_smoother': {'max_velocity': [0.05, 0.0, 0.4],                 # 팀 [0.14, 0, 0.55]
-                              'min_velocity': [0.0, 0.0, -0.4]},                # 팀 [-0.08, 0, -0.55]: 추종 중 후진 금지
-    },
+    # 추종값은 YAML에서 읽는다. 바꾸기 전 팀 값을 읽어 두고 종료 시 복원한다.
+    follow_nav2={},
+    follow_nav2_file='nav2_follow.yaml',  # move_config.yaml 기준 상대 경로
     follow_param_timeout=3.0,     # Nav2 파라미터 서비스 응답 기다림 (s). 넘으면 그 노드는 못 바꾼 것으로 / 못 되돌린 것으로 기록
     follow_idle_s=0.0,            # follow_cmd 가 이만큼 안 오면 추종 끝으로 보고 되돌림 (0 = 끔. FM 의 작업자 멈춤은 몇 분일 수 있음)
     undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
                                   #   came = 들어올 때 접근 노드 바로 앞 노드 쪽 (모르면 그래프 aisles 입구 쪽) / none = 예전 (도킹 노드 기본)
 )
+
+
+def load_follow_nav2(path):
+    """추종 YAML의 Nav2 파라미터만 읽는다. 충돌 감시 설정은 제외한다."""
+    with open(path, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    try:
+        c = data['/**/controller_server']['ros__parameters']
+        s = data['/**/velocity_smoother']['ros__parameters']
+        linear = float(c['FollowPath']['desired_linear_vel'])
+        yaw = float(c['general_goal_checker']['yaw_goal_tolerance'])
+        maximum = [float(x) for x in s['max_velocity']]
+        minimum = [float(x) for x in s['min_velocity']]
+        if (len(maximum) != 3 or len(minimum) != 3 or
+                not all(math.isfinite(x) for x in [linear, yaw, *maximum, *minimum]) or
+                linear <= 0 or yaw <= 0 or any(lo > hi for lo, hi in zip(minimum, maximum))):
+            raise ValueError('속도·방향 허용값이 올바르지 않습니다')
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f'추종 Nav2 설정 {path}: {e}') from e
+    return {'controller_server': {'FollowPath.desired_linear_vel': linear,
+                                  'general_goal_checker.yaw_goal_tolerance': yaw},
+            'velocity_smoother': {'max_velocity': maximum, 'min_velocity': minimum}}
 
 
 def load_config(path):
@@ -142,6 +158,15 @@ def load_config(path):
         raise ValueError(f'{path}: 모르는 항목 {sorted(unknown)} — 가능한 항목 {sorted(DEFAULT_CFG)}')
     cfg = dict(DEFAULT_CFG)
     cfg.update(data)
+    # 이전 설정의 명시적인 follow_nav2는 그대로 존중한다.
+    if 'follow_nav2' in data and 'follow_nav2_file' not in data:
+        cfg['follow_nav2_file'] = None
+    if cfg.get('follow_nav2_file'):
+        follow_file = os.path.expanduser(str(cfg['follow_nav2_file']))
+        if not os.path.isabs(follow_file):
+            follow_file = os.path.join(os.path.dirname(os.path.abspath(path)), follow_file)
+        cfg['follow_nav2_file'] = os.path.abspath(follow_file)
+        cfg['follow_nav2'] = load_follow_nav2(cfg['follow_nav2_file'])
     cfg['slots'] = {str(k): dict(v or {}) for k, v in (cfg['slots'] or {}).items()}
     edges = {}
     for i, e in enumerate(cfg['vision_edges'] or []):
@@ -624,6 +649,7 @@ class FollowMode:
 
     def __init__(self, cfg):
         self.want = {str(n): dict(v) for n, v in (cfg.get('follow_nav2') or {}).items() if v}
+        self.follow_file = cfg.get('follow_nav2_file')
         self.timeout = float(cfg.get('follow_param_timeout', 3.0))
         self.idle_s = float(cfg.get('follow_idle_s', 0.0))
         self.state = self.OFF
@@ -675,6 +701,12 @@ class FollowMode:
 
     def _enter(self, io, now, why):
         self.state, self.saved, self.jobs, self.again, self.note = self.ENTER, {}, {}, False, ''
+        if self.follow_file:
+            try:
+                self.want = load_follow_nav2(self.follow_file)
+            except (OSError, ValueError, yaml.YAMLError) as e:
+                self.note = '추종 YAML 읽기 실패: 이전에 읽은 값 사용'
+                io.log(f'{self.note} ({e})')
         io.log(f'추종 상태로 ({why}) — Nav2 값 ' + (', '.join(f'{n}: {list(v)}' for n, v in self.want.items())
                                                  if self.want else '안 바꿈 (follow_nav2 비어 있음)'))
         for node, vals in self.want.items():

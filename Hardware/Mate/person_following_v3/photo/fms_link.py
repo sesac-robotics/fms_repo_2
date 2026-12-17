@@ -33,6 +33,7 @@ class FmsLink:
         self.C, self.String, self.rid, self.fsm = FollowCommand, String, rid, fsm
         self.mode, self.update_t, self.last_key, self.pending = 'idle', 0., None, []   # idle/follow/paused/lost_fm/stopped/stale
         self.obs, self.gave_up = None, False        # obs: newest sighting (bearing rad, distance m, time) not yet used
+        self.lost = False
         a = getattr(fsm, 'a', None)
         self.depth_reason = getattr(a, 'depth_reason', 0)
         self.yield_wait = getattr(a, 'yield_wait', 0)
@@ -65,7 +66,7 @@ class FmsLink:
         f.nav_cmd[:] = [0., 0., 0.]
         f.last_full = f.last_any = f.tgt = None
         f.goal_t = 0.
-        self.mode, self.detail, self.armed, self.obs = mode, detail, False, None
+        self.mode, self.detail, self.armed, self.obs, self.lost = mode, detail, False, None, False
         if mode == 'stopped':
             self.card = ''
 
@@ -136,8 +137,10 @@ class FmsLink:
 
         if why == C.REASON_LOST:
             self.obs = None
+            self.lost = True
         elif valid:
             self.obs = (th, d, received)
+            self.lost = False
         elif act == C.UPDATE:
             return
         self.mode, self.update_t = 'follow', received
@@ -167,14 +170,17 @@ class FmsLink:
             if act == C.START:
                 f.reset(keep_target=why in (C.REASON_FOUND, C.REASON_RESUMED))
                 self.mode, self.update_t, self.gave_up, self.obs = 'follow', now, False, None
+                self.lost = False
             elif act == C.UPDATE:
                 self.update_t = now
+                self.lost = why == C.REASON_LOST
                 if self.mode == 'stale':
                     self.mode = 'follow'
             elif act in (C.PAUSE, C.STOP):
                 f.reset(keep_target=act == C.PAUSE)
                 self.mode = 'stopped' if act == C.STOP else 'lost_fm' if why == C.REASON_LOST else 'paused'
                 self.obs = None
+                self.lost = False
             if act in (C.START, C.UPDATE) and why != C.REASON_LOST and d > 0:
                 self.obs = (th, d, t)
         if self.mode == 'follow' and now - self.update_t > UPDATE_TIMEOUT:

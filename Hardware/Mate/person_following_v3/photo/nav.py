@@ -6,11 +6,12 @@ from threading import Lock
 
 
 class Nav:
-    def __init__(self, node, live, prefix=''):
+    def __init__(self, node, live, prefix='', wait_terminal=False):
         from rclpy.action import ActionClient
         from nav2_msgs.action import NavigateToPose, Spin
         self.NTP, self.Spin, self.live, self.status, self.handle, self.seq = NavigateToPose, Spin, live, 'idle', None, 0
         self._lock = Lock()      # goal callbacks run on the executor; reset/send on the main loop
+        self.wait_terminal, self.cancel_requested = wait_terminal, False
         p = prefix.rstrip('/') + '/' if prefix else ''         # '/mate2/' = team Nav2, '' = own nav_map.launch.py
         self.client = ActionClient(node, NavigateToPose, p + 'navigate_to_pose')
         self.spin_client = ActionClient(node, Spin, p + 'spin')
@@ -28,6 +29,8 @@ class Nav:
         self.send(self.spin_client, g)
 
     def send(self, client, g):
+        if self.wait_terminal:
+            return self._send_wait_terminal(client, g)
         with self._lock:
             self.seq += 1
             seq, self.status, self.handle = self.seq, 'sent' if self.live else 'dry', None
@@ -57,12 +60,70 @@ class Nav:
         client.send_goal_async(g).add_done_callback(accepted)
 
     def driving(self):
-        return self.status in ('sent', 'active')
+        return self.status in ('sent', 'active', 'canceling', 'unknown')
 
     def cancel(self):
+        if self.wait_terminal:
+            with self._lock:
+                if self.status not in ('sent', 'active', 'canceling', 'unknown'):
+                    return
+                if self.cancel_requested:
+                    return
+                self.cancel_requested = True
+                handle = self.handle
+                self.status = 'canceling'
+            if handle is not None:
+                try:
+                    handle.cancel_goal_async()
+                except Exception:
+                    with self._lock:
+                        self.status = 'unknown'
+            return
         with self._lock:
             self.seq += 1
             handle = self.handle if self.status == 'active' else None
             self.handle, self.status = None, 'idle'
         if handle is not None:
             handle.cancel_goal_async()
+
+    def _send_wait_terminal(self, client, goal):
+        with self._lock:
+            if self.status in ('sent', 'active', 'canceling', 'unknown'):
+                return False
+            if not self.live:
+                self.status = 'dry'
+                return True
+            self.status, self.handle, self.cancel_requested = 'sent', None, False
+
+        def done(future):
+            try:
+                status = future.result().status
+            except Exception:
+                status = None
+            with self._lock:
+                self.status = {4: 'succeeded', 5: 'canceled', 6: 'failed'}.get(status, 'unknown')
+                if self.status != 'unknown':
+                    self.handle = None
+
+        def accepted(future):
+            try:
+                handle = future.result()
+                with self._lock:
+                    self.handle = handle if handle.accepted else None
+                    cancel = self.cancel_requested
+                    self.status = ('canceling' if cancel else 'active') if handle.accepted else 'rejected'
+                if handle.accepted:
+                    handle.get_result_async().add_done_callback(done)
+                    if cancel:
+                        handle.cancel_goal_async()
+            except Exception:
+                with self._lock:
+                    self.status = 'unknown'
+
+        try:
+            client.send_goal_async(goal).add_done_callback(accepted)
+        except Exception:
+            with self._lock:
+                self.status = 'unknown'
+            return False
+        return True

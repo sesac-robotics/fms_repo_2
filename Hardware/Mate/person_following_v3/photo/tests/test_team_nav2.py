@@ -4,12 +4,103 @@ from pathlib import Path
 import sys
 import types
 import unittest
+import math
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from config import parse
-from main import TeamGate, ZERO_N
+from main import TeamGate, FollowFilter, ZERO_N
 from nav import Nav
+from fsm import FSM
+from threading import Lock
+
+
+class Future:
+    def __init__(self):
+        self.callbacks = []
+        self.value = None
+
+    def add_done_callback(self, callback):
+        self.callbacks.append(callback)
+
+    def result(self):
+        return self.value
+
+    def finish(self, value):
+        self.value = value
+        for callback in self.callbacks:
+            callback(self)
+
+
+class Handoff(unittest.TestCase):
+    def test_filter_never_replays_stale_or_opposite_command(self):
+        gate = FollowFilter(timeout=.3)
+        gate.receive(.05, .2, 10.)
+        self.assertEqual(gate.command((.05, .2), 10.1, False), (.05, .2))
+        self.assertEqual(gate.command((0., 0.), 10.1, False), (0., 0.))
+        self.assertEqual(gate.command((0., -.2), 10.1, False), (0., 0.))
+        self.assertEqual(gate.command((.05, .2), 10.31, False), (0., 0.))
+        self.assertIsNone(gate.command((.05, .2), 10.1, True))
+
+    def test_hybrid_follow_and_search_turn(self):
+        opts = parse(['--fms', '2', '--team-nav2', '1', '--ns', '/mate2', '--hybrid-follow', '1', '--dry-run'])
+        nav = types.SimpleNamespace(driving=lambda: False, cancel=lambda: None)
+        fsm = FSM(opts, None, nav)
+        v, w, _ = fsm.follow([.65, .2, .85, .8], 1., (0., 0., 0.))
+        self.assertEqual(v, 0.)
+        self.assertLess(w, 0.)
+        fsm.state = 'SEARCH'
+        fsm.hybrid_search_world = math.radians(12.)
+        w, _ = fsm.search(1., (0., 0., 0.), None, 0., '')
+        self.assertEqual(w, 0.)
+        w, _ = fsm.search(1.05, (0., 0., 0.), None, 0., '')
+        self.assertGreater(w, 0.)
+        w, _ = fsm.search(1.1, (0., 0., math.radians(20.)), None, 0., '')
+        self.assertEqual(w, 0.)
+        self.assertEqual(fsm.state, 'WAIT')
+
+    def test_reacquisition_waits_for_nav_terminal(self):
+        opts = parse(['--fms', '2', '--team-nav2', '1', '--ns', '/mate2', '--hybrid-follow', '1', '--dry-run'])
+        nav = types.SimpleNamespace(driving=lambda: True)
+        sensors = types.SimpleNamespace(block=lambda: None)
+        fsm = FSM(opts, sensors, nav)
+        fsm.state = 'FOLLOW'
+        v, w, reason = fsm.guard(.05, .2, 'reacquired')
+        self.assertEqual((v, w), (0., 0.))
+        self.assertIn('terminal', reason)
+
+    def test_cancel_before_accept_waits_for_terminal_result(self):
+        accepted, result = Future(), Future()
+        canceled = []
+        handle = types.SimpleNamespace(accepted=True, get_result_async=lambda: result,
+                                       cancel_goal_async=lambda: canceled.append(True))
+        client = types.SimpleNamespace(send_goal_async=lambda goal: accepted)
+        nav = Nav.__new__(Nav)
+        nav._lock, nav.status, nav.live = Lock(), 'idle', True
+        nav.handle, nav.cancel_requested, nav.wait_terminal = None, False, True
+        self.assertTrue(nav._send_wait_terminal(client, object()))
+        nav.cancel()
+        self.assertTrue(nav.driving())
+        accepted.finish(handle)
+        self.assertEqual(len(canceled), 1)
+        self.assertTrue(nav.driving())
+        self.assertFalse(nav._send_wait_terminal(client, object()))
+        result.finish(types.SimpleNamespace(status=5))
+        self.assertEqual(nav.status, 'canceled')
+        self.assertFalse(nav.driving())
+
+    def test_failed_result_read_stays_blocked(self):
+        accepted, result = Future(), Future()
+        handle = types.SimpleNamespace(accepted=True, get_result_async=lambda: result,
+                                       cancel_goal_async=lambda: None)
+        nav = Nav.__new__(Nav)
+        nav._lock, nav.status, nav.live = Lock(), 'idle', True
+        nav.handle, nav.cancel_requested, nav.wait_terminal = None, False, True
+        nav._send_wait_terminal(types.SimpleNamespace(send_goal_async=lambda goal: accepted), object())
+        accepted.finish(handle)
+        result.finish(None)
+        self.assertEqual(nav.status, 'unknown')
+        self.assertTrue(nav.driving())
 
 
 class Gate(unittest.TestCase):
@@ -54,6 +145,11 @@ class Options(unittest.TestCase):
         self.assertEqual(parse(['--team-nav2', '1']).team_nav2, 1)
         self.quiet_error(['--mode', 'person', '--team-nav2', '1'])     # this folder is photo only
         self.quiet_error(['--mode', 'photo', '--team-nav2', '2'])
+
+    def test_hybrid_auto_and_legacy_override(self):
+        args = ['--fms', '2', '--team-nav2', '1', '--ns', '/mate2']
+        self.assertEqual(parse(args).hybrid_follow, 1)
+        self.assertEqual(parse(args + ['--hybrid-follow', '0']).hybrid_follow, 0)
 
     def test_no_turn(self):                      # basket robots: no own in-place turn, no search turn
         self.assertEqual(parse([]).no_turn, 0)

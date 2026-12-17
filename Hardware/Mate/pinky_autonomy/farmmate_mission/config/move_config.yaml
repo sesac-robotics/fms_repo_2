@@ -149,10 +149,7 @@ obstacle_timeout: 30.0
 avoid_tries: 2
 avoid_min_left: 0.30
 
-# 추종 상태 (12-16): FM follow_cmd START → 아래 Nav2 값으로 (들어갈 때 지금 값을 읽어 두고) → STOP · move_cmd → 읽어 둔 값으로
-#   따라가기는 추종 프로그램이 팀 Nav2 로: person_following_v3/run.sh photo --fms N --ns /mateN --team-nav2 1
-#   값 = person_following_v3/nav2_follow.yaml (팀원 seljb 19d064f). 기본값이 move_core.py DEFAULT_CFG 에 있어 여기선 주석
-# follow_nav2:
-#   controller_server: {FollowPath.desired_linear_vel: 0.05, general_goal_checker.yaw_goal_tolerance: 3.14}
-#   velocity_smoother: {max_velocity: [0.05, 0.0, 0.4], min_velocity: [0.0, 0.0, -0.4]}
+# 추종 시작 시 YAML의 네 Nav2 값을 읽어 적용하고, 종료 시 기존 팀 값으로 복원한다.
+# 이 파일과 같은 폴더의 nav2_follow.yaml은 사진 추종용 원본을 가리킨다.
+follow_nav2_file: nav2_follow.yaml
 # follow_idle_s: 0.0      # follow_cmd 가 이만큼 안 오면 추종 끝 (0 = 끔)
