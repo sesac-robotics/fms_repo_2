@@ -99,7 +99,9 @@
     return { el: el, update: function (r) {
       lastR = r;
       var t = taskOf(r.task_id), grp = (UI.STATE[r.state] || ["", "idle"])[1];
-      cSt.textContent = UI.STATE[r.state][0] + (r.giving_way ? " · 비켜 섬" : r.wait ? " · 기다림" : "");
+      cSt.textContent = r.stuck ? "실패로 멈춤" : r.obstacle ? "장애물 정지" : r.state === "FOLLOWING" && r.follow ? UI.followText(r)   // 좁은 칸: 로봇 · 실패 상태를 앞에
+        : UI.STATE[r.state][0] + (r.giving_way ? " · 비켜 섬" : r.wait ? " · 기다림" : "");
+      cSt.classList.toggle("bad", !!(r.stuck || r.obstacle));
       cBat.textContent = r.battery == null ? "–" : r.battery; cBat.classList.toggle("low", r.battery != null && r.battery <= 30);
       cTask.textContent = t ? "#" + t.id + " " + UI.TYPE[t.type] : "—";
       cNet.textContent = r.online ? "" : "끊김";
@@ -108,8 +110,8 @@
       open = sel === r.id; det.hidden = !open;
       if (open) {
         det.innerHTML = "";
-        [["상태", UI.STATE[r.state][0] + (r.charging ? " (충전 중)" : "")], ["위치", r.x == null ? "모름" : "x " + r.x.toFixed(2) + " m, y " + r.y.toFixed(2) + " m"],
-         ["작업", t ? "#" + t.id + " " + UI.TYPE[t.type] + ", " + taskPlace(t) : "없음"], ["요청자", t ? t.user_name : "—"], ["진행", t ? UI.TASK[t.status] : "—"]].forEach(function (p) { det.appendChild(h("dt", null, p[0])); det.appendChild(h("dd", null, p[1])); });
+        [["상태", UI.STATE[r.state][0] + (r.charging ? " (충전 중)" : "")]].concat(r.obstacle ? [["장애물", r.obstacle]] : []).concat(r.stuck ? [["멈춤", "이동이 계속 실패 · 확인 뒤 충전소로 복귀"]] : []).concat(r.fail_why ? [["실패 이유", r.fail_why]] : []).concat([ ["위치", r.x == null ? "모름" : "x " + r.x.toFixed(2) + " m, y " + r.y.toFixed(2) + " m"],
+         ["작업", t ? "#" + t.id + " " + UI.TYPE[t.type] + ", " + taskPlace(t) : "없음"], ["요청자", t ? t.user_name : "—"], ["진행", t ? UI.TASK[t.status] : "—"]]).forEach(function (p) { det.appendChild(h("dt", null, p[0])); det.appendChild(h("dd", null, p[1])); });
         det.appendChild(h("dt", null, "충전소")); det.appendChild(h("dd", null, homeBtn));
         det.appendChild(h("dt", null, "카메라")); det.appendChild(h("dd", null, camBtn)); det.appendChild(camBox);
       } else if (cam) { cam.stop(); cam = null; camBox.hidden = true; camBtn.textContent = "카메라 켜기"; }
@@ -200,7 +202,9 @@
   function where(t) {
     if (t.type === "load") return UI.locName(t.stops[t.current].location_id) + " (" + (t.current + 1) + "/" + t.stops.length + ")";
     if (t.type === "patrol") return "포인트 " + (t.current + 1) + "/" + t.points.length + (t.anomalies ? ", 이상 " + t.anomalies : "");
-    return UI.locName(t.location_id) + (t.wait_reason === "paused" ? ", 중단됨" : t.wait_reason === "lost" ? ", 찾는 중" : "");
+    var r = S.robots.find(function (x) { return x.id === t.robot_id; });
+    if (r && r.state === "FOLLOWING") return UI.locName(t.location_id) + ", " + UI.followText(r) + (UI.aiText(r) ? " · " + UI.aiText(r) : "");   // 로봇 · AI 가 보낸 그대로
+    return UI.locName(t.location_id) + ({ paused: ", 중단됨", blocked: ", 길 막힘", depth: ", 위험 정지", yield: ", 양보 중" }[t.wait_reason] || "");
   }
   function paintQueue() {
     var running = S.tasks.filter(function (t) { return t.status === "ASSIGNED" || t.status === "IN_PROGRESS"; });
@@ -212,8 +216,8 @@
       var r = S.robots.find(function (x) { return x.id === t.robot_id; }), btns = [], turn = r && UI.STATE[r.state][1] === "wait";
       if (t.type === "load" && r && r.state === "LOAD_WAIT") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/stop_done", { robot_no: r.id }, "대신 완료"); } }, "대신 완료"));  // [SD]
       if (t.type === "follow" && r) {
-        if (r.state === "FOLLOWING" || (r.state === "FOLLOW_WAIT" && t.wait_reason === "lost")) btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "pause" }, "추종 중단"); } }, "중단"));
-        if (r.state === "FOLLOW_WAIT" && t.wait_reason === "paused") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "resume" }, "추종 재개"); } }, "재개"));
+        if (r.state === "FOLLOWING") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "pause" }, "추종 중단"); } }, "중단"));
+        if (r.state === "FOLLOW_WAIT" && ["paused", "blocked", "depth"].indexOf(t.wait_reason) >= 0) btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "resume" }, "추종 재개"); } }, "재개"));
         if (r.state === "FOLLOWING" || r.state === "FOLLOW_WAIT") btns.push(h("button", { class: "btn sm", onclick: function (e) { e.stopPropagation(); act("/api/tasks/" + t.id + "/follow", { action: "done" }, "추종 완료"); } }, "완료"));
       }
       // [시험용 TEST-RECALL] 배정 · 진행 중 작업도 취소하고 로봇을 충전소로 (12-11, 시험 끝나면 이 3줄 지우기)
@@ -365,11 +369,6 @@
       return r.next_before ? taskLogs(tid, r.next_before, acc) : acc;
     });
   }
-  function fruitText(c) {                                              // AI 가 센 딸기: "12개 (완숙 7 · 반숙 0 · 미숙 5)"
-    if (!c || c.fruits == null) return "—";
-    var p = [["완숙", c.ripe], ["반숙", c.half_ripe], ["미숙", c.unripe]].filter(function (x) { return x[1] != null; }).map(function (x) { return x[0] + " " + x[1]; });
-    return c.fruits + "개" + (p.length ? " (" + p.join(" · ") + ")" : "");
-  }
   function openReport(tid, into, live) {                                    // into 가 있으면 그 칸에 (모니터링), 없으면 팝업
     return taskLogs(tid).then(function (logs) {
       logs = logs.slice().reverse();                                   // 오래된 것부터
@@ -378,11 +377,36 @@
       var done = logs.find(function (l) { return l.event_type === "순찰 완료"; });
       var t0 = logs.length ? logs[0].logged_at : "", t1 = done ? done.logged_at : "";
       var runT = S.tasks.find(function (x) { return x.id === tid; });
-      var counts = (done && done.detail && done.detail.counts) || (runT && runT.counts) || null;
       var hm = function (s) { return s ? s.slice(11, 16) : "—"; };
       var anom = function (d) { d = d || {}; return d.disease || KIND[d.kind] || d.kind || "이상"; };              // AI 가 준 병 이름이 먼저
       var part = function (d) { return d && d.on_fruit === true ? "딸기" : d && d.on_fruit === false ? "잎 · 기타" : d && d.target === "facility" ? "시설물" : "—"; };
       var count = {}; found.forEach(function (l) { var k = anom(l.detail); count[k] = (count[k] || 0) + 1; });
+      // 지점: 순찰 경로 전체 vs 지난 곳 ('점검 완료'), 재배지 · 창고 외곽으로 나눔
+      var cfg = UI.cfg() || {}, farmSet = {};
+      ((cfg.areas || {}).farm || []).forEach(function (n) { farmSet[n] = 1; });
+      var route = (runT && runT.route_id && (cfg.routes || []).find(function (x) { return x.id === runT.route_id; })) || (cfg.routes || [])[0] || { points: [] };
+      var pts = runT && Array.isArray(runT.points) ? runT.points : route.points;
+      var visited = logs.filter(function (l) { return l.event_type === "점검 완료"; }).map(function (l) { return l.point_code; });
+      var isFarm = function (p) { return !!farmSet[p]; }, notFarm = function (p) { return !farmSet[p]; };
+      function cover(points, seenList) {                               // "지점 13 / 13 · 모두 지남" (못 간 곳 · 남은 곳 이름)
+        var seen = {}, miss = [], once = {};
+        seenList.forEach(function (p) { seen[p] = (seen[p] || 0) + 1; });
+        points.forEach(function (p) { if (seen[p]) seen[p]--; else miss.push(p); });
+        miss = miss.filter(function (p) { if (once[p]) return false; once[p] = 1; return true; });
+        return h("span", { class: "rzone-cover" }, [h("strong", null, "지점 " + (points.length - miss.length) + " / " + points.length),
+          miss.length ? (live ? " · 남은 곳 " : " · 못 간 곳 ") + miss.map(function (p) { return UI.locName(p); }).join(", ") : " · 모두 지남"]);
+      }
+      function zone(title, points, seenList) {
+        return h("section", { class: "rzone" }, h("div", { class: "rzone-h" }, [h("h3", null, title), cover(points, seenList)]));
+      }
+      // 장애물: 로봇이 알린 정지 ('장애물 정지 (로봇)') ~ 풀림까지
+      var obs = [];
+      logs.forEach(function (l) {
+        if (l.event_type === "장애물 정지 (로봇)") obs.push({ at: l.logged_at, point: l.point_code, why: ((l.detail || {}).reason || "장애물").replace(/\s*\(.*$/, ""), sec: null });
+        else if (l.event_type === "장애물 정지 풀림 (로봇)" && obs.length && obs[obs.length - 1].sec == null)
+          obs[obs.length - 1].sec = Math.max(0, Math.round((new Date(l.logged_at) - new Date(obs[obs.length - 1].at)) / 1000));
+      });
+      var mins = t0 && t1 ? Math.max(1, Math.round((new Date(t1) - new Date(t0)) / 60000)) : null;
       var box = h("div", { class: "rmap" });
       var rep = h("div", { class: "report" }, [
         h("div", { class: "rtop" }, [h("h2", null, "순찰 보고서 #" + tid + (live ? " (진행 중)" : "")), h("span", { class: "sp" }),
@@ -392,35 +416,42 @@
           into ? null : h("button", { class: "btn sm", onclick: function () { bg.remove(); } }, "닫기")]),
         h("div", { class: "rsum" }, [
           h("div", null, [h("small", null, "로봇"), h("b", null, logs[0] && logs[0].robot_id ? "mate" + logs[0].robot_id : "—")]),
-          h("div", null, [h("small", null, "시간"), h("b", null, (t0 ? t0.slice(5, 10).replace("-", "/") + " " : "") + hm(t0) + " ~ " + hm(t1))]),
-          h("div", null, [h("small", null, "점검 포인트"), h("b", null, checked + "곳")]),
-          h("div", { class: found.length ? "bad" : "" }, [h("small", null, "이상"), h("b", null, found.length + "건")])
+          h("div", null, [h("small", null, "시간"), h("b", null, (t0 ? t0.slice(5, 10).replace("-", "/") + " " : "") + hm(t0) + " ~ " + hm(t1) + (mins ? " (" + mins + "분)" : ""))]),
+          h("div", { class: obs.length ? "warn" : "" }, [h("small", null, "장애물"), h("b", null, obs.length + "번")])
         ]),
-        h("div", { class: "rfruit" }, [h("small", null, "딸기 (AI)"), h("b", null, fruitText(counts))]),
-        found.length ? h("div", { class: "rkinds" }, Object.keys(count).map(function (k) { return h("span", { class: "chip" }, k + " " + count[k]); })) : null,
-        h("div", { class: "rbody" }, [box,
-          found.length ? table(found.map(function (l, i) {
-            return h("tr", { class: "pick", onclick: function () { rm.focus(l.point_code); } }, [h("td", { class: "num" }, String(i + 1)), h("td", { class: "num" }, l.logged_at.slice(11, 19)),
-              h("td", null, l.point_code ? UI.locName(l.point_code) : "—"), h("td", { class: "ev-anom" }, anom(l.detail)), h("td", null, part(l.detail)),
-              h("td", { class: "num" }, l.detail && l.detail.score != null ? Math.round(l.detail.score * 100) + "%" : "")]);
-          }), ["", "시각", "지점", "종류", "부위", "확신"]) : h("div", { class: "muted", style: "padding:24px;text-align:center" }, "이상 없음")])
+        h("div", { class: "rbody" }, [box, h("div", null, [
+          zone("재배지 순찰", pts.filter(isFarm), visited.filter(isFarm)),
+          zone("창고 외곽 순찰", pts.filter(notFarm), visited.filter(notFarm)),
+          h("section", { class: "rzone" }, [h("div", { class: "rzone-h" }, h("h3", null, "장애물")),
+            obs.length ? table(obs.map(function (o) {
+              return h("tr", { class: "pick", onclick: function () { rm.focus(o.point); } }, [h("td", { class: "num" }, o.at.slice(11, 19)),
+                h("td", null, o.point ? UI.locName(o.point) : "—"), h("td", { class: "num" }, o.sec == null ? "—" : o.sec + "초"), h("td", null, o.why)]);
+            }), ["시각", "위치", "멈춤", "이유"]) : h("p", { class: "muted" }, "없음")]),
+          found.length ? h("section", { class: "rzone" }, [h("div", { class: "rzone-h" }, h("h3", null, "이상 " + found.length + "건")),
+            table(found.map(function (l) {
+              return h("tr", { class: "pick", onclick: function () { rm.focus(l.point_code); } }, [h("td", { class: "num" }, l.logged_at.slice(11, 19)),
+                h("td", null, l.point_code ? UI.locName(l.point_code) : "—"), h("td", { class: "ev-anom" }, anom(l.detail)), h("td", null, part(l.detail))]);
+            }), ["시각", "지점", "종류", "부위"])]) : null])])
       ]);
       var bg = into ? null : h("div", { class: "dim-bg", onclick: function (ev) { if (ev.target === bg) bg.remove(); } }, rep);
       function saveCsv() {                                            // 엑셀에서 바로 열리는 CSV (UTF-8 BOM)
         var robot = logs[0] && logs[0].robot_id ? "mate" + logs[0].robot_id : "";
+        var cnt = function (points, seenList) { var seen = {}, n = 0; seenList.forEach(function (p) { seen[p] = (seen[p] || 0) + 1; }); points.forEach(function (p) { if (seen[p]) { seen[p]--; n++; } }); return n + " / " + points.length; };
         var rows = [["순찰 보고서", "#" + tid], ["로봇", robot], ["시작", t0.replace("T", " ")], ["완료", t1.replace("T", " ")],
-          ["점검 포인트", checked], ["이상", found.length], ["딸기", fruitText(counts)], [], ["번호", "시각", "지점", "대상", "종류", "부위", "확신(%)"]];
-        found.forEach(function (l, i) {
-          var d = l.detail || {};
-          rows.push([i + 1, l.logged_at.replace("T", " "), l.point_code ? UI.locName(l.point_code) : "", d.target === "facility" ? "시설물" : "작물", anom(d), part(d), d.score != null ? Math.round(d.score * 100) : ""]);
-        });
+          ["재배지 지점", cnt(pts.filter(isFarm), visited.filter(isFarm))], ["창고 외곽 지점", cnt(pts.filter(notFarm), visited.filter(notFarm))],
+          ["장애물", obs.length], [], ["장애물 시각", "위치", "멈춤(초)", "이유"]];
+        obs.forEach(function (o) { rows.push([o.at.replace("T", " "), o.point ? UI.locName(o.point) : "", o.sec == null ? "" : o.sec, o.why]); });
+        if (found.length) {
+          rows.push([], ["이상 시각", "지점", "종류", "부위"]);
+          found.forEach(function (l) { rows.push([l.logged_at.replace("T", " "), l.point_code ? UI.locName(l.point_code) : "", anom(l.detail), part(l.detail)]); });
+        }
         var csv = rows.map(function (r) { return r.map(function (c) { c = String(c == null ? "" : c); return /[",\n]/.test(c) ? '"' + c.replace(/"/g, '""') + '"' : c; }).join(","); }).join("\r\n");
-        var a = h("a", { href: URL.createObjectURL(new Blob(["\ufeff" + csv], { type: "text/csv;charset=utf-8" })), download: "순찰보고서_" + tid + "_" + t0.slice(0, 10) + ".csv" });
+        var a = h("a", { href: URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv;charset=utf-8" })), download: "순찰보고서_" + tid + "_" + t0.slice(0, 10) + ".csv" });
         document.body.appendChild(a); a.click(); a.remove();
       }
       if (into) into.replaceChildren(rep); else document.body.appendChild(bg);
       var rm = UI.Map(box, { showPatrol: true, labels: false });
-      rm.mark(found.map(function (l) { return { location_id: l.point_code }; }));
+      rm.mark(found.map(function (l) { return { location_id: l.point_code }; }).concat(obs.filter(function (o) { return o.point; }).map(function (o) { return { location_id: o.point }; })));
     }).catch(function (e) { UI.toast(e.message, "bad"); });
   }
 

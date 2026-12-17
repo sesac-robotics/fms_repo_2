@@ -172,13 +172,17 @@ table.t tr:last-child td { border-bottom: 0; }
 /* 순찰 보고서 */
 .report { background: var(--panel); border-radius: 16px; width: min(94vw, 900px); max-height: 90vh; overflow: auto; display: grid; gap: 14px; padding: 18px 20px; }
 .report .rtop { display: flex; align-items: center; gap: 8px; } .report .rtop h2 { margin: 0; font-size: 19px; }
-.report .rsum { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.report .rsum { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
 .report .rsum > div { background: var(--panel2); border-radius: 10px; padding: 10px 12px; display: grid; gap: 2px; }
 .report .rsum small { color: var(--muted); font-size: 12px; } .report .rsum b { font-size: 17px; } .report .rsum .bad b { color: var(--bad); }
 .report .rfruit { background: var(--panel2); border-radius: 10px; padding: 10px 12px; display: flex; gap: 12px; align-items: baseline; } .report .rfruit small { color: var(--muted); font-size: 12px; } .report .rfruit b { font-size: 17px; }
 .report .rkinds { display: flex; gap: 6px; flex-wrap: wrap; } .report .chip { border: 1px solid var(--bad); color: var(--bad); border-radius: 99px; padding: 2px 10px; font-size: 13px; font-weight: 700; }
 .report .rbody { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; align-items: start; }
 .report .rmap { border: 1px solid var(--line); border-radius: 10px; overflow: hidden; } .report .rmap .map { display: block; width: 100%; }
+.report .rsum .warn b { color: var(--warn, #b26a00); }
+.report .rzone { padding: 10px 0 12px; border-bottom: 1px solid var(--line); } .report .rzone:first-child { padding-top: 0; }
+.report .rzone-h { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin-bottom: 6px; }
+.report .rzone-h h3 { margin: 0; font-size: 15px; } .report .rzone-cover { font-size: 13px; } .report .rzone p { margin: 0; }
 .report tr.pick { cursor: pointer; }
 .btn.rep { margin-left: 8px; padding: 2px 8px; font-size: 12px; }
 @media print { body.printing > *:not(.dim-bg) { display: none !important; } body.printing .dim-bg { position: static; background: none; display: block; } body.printing .report { width: 100%; max-height: none; box-shadow: none; } body.printing .report .rtop .btn { display: none; } }
@@ -444,3 +448,6 @@ body.worker, .phone { background: var(--bg); }
 .req .tip { font-size: 12px; color: var(--ink3); margin-top: -4px; }
 .watch { grid-template-columns: 340px 1fr 400px; } .req .kind button { padding: 6px 8px; }
 .login a.hint { display: block; text-decoration: none; }
+
+/* 로봇 줄: 로봇이 알린 장애물 정지 · 실패로 멈춤 (12-16) */
+.c-st.bad { color: var(--alert); font-weight: 700; }

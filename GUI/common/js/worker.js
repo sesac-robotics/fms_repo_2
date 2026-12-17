@@ -45,7 +45,7 @@
   // ---------- 홈 ----------
   function renderHome() {
     var list = mine();
-    var key = JSON.stringify(list.map(function (t) { var r = robotOf(t); return [t.id, t.status, t.current, t.wait_reason, r && r.state, r && r.online, t.stops && t.stops.map(function (s) { return s.done; })]; })) + S.queue.join();
+    var key = JSON.stringify(list.map(function (t) { var r = robotOf(t); return [t.id, t.status, t.current, t.wait_reason, r && r.state, r && r.online, r && r.follow && r.follow.state, r && r.follow && r.follow.wait, r && r.ai_seen, r && r.obstacle, r && r.stuck, t.stops && t.stops.map(function (s) { return s.done; })]; })) + S.queue.join();
     list.forEach(function (t) { var r = robotOf(t); if (minis[t.id] && r) minis[t.id].update(S.robots.filter(function (x) { return x.id === r.id; }), r.id); });
     if (key === sig) return; sig = key;
     var body = $("#body"); body.innerHTML = ""; $("#foot").hidden = true;
@@ -59,13 +59,14 @@
   // ---------- 내 작업 카드 ----------
   var STEPS = { load: ["배정", "이동", "도킹", "대기", "끝"], follow: ["배정", "이동", "등록", "추종", "끝"] };
   function stepOf(t, r) {
-    if (t.status === "COMPLETED" || t.status === "CANCELED") return 5;
+    if (t.status === "COMPLETED" || t.status === "CANCELED" || t.status === "FAILED") return 5;
     if (t.status === "WAITING" || !r) return 0;
     return { TO_STOP: 1, DOCKING: 2, LOAD_WAIT: 3, TO_CALL: 1, REGISTERING: 2, FOLLOWING: 3, FOLLOW_WAIT: 3 }[r.state] || 1;
   }
   function card(t) {
     var r = robotOf(t), msg, sub = null, acts = [];
-    var turn = r && t.status !== "COMPLETED" && (r.state === "LOAD_WAIT" || r.state === "REGISTERING" || (r.state === "FOLLOW_WAIT" && t.wait_reason === "lost"));
+    var turn = r && !t.finished_at && (r.state === "LOAD_WAIT" || r.state === "REGISTERING" || (r.state === "FOLLOW_WAIT" && ["blocked", "depth"].indexOf(t.wait_reason) >= 0) ||
+      (r.state === "FOLLOWING" && r.follow && r.follow.state === "WAIT" && r.follow.wait === "lost"));   // 로봇이 놓쳤다고 알림 → 작업자가 로봇 앞으로
     var c = h("div", { class: "tcard" + (turn ? " turn" : "") });     // 사람 = 카드 전체 형광
     var stop = t.stops ? t.stops[t.current] : null, here = stop ? UI.locName(stop.location_id) : t.location_id ? UI.locName(t.location_id) : "";
     var kindWord = stop && stop.kind === "load" ? "상차" : "하차";
@@ -73,8 +74,11 @@
       var ahead = S.queue.indexOf(t.id);
       msg = "로봇을 기다리는 중"; sub = ahead > 0 ? "앞에 " + ahead + "건" : "곧 배정됩니다";
       acts.push(h("button", { class: "btn danger", onclick: function () { API.del("/api/tasks/" + t.id).then(function () { UI.toast("요청을 취소했습니다", "ok"); }).catch(fail); } }, "요청 취소"));  // [TC]
-    } else if (t.status === "CANCELED") {
-      msg = "요청을 취소했습니다"; acts.push(okBtn(t));
+    } else if (t.status === "CANCELED" || t.status === "FAILED") {
+      if (t.end_reason === "관리자 복귀") {        // 관리자가 충전소로 돌려보냄: 실패(이동이 계속 실패) · 취소(그 밖)
+        msg = t.status === "FAILED" ? "로봇 이동 실패로 작업을 못 끝냈어요" : "관리자가 작업을 중단했어요"; sub = "로봇은 충전소로 돌아갑니다";
+      } else msg = "요청을 취소했습니다";
+      acts.push(okBtn(t));
     } else if (t.status === "COMPLETED") {
       msg = t.type === "load" ? "운반 완료" : "추종 완료"; sub = "로봇은 충전소로 돌아갑니다"; acts.push(okBtn(t));
     } else if (t.type === "load") {
@@ -87,9 +91,17 @@
     } else if (t.type === "follow") {
       if (r.state === "TO_CALL") msg = here + "(으)로 오는 중";
       else if (r.state === "REGISTERING") { msg = "로봇 앞에 서세요"; sub = "카메라가 작업자를 기억합니다"; }
-      else if (r.state === "FOLLOWING") { msg = "따라가는 중"; acts.push(flBtn(t, "pause", "잠깐 멈춤", "")); }
-      else if (t.wait_reason === "paused") { msg = "멈춰 있습니다"; acts.push(flBtn(t, "resume", "다시 따라오기", "primary")); }
-      else { msg = "작업자를 찾는 중"; sub = "로봇 앞으로 와 주세요"; acts.push(flBtn(t, "pause", "잠깐 멈춤", "")); }
+      else if (r.state === "FOLLOWING") {         // 로봇이 보낸 상태 그대로 · AI 답
+        msg = UI.followText(r); sub = UI.aiText(r) || null;
+        if (r.follow && r.follow.wait === "lost") sub = "로봇 앞으로 와 주세요" + (sub ? " · " + sub : "");
+        acts.push(flBtn(t, "pause", "잠깐 멈춤", ""));
+      }
+      else if (["paused", "blocked", "depth"].indexOf(t.wait_reason) >= 0) {   // 작업자가 푸는 대기 (blocked · depth = 로봇이 스스로 멈춤, 12-16)
+        msg = { paused: "멈춰 있습니다", blocked: "길이 막혀 멈췄습니다", depth: "위험 감지로 멈췄습니다" }[t.wait_reason];
+        if (t.wait_reason !== "paused") sub = "주변을 확인하고 다시 따라오기를 눌러 주세요";
+        acts.push(flBtn(t, "resume", "다시 따라오기", "primary"));
+      }
+      else if (t.wait_reason === "yield") { msg = "다른 로봇이 지나가는 중"; sub = "잠깐 기다려 주세요"; acts.push(flBtn(t, "pause", "잠깐 멈춤", "")); }
       if (r.state === "FOLLOWING" || r.state === "FOLLOW_WAIT") acts.push(flBtn(t, "done", "추종 끝내기", "danger"));
     }
     var steps = STEPS[t.type] || ["배정", "이동", "점검", "점검", "끝"], st = stepOf(t, r);
@@ -97,9 +109,10 @@
     c.appendChild(h("div", { class: "prog" }, steps.map(function (_, i) { return h("i", { class: i < st ? "done" : i === st ? "cur" : "" }); })));
     c.appendChild(h("div", { class: "msg" }, msg));
     if (sub) c.appendChild(h("div", { class: "sub" }, sub));
-    if (r && t.status !== "COMPLETED") {
+    if (r && !t.finished_at) {
       c.appendChild(h("div", { class: "bot" }, [h("span", { class: "plate" }, [h("small", null, "mate"), h("b", null, String(r.id))]), h("div", null, [h("b", null, "mate" + r.id),
-        h("span", { class: "muted" }, r.online ? UI.STATE[r.state][0] : "통신 끊김 — 잠시 기다려 주세요")]), h("span", { class: "sp" }), UI.batt(r.battery)]));
+        h("span", { class: "muted" }, !r.online ? "통신 끊김 — 잠시 기다려 주세요" : r.stuck ? "이동이 계속 실패해 멈췄어요 · 관리자 확인 중"
+          : r.obstacle ? "장애물 앞에서 멈춤 (" + r.obstacle + ")" : UI.STATE[r.state][0])]), h("span", { class: "sp" }), UI.batt(r.battery)]));
       if (/^(TO_STOP|TO_CALL|FOLLOWING|FOLLOW_WAIT)$/.test(r.state)) {
         if (!minis[t.id]) { var box = h("div", { class: "mini" }); minis[t.id] = UI.Map(box, { labels: false, dim: r.id }); minis[t.id].box = box; }
         minis[t.id].update(S.robots.filter(function (x) { return x.id === r.id; }), r.id);
@@ -107,7 +120,7 @@
       }
     }
     if (t.stops) c.appendChild(h("div", { class: "stops" }, t.stops.map(function (s, i) {
-      return h("div", { class: s.done ? "done" : i === t.current && t.status !== "COMPLETED" ? "now" : "" }, [h("span", { class: "k" }, s.kind === "load" ? "상차" : "하차"), UI.locName(s.location_id)]);
+      return h("div", { class: s.done ? "done" : i === t.current && !t.finished_at ? "now" : "" }, [h("span", { class: "k" }, s.kind === "load" ? "상차" : "하차"), UI.locName(s.location_id)]);
     })));
     if (acts.length) c.appendChild(h("div", { class: "acts" }, acts));
     return c;

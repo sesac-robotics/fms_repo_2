@@ -41,8 +41,9 @@ class AiClient:
     def register(self, rid, no, task_id):
         self.pool.submit(self._ask, rid, no, "/follow/register", {"task_id": task_id, "mode": "follow"}, self.m.register_result)
 
-    def track(self, rid, no, person_id):
-        self.pool.submit(self._ask, rid, no, "/follow/track", {"person_id": person_id, "mode": "follow"}, self.m.track_result)
+    def track(self, rid, no, person_id, max_age=None):
+        """max_age: 이보다 오래된 사진은 안 보냄 (추종 재개 · 양보 끝 뒤 = 그 뒤에 받은 사진만)"""
+        self.pool.submit(self._ask, rid, no, "/follow/track", {"person_id": person_id, "mode": "follow"}, self.m.track_result, max_age)
 
     def stream(self, rid, location_id=None, task_id=None, area=None):
         """AN: 이 로봇의 새 사진을 모두 /inspect 로 보낸다. location_id 가 None 이면 멈춤."""
@@ -82,18 +83,20 @@ class AiClient:
             self.m.inspect_result(rid, body["task_id"], body["location_id"], res)
 
     # ---------- 보내기 ----------
-    def _photo(self, rid):
+    def _photo(self, rid, max_age=None):
+        cut = None if max_age is None else time.monotonic() - max_age     # 이 시각 뒤에 받은 사진만 (추종 재개 뒤)
+        ok = lambda g: g and g[2] < FRESH_S and (cut is None or time.monotonic() - g[2] >= cut)
         end = time.monotonic() + NEW_WAIT
         while True:
             got = self.cams.get("robot", rid) if self.cams else None
-            if got and got[1] != self.sent.get(rid) and got[2] < FRESH_S:
+            if ok(got) and got[1] != self.sent.get(rid):
                 return got
             if time.monotonic() > end:
-                return got if got and got[2] < FRESH_S else None
+                return got if ok(got) else None
             time.sleep(0.03)
 
-    def _ask(self, rid, no, path, body, done):
-        got = self._photo(rid)
+    def _ask(self, rid, no, path, body, done, max_age=None):
+        got = self._photo(rid, max_age)
         if got is None:
             self._count(no_image=1)
             return                                      # 답을 안 주면 Manager 가 AI_WAIT 뒤 다시 묻는다

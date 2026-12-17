@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import heapq
+import math
 import itertools
 import time
 from dataclasses import dataclass, field
@@ -131,10 +132,17 @@ class CBS:
         ok_area = {g.area.get(a.start), g.area.get(a.goal)}
         last_goal = max([c[2] for c in cons if c[0] == 'v' and c[1] == a.goal] +
                         [c[2] for c in cons if c[0] == 'z' and c[1] == g.nodes[a.goal].zone] + [-1])
-        openq = [(t0 + h.get(s, 99), t0, s)]
-        came = {(s, t0): None}
+        # 같은 칸 수면 거리(m)가 짧은 길 (README_followpath 7-3 ①, 12-16): 우선순위 (칸 수, 간 거리 + 남은 직선 거리)
+        nd = g.nodes
+        gx, gy = nd[a.goal].x, nd[a.goal].y
+        rest = lambda v: math.hypot(nd[v].x - gx, nd[v].y - gy)
+        openq = [(t0 + h.get(s, 99), rest(s), t0, s, 0.0, None)]
+        came = {}
         while openq:
-            _, t, u = heapq.heappop(openq)
+            _, _, t, u, du, prev = heapq.heappop(openq)
+            if (u, t) in came:
+                continue                               # 같은 (노드, 시각) 에 더 짧게 온 길이 먼저 꺼내짐
+            came[(u, t)] = prev
             if u == a.goal and t > last_goal:
                 path, k = [], (u, t)
                 while k:
@@ -151,8 +159,8 @@ class CBS:
                 zt = {g.nodes[u].zone, g.zone_of_edge(u, v) if v != u else None} - {None}
                 if any(('z', z, t) in cons for z in zt) or ('z', g.nodes[v].zone, t + 1) in cons:
                     continue
-                came[(v, t + 1)] = (u, t)
-                heapq.heappush(openq, (t + 1 + h.get(v, 99), t + 1, v))
+                dv = du + (math.hypot(nd[v].x - nd[u].x, nd[v].y - nd[u].y) if v != u else 0.0)
+                heapq.heappush(openq, (t + 1 + h.get(v, 99), dv + rest(v), t + 1, v, dv, (u, t)))
         return None
 
     @staticmethod
