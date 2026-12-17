@@ -110,7 +110,12 @@ class FSM:
             return f'lost at {last["dist"]:.2f}m (< {a.near_lost}) -> search here {lr}, {mv}'
         self.state, self.pursue_limit = 'PURSUE', togo / self.pursue_speed * 2.0 + a.pursue_timeout
         self.prev_h, self.best_d, self.prog_t, self.wall_until = 0., togo, now, 0.
-        if self.nav:
+        # if self.nav:
+        #     self.nav.go(*self.goal, math.atan2(self.goal[1] - pose[1], self.goal[0] - pose[0]))   # before 12-17
+        # 12-17 user: team Nav2 -> straight line, controller only (no planner: it stalled next to walls)
+        if self.nav and a.team_nav2 and getattr(self.nav, 'path_client', None):
+            self.nav.line(pose[0], pose[1], *self.goal)
+        elif self.nav:
             self.nav.go(*self.goal, math.atan2(self.goal[1] - pose[1], self.goal[0] - pose[0]))
         return (f'lost -> pursue {togo:.2f}m to last-seen point ({last["src"]}, {now - last["t"]:.1f}s old) '
                 f'bearing {math.degrees(last["bearing"]):+.0f}deg, {mv}, search {lr}')

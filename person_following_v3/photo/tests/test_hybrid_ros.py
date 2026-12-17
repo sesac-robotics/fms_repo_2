@@ -20,7 +20,7 @@ from nav_msgs.msg import Odometry
 from sensor_msgs.msg import LaserScan
 
 from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import FollowPath, NavigateToPose
 NS = '/pf1217_sim'
 OUT, RAW = NS + '/filtered_probe', NS + '/nav_request'
 
@@ -43,6 +43,10 @@ class Fixture(Node):
         self.test_goal, self.complete = None, None
         self.action = ActionServer(self, NavigateToPose, 'navigate_to_pose', self.execute,
                                    callback_group=ReentrantCallbackGroup(), cancel_callback=self.cancel)
+        # 12-17: PURSUE now sends a straight path to the team controller (follow_path); same fake behaviour
+        self.path_action = ActionServer(self, FollowPath, 'follow_path', self.execute,
+                                        callback_group=ReentrantCallbackGroup(), cancel_callback=self.cancel)
+        self.path_goals = []
         self.create_timer(.04, self.sense)
 
     def recv(self, m):
@@ -83,7 +87,12 @@ class Fixture(Node):
         self.fm.publish(m)
 
     async def execute(self, handle):
-        self.goals.append(handle.request.pose)
+        req = handle.request
+        if hasattr(req, 'path'):                   # FollowPath: the last pose is the goal
+            self.path_goals.append(req)
+            self.goals.append(req.path.poses[-1])
+        else:
+            self.goals.append(req.pose)
         self.test_goal, self.complete = handle, Future()
         result = await self.complete
         if result == 'cancel':
@@ -93,7 +102,7 @@ class Fixture(Node):
         else:
             handle.abort()
         self.test_goal = None
-        return NavigateToPose.Result()
+        return FollowPath.Result() if hasattr(handle.request, 'path') else NavigateToPose.Result()
 
     def cancel(self, handle):
         self.cancel_requests += 1
@@ -151,7 +160,12 @@ try:
  run(.8,lambda:send(theta=0.))
  run(2.,lambda:send(reason=C.REASON_LOST,d=0.))
  assert f.goals, ('PURSUE no goal',commands[-5:])
- print('PASS existing main sends PURSUE goal to simulated Nav2',flush=True)
+ # 12-17: PURSUE = straight path to the controller (FollowPath), not NavigateToPose
+ pg=f.path_goals[-1] if f.path_goals else None
+ assert pg is not None and pg.controller_id=='FollowPath' and pg.goal_checker_id=='general_goal_checker', 'PURSUE not a FollowPath line'
+ ps=pg.path.poses
+ assert len(ps)>=2 and ps[0].header.frame_id=='odom' and all(math.dist((a.pose.position.x,a.pose.position.y),(b.pose.position.x,b.pose.position.y))<=.021 for a,b in zip(ps,ps[1:])), 'line poses'
+ print('PASS existing main sends PURSUE straight line to simulated FollowPath',flush=True)
  send(reason=C.REASON_LOST,d=0.)
  run(.38)
  assert f.cancel_requests == 0, 'LOST 지연 0.38초에 활성 Nav2 목표가 취소됨'

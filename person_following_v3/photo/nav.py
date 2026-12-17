@@ -15,6 +15,16 @@ class Nav:
         p = prefix.rstrip('/') + '/' if prefix else ''         # '/mate2/' = team Nav2, '' = own nav_map.launch.py
         self.client = ActionClient(node, NavigateToPose, p + 'navigate_to_pose')
         self.spin_client = ActionClient(node, Spin, p + 'spin')
+        # 12-17 user: PURSUE = straight line to the last-seen point, sent to the team controller (FollowPath),
+        # no planner (the planner found no path to points next to the wall and the robot just stood).
+        try:
+            from nav2_msgs.action import FollowPath
+            from nav_msgs.msg import Path
+            from geometry_msgs.msg import PoseStamped
+            self.FP, self.Path, self.PoseStamped = FollowPath, Path, PoseStamped
+            self.path_client = ActionClient(node, FollowPath, p + 'follow_path')
+        except ImportError:                       # test stubs without FollowPath
+            self.path_client = None
 
     def go(self, x, y, yaw):
         g = self.NTP.Goal()
@@ -22,6 +32,23 @@ class Nav:
         g.pose.pose.position.x, g.pose.pose.position.y = float(x), float(y)
         g.pose.pose.orientation.z, g.pose.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
         self.send(self.client, g)
+
+    def line(self, x0, y0, x1, y1, step=0.02):
+        """Straight path (odom) from (x0, y0) to (x1, y1), one pose per `step` m, all facing along the line.
+        Team controller 'FollowPath' (RPP, its own collision check) + 'general_goal_checker' (xy tolerance
+        from nav2_follow.yaml while following)."""
+        dx, dy = x1 - x0, y1 - y0
+        n, yaw = max(1, int(math.hypot(dx, dy) / step)), math.atan2(dy, dx)
+        g = self.FP.Goal()
+        g.path.header.frame_id = 'odom'           # stamp 0 = latest transform
+        for i in range(n + 1):
+            ps = self.PoseStamped()
+            ps.header.frame_id = 'odom'
+            ps.pose.position.x, ps.pose.position.y = float(x0 + dx * i / n), float(y0 + dy * i / n)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            g.path.poses.append(ps)
+        g.controller_id, g.goal_checker_id = 'FollowPath', 'general_goal_checker'
+        self.send(self.path_client, g)
 
     def spin(self, yaw, seconds):
         g = self.Spin.Goal()
