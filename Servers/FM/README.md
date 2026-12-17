@@ -114,3 +114,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | 작업이 배정되지 않음 | 로봇이 충전소에서 위치를 잡았는지, 배터리가 충분한지 |
 | 카메라 화면이 "영상 없음" | `curl localhost:8100/cameras` 에 그 카메라가 있는지. 없으면 보내는 쪽 IP · 포트, 방화벽 `sudo ufw allow 5000/udp` |
 | 로봇끼리 서로 기다리며 멈춤 | 기록(`Servers/FM/run/trace_*.jsonl`)의 `WAIT` · `DEADLOCK` 확인 |
+
+### 추종 프레임 지연 기록 (선택)
+
+`FM_FOLLOW_TRACE=1`을 FM 실행 전에 설정하면 추종 AI에 사용한 영상 번호를 해당 `follow_cmd` 발행 시각과 함께 `/mateN/follow_trace`로 발행한다. 일반 `follow_cmd` 메시지 형식과 AI 요청 형식은 바뀌지 않는다. 핑키 측 카메라 송신 기록과 `photo/trace_follow.py`를 함께 사용해야 한다. 설정하지 않으면 추가 토픽을 발행하지 않는다.

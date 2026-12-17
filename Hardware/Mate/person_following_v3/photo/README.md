@@ -187,3 +187,11 @@ FM 번호와 팀 Nav2 네임스페이스를 함께 지정하면 혼합 추종이
 - `farmmate_mission` 빌드 시 동일한 YAML이 패키지 설정으로 설치된다. 추종 코드의 Collision Monitor도 설치된 같은 파일을 사용한다. 저장소 YAML을 변경했다면 로봇에서 해당 패키지를 다시 빌드해야 설치본에 반영된다.
 - 통합 모의시험은 `farmmate_msgs`와 ROS 2 Jazzy 환경에서 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=217 ROS_LOCALHOST_ONLY=1 python3 tests/test_hybrid_ros.py`로 실행한다. 실제 FM·카메라·Nav2 경로와 바퀴는 모의시험 범위에 없다.
 - 혼합 추종에서는 `--no-turn 1`을 지정해도 FOLLOW·SEARCH 회전을 사용한다. 이전 Nav2 전용 추종 동작은 `--hybrid-follow 0`으로 선택할 수 있다.
+
+### 영상별 추종 명령 지연 측정
+
+선택 기능이다. 이 브랜치의 FM 서버를 `FM_FOLLOW_TRACE=1`로 시작하면 추종 명령을 만든 프레임 번호와 명령 시각을 `/mateN/follow_trace`에 함께 발행한다. 기존 `FollowCommand` 형식은 바꾸지 않는다. 사용 중인 FM 서버에 이 기능이 없으면 정확한 프레임별 왕복 시간은 측정할 수 없다.
+
+카메라 송신을 `python3 cam_udp.py 2 --trace-file /경로/frames.csv`로 시작하면 각 JPEG의 마지막 UDP 조각을 보낸 직후의 핑키 단조시각을 기록한다. 별도 터미널에서 같은 ROS 도메인을 설정하고 `python3 trace_follow.py --robot 2 --camera-log /경로/frames.csv --output /경로/latency.csv --seconds 30`을 실행한다. 두 CSV는 덮어쓰지 않도록 새 파일이어야 한다.
+
+기록기는 프레임 번호와 명령 시각을 맞춰 핑키 단조시계만으로 전송 완료부터 `follow_cmd` 수신까지 계산한다. 카메라 촬영·JPEG 압축 전 시간과 모터 응답 시간은 제외한다. FM이 선택하지 않은 프레임과 통신 패킷 손실은 서로 다르므로 미매칭 프레임을 패킷 손실로 계산하지 않는다.

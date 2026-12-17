@@ -492,7 +492,7 @@ class Manager:
             self._advance(r)
 
     # ================= AI 에서 온 것 =================
-    def register_result(self, rid: int, no: int, res) -> None:
+    def register_result(self, rid: int, no: int, res, frame_id=None) -> None:
         with self.lock:
             r = self._asked(rid, no)
             if r is None or r.state != "REGISTERING":
@@ -507,9 +507,9 @@ class Manager:
                 r.task.person_id = pid
                 self._show(r, "인식 완료")
                 self._log("추종 등록", r, r.task, detail={"person_id": pid})
-                self._follow_go(r, "NONE", theta, dist)
+                self._follow_go(r, "NONE", theta, dist, frame_id=frame_id)
 
-    def track_result(self, rid: int, no: int, res) -> None:
+    def track_result(self, rid: int, no: int, res, frame_id=None) -> None:
         with self.lock:
             r = self._asked(rid, no)
             if r is None or r.state not in ("FOLLOWING", "FOLLOW_WAIT") or r.task.wait_reason in ("paused", "yield"):
@@ -532,7 +532,7 @@ class Manager:
                     self._follow_lost(r, f"{FOLLOW_LOST_S:.0f}초 동안 못 찾음")
                     return
                 th, d = r.last_seen or (0.0, 0.0)
-                self._mf(r, "UPDATE", "LOST", th, d)    # 살아 있음 + 못 찾음 → 로봇은 사라진 지점으로 가서 돌며 찾음
+                self._mf(r, "UPDATE", "LOST", th, d, frame_id=frame_id)    # 살아 있음 + 못 찾음
                 return
             r.misses, r.last_seen = 0, (theta, dist)
             if r.lost_at is not None and r.state == "FOLLOWING":
@@ -541,9 +541,9 @@ class Manager:
                 self._event("STATUS", "추종 중", r.task, r, {"wait_reason": None})
             if r.state == "FOLLOW_WAIT":            # (비켜 서는 중은 위에서 돌려보냄)
                 self._log("추종자 찾음", r, r.task)
-                self._follow_go(r, "FOUND", theta, dist)
+                self._follow_go(r, "FOUND", theta, dist, frame_id=frame_id)
             else:
-                self._mf(r, "UPDATE", "NONE", theta, dist)
+                self._mf(r, "UPDATE", "NONE", theta, dist, frame_id=frame_id)
 
     def inspect_result(self, rid: int, task_id, loc, res) -> None:
         """AN 답 (사진마다). 그 순찰 작업이 아직 그 로봇에 있을 때만 쓴다."""
@@ -596,10 +596,13 @@ class Manager:
             return False, 0.0, 0.0
         return True, float(v[0]), float(v[1])
 
-    def _mf(self, r, action, reason, theta=0.0, dist=0.0):
+    def _mf(self, r, action, reason, theta=0.0, dist=0.0, frame_id=None):
         if action != "UPDATE":
             self._trace("MF", robot=r.id, action=action, reason=reason, person=r.task.person_id)
-        self.driver.follow(r.id, action, reason, r.task.person_id, theta, dist)
+        if frame_id is None:
+            self.driver.follow(r.id, action, reason, r.task.person_id, theta, dist)
+        else:
+            self.driver.follow(r.id, action, reason, r.task.person_id, theta, dist, frame_id)
 
     def _follow_lost(self, r, why):
         self._log("추종자 놓침", r, r.task, detail={"why": why})
@@ -621,12 +624,12 @@ class Manager:
             elif state == "WAIT" and wait == "stale":
                 self._trace("FOLLOW_STALE", robot=rid)  # 로봇이 0.6초 넘게 follow_cmd 를 못 받음 (와이파이 · AI 느림)
 
-    def _follow_go(self, r, reason, theta, dist):
+    def _follow_go(self, r, reason, theta, dist, frame_id=None):
         r.task.wait_reason, r.misses, r.lost_at = None, 0, None
         if dist:
             r.last_seen = (theta, dist)
         self._set(r, "FOLLOWING")
-        self._mf(r, "START", reason, theta, dist)
+        self._mf(r, "START", reason, theta, dist, frame_id=frame_id)
         self._event("STATUS", "추종 중", r.task, r, {"wait_reason": None})
 
     def _follow_wait(self, r, why, reason, text):

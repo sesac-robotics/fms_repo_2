@@ -4,6 +4,7 @@ AR · AT 는 Manager 가 부를 때 한 장씩."""
 from __future__ import annotations
 
 import base64
+import os
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -100,7 +101,10 @@ class AiClient:
         self.sent[rid] = got[1]
         res = self._post(rid, path, body, got)
         if res is not None:
-            done(rid, no, res)
+            if os.environ.get('FM_FOLLOW_TRACE') == '1':
+                done(rid, no, res, frame_id=got[1])
+            else:
+                done(rid, no, res)
 
     def _post(self, rid, path, body, got):
         try:

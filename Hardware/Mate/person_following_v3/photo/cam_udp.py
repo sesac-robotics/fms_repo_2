@@ -8,8 +8,10 @@ USB 카메라는 카메라가 만든 JPEG 를 다시 압축하지 않고 그대�
 카메라는 한 프로그램만 쓸 수 있다: ~/camera_stream/app.py (Flask) 가 켜져 있으면 먼저 끈다.
 """
 import argparse
+import csv
 import glob
 import os
+import secrets
 import socket
 import struct
 import time
@@ -102,6 +104,7 @@ def main():
     ap.add_argument("--usb", nargs="?", const="auto", help="USB 카메라 (장치 경로, 없으면 첫 USB 카메라)")
     ap.add_argument("--rotate", type=int, choices=(0, 180), default=180, help="핑키 카메라 돌리기 (기본 180)")
     ap.add_argument("--list", action="store_true", help="꽂힌 USB 카메라 보기")
+    ap.add_argument("--trace-file", help="전송 프레임 번호와 로봇 단조시계 기록 CSV (새 파일)")
     a = ap.parse_args()
     if a.list:
         print("\n".join(f"  {i + 1}. {d}" for i, d in enumerate(usb_cams())) or "  USB 카메라가 안 보임")
@@ -118,10 +121,15 @@ def main():
     else:
         (grab, close), name = open_picam(w, h, a.quality, a.rotate), "핑키 카메라"
 
+    trace_file = open(a.trace_file, 'x', newline='', buffering=1) if a.trace_file else None
+    trace = csv.writer(trace_file) if trace_file else None
+    if trace:
+        trace.writerow(('frame_id', 'sent_monotonic_ns'))
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     ip, last_dns = resolve(a.to), time.monotonic()
     print(f"mate{a.robot_id} {name} → {a.to} ({ip}):{a.port}  초당 {a.fps}장", flush=True)
-    t, fid = time.monotonic(), 0
+    # 측정 중 이전 카메라 실행의 프레임과 번호가 섞이지 않도록 높은 임의 번호에서 시작한다.
+    t, fid = time.monotonic(), ((1 << 31) | secrets.randbits(30)) if trace else 0
     try:
         while True:
             jpg = grab()
@@ -130,6 +138,8 @@ def main():
                 continue
             try:
                 send_jpeg(sock, (ip, a.port), a.robot_id, fid, jpg)
+                if trace:
+                    trace.writerow((fid & 0xffffffff, time.monotonic_ns()))
             except OSError as e:
                 print("보내기 실패:", e, flush=True)
             if fid % 50 == 0:
@@ -141,6 +151,9 @@ def main():
             time.sleep(max(0.0, t - time.monotonic()))
     finally:
         close()
+        sock.close()
+        if trace_file:
+            trace_file.close()
 
 
 if __name__ == "__main__":

@@ -141,6 +141,8 @@ class RosDriver(Node):
             b.fp = ActionClient(self, FollowPath, f"{ns}/follow_path")
             b.dock = ActionClient(self, Dock, f"{ns}/dock")
             b.mf = self.create_publisher(FollowCommand, f"{ns}/follow_cmd", RELIABLE)
+            b.follow_trace = (self.create_publisher(String, f"{ns}/follow_trace", RELIABLE)
+                              if os.environ.get('FM_FOLLOW_TRACE') == '1' else None)
             b.md = self.create_publisher(LcdDisplay, f"{ns}/display", RELIABLE)
             b.ma = self.create_publisher(PoseWithCovarianceStamped, f"{ns}/initialpose", RELIABLE)
             b.mx = self.create_client(SetBool, f"{ns}/emergency_stop")
@@ -197,8 +199,8 @@ class RosDriver(Node):
     def display(self, rid, text):
         self.q.put(("display", rid, None, text))
 
-    def follow(self, rid, action, reason, person_id, theta, dist):
-        self.q.put(("follow", rid, None, action, reason, person_id, theta, dist))
+    def follow(self, rid, action, reason, person_id, theta, dist, frame_id=None):
+        self.q.put(("follow", rid, None, action, reason, person_id, theta, dist, frame_id))
 
     def estop(self, rid, on):
         self.q.put(("estop", rid, None, on))
@@ -337,13 +339,17 @@ class RosDriver(Node):
         m.color = m.led = LcdDisplay.COLOR_YELLOW if "대기" in text else LcdDisplay.COLOR_WHITE
         b.md.publish(m)
 
-    def _follow(self, b, _, action, reason, person_id, theta, dist):
+    def _follow(self, b, _, action, reason, person_id, theta, dist, frame_id=None):
         m = FollowCommand()
         m.robot_id, m.action, m.reason = b.id, FOLLOW[action], REASON.get(reason, 0)
         m.person_id = person_id or ""
         m.theta_deg, m.distance_m = float(theta or 0.0), float(dist or 0.0)
         m.stamp = self.get_clock().now().to_msg()
         b.mf.publish(m)
+        trace_pub = getattr(b, 'follow_trace', None)
+        if trace_pub is not None and frame_id is not None:
+            trace_pub.publish(String(data=json.dumps({'frame_id': int(frame_id), 'sec': m.stamp.sec,
+                                                     'nanosec': m.stamp.nanosec})))
 
     def _estop(self, b, _, on):
         if not b.mx.service_is_ready():
