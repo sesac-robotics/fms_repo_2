@@ -65,7 +65,7 @@ if [ "$VISION" = 1 ] && pgrep -f "path_follow_onboard.py" >/dev/null; then
     echo "!! 비전(path_follow_onboard.py)이 이미 떠 있음 — 먼저 끄세요:"; pgrep -af path_follow_onboard.py | cut -c1-150; exit 1
 fi
 
-PIDS_MISSION=""; PID_CAM=""; PID_VISION=""; PID_TAIL=""; BASE_OURS=0
+PIDS_MISSION=""; PID_CAM=""; PID_VISION=""; PID_TAIL=""; BASE_OURS=0; PID_BASE=""
 set -m   # 띄운 것마다 따로 프로세스 그룹 → 창의 Ctrl+C 는 이 스크립트만 받고, 끄는 순서는 아래 cleanup 이 정함
 stop_pid() {   # 이름 pid 기다릴초 — SIGINT 로 끄고 안 꺼지면 SIGTERM
     local name=$1 pid=$2 wait=$3
@@ -94,6 +94,7 @@ if pgrep -f "farmmate_bringup/start_mate" >/dev/null; then
 else
     echo "[start_all] ① start.sh (bringup · Nav2 · 보고)"
     "$DIR/start.sh" > "$LOG/${T}_base.log" 2>&1 < /dev/null &
+    PID_BASE=$!   # start.sh 는 exec 로 같은 번호 그대로 start_mate 가 됨 → 이름 대신 이 번호로 살아 있는지 봄
     BASE_OURS=1
 fi
 
@@ -101,7 +102,9 @@ fi
 echo -n "[start_all] Nav2 준비 기다리는 중 (localization · navigation 둘 다 active, 최대 8분) "
 ok=0
 for i in $(seq 1 96); do
-    if [ $BASE_OURS = 1 ] && ! pgrep -f "farmmate_bringup/start_mate" >/dev/null; then
+    # 12-17 mate2: 이름(start_mate)으로 보면 start.sh 가 아직 설정 읽는 몇 초 동안 "꺼짐"으로 잘못 판단 → 켠 번호로 봄
+    # if [ $BASE_OURS = 1 ] && ! pgrep -f "farmmate_bringup/start_mate" >/dev/null; then
+    if [ $BASE_OURS = 1 ] && ! kill -0 "$PID_BASE" 2>/dev/null; then
         echo; echo "!! start.sh 가 꺼짐 — $LOG/${T}_base.log 확인"; tail -20 "$LOG/${T}_base.log"; exit 1
     fi
     if [ $BASE_OURS = 1 ]; then
@@ -154,7 +157,7 @@ tail -n +1 -F "${files[@]}" &
 PID_TAIL=$!
 while true; do
     kill -0 "$PIDS_MISSION" 2>/dev/null || { echo; echo "!! 임무 노드가 꺼짐 — $LOG/${T}_mission.log"; break; }
-    if [ $BASE_OURS = 1 ] && ! pgrep -f "farmmate_bringup/start_mate" >/dev/null; then echo; echo "!! start.sh 가 꺼짐"; break; fi
+    if [ $BASE_OURS = 1 ] && ! kill -0 "$PID_BASE" 2>/dev/null; then echo; echo "!! start.sh 가 꺼짐"; break; fi   # 위와 같은 이유 (12-17)
     sleep 2
 done
 cleanup
