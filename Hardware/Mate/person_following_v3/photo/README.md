@@ -66,14 +66,14 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
    - **바퀴 명령은 이 프로그램이 거의 안 낸다.** 따라가기·찾으러 가기·돌며 찾기는 팀 Nav2에 목표(`/mate2/navigate_to_pose`, `/mate2/spin`)만 보낸다.
      이 프로그램이 `/mate2/cmd_vel`을 내는 때는 카드 가까이서 제자리 회전할 때와 그 뒤 정지 5번뿐이다. START 전, Nav2가 움직이는 동안, STOP 뒤에는 안 낸다.
    - Nav2가 움직이는 동안의 안전(장애물 회피, 충돌 예측)은 팀 Nav2에 맡긴다. 이 프로그램의 정면 정지 검사는 Nav2 출력에 걸리지 않는다.
-9. **[추종 노트북] 추종 모델 서버 `follow_ai_server.py`:** FM → 공용 AI 서버(`farmmate-ai.local:8200`, 코드 안 고침) → 추종 노트북.
+9. **[추종 노트북] 추종 모델 서버 `Servers/AI/follow/follow_ai_server.py`** (12-17: 서버 코드라 로봇 폴더 밖으로 옮김. 이 폴더의 `config.py` · `vision.py` · `ncnn_adapter.py`를 불러 씀): FM → 공용 AI 서버(`farmmate-ai.local:8200`, 코드 안 고침) → 추종 노트북.
    FM은 공용 AI 서버 한 곳에만 연결한다. 딸기는 공용 AI 서버 PC에서, 카드 추종은 성능 때문에 **따로 노트북(ljbc)**에서 돌린다.
    ```bash
    # [추종 노트북 ljbc] 처음 한 번: 환경 + 방화벽 (공용 AI 서버 PC 192.168.15.122에서만 9000 허용)
    python3 -m venv --system-site-packages venv && ./venv/bin/pip install ncnn fastapi uvicorn
    sudo ufw allow from 192.168.15.122 to any port 9000 proto tcp
    # [추종 노트북 ljbc] 켜기 (0.0.0.0: 다른 PC에서 접속 가능하게)
-   ./venv/bin/python follow_ai_server.py --host 0.0.0.0 --port 9000 --model-dir ~/dev_ws/yolo26n_ncnn_model
+   ./venv/bin/python ../../../../Servers/AI/follow/follow_ai_server.py --host 0.0.0.0 --port 9000 --model-dir ~/dev_ws/yolo26n_ncnn_model   # 이 photo 폴더에서
    # [공용 AI 서버 PC] 확인 후 연결
    curl http://ljbc.local:9000/health          # {"status":"ok",...}
    FOLLOW_AI_URL=http://ljbc.local:9000        # 이름이 안 되면 http://192.168.15.120:9000 (IP는 바뀔 수 있음)
@@ -114,7 +114,7 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
   - 0.6초 넘게 아무것도 안 오면 정지
 - **보내는 것:** `/mate{N}/follow_status` JSON, 바뀔 때만 (명세에 없는 제안)
   - `wait` 값: `idle` / `paused` / `lost_fm` / `stopped` / `stale` / `no_target` / `lost`(로봇이 찾다가 실패), 옵션을 켜면 `blocked` / `depth` / `yield`
-- 자세한 내용: `SPEC_common.md` J, `FMS_follow_proposal.md`
+- 자세한 내용: `SPEC_common.md` J, `Docs/FMS_follow_proposal.md`
 
 ## 주요 옵션 (사진 모드 기본값)
 
@@ -146,7 +146,7 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 | `--depth-reason R` | FM `PAUSE(R)` → `WAIT(depth)`. 모델·FM 송신·번호는 미정 | `--fms N` 필요, R은 6~255 |
 
 - 작업자 재개는 `START + RESUMED` 뒤 같은 카드 ID의 새 `UPDATE`가 와야 움직인다. YIELD 해제나 평소 UPDATE로는 작업자 재개 대기가 풀리지 않는다.
-- 상세: `SPEC_exceptions.md` 첫 절, `FMS_follow_proposal.md` "12-16 사진 추종 연동 조건"
+- 상세: `SPEC_exceptions.md` 첫 절, `Docs/FMS_follow_proposal.md` "12-16 사진 추종 연동 조건"
 
 ## 검증 상태
 

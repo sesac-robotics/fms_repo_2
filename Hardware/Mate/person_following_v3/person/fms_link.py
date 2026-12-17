@@ -1,4 +1,4 @@
-"""FMS server link (--fms N, off by default). Interface: fms_repo_2 Shared/API/ros_interface.md + FMS_follow_proposal.md.
+"""FMS server link (--fms N, off by default). Interface: fms_repo_2 Shared/API/ros_interface.md + Docs/FMS_follow_proposal.md.
 With --fms the robot does not look for the target itself: the FM AI server does, and its sighting
 (theta_deg, distance_m) comes in follow_cmd. The robot decides how to move (FOLLOW / PURSUE / SEARCH) and reports.
 

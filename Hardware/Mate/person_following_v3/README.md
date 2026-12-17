@@ -53,7 +53,7 @@ Hardware/Mate/person_following_v3/
 │   ├── vision.py, sensors.py, recorder.py, viewer.py, ncnn_adapter.py   # 공통 코드 사본
 │   ├── run.sh, setup.sh          # [Pinky] ./run.sh --fms 2 --ns /mate2 ... (예전처럼 ./run.sh photo ... 도 됨)
 │   ├── cam_udp.py                # [Pinky] 카메라 영상 → FM 서버 (UDP 5000), mate3에서 가져옴
-│   ├── SPEC.md, SPEC_photo.md, SPEC_exceptions.md, SPEC_common.md, FMS_follow_proposal.md
+│   ├── SPEC.md, SPEC_photo.md, SPEC_exceptions.md, SPEC_common.md  (FM 제안 문서는 Docs/FMS_follow_proposal.md, 추종 AI 서버는 Servers/AI/follow/)
 │   └── tests/                    # 사진 23장면 + fms_link·예외 옵션·팀 Nav2 단위 시험
 ├── person/                       # 사람 모드 (이 폴더만으로 실행, 지금은 손대지 않음)
 │   ├── README.md

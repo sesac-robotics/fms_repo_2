@@ -378,7 +378,7 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 ---
 ## J. 서버(FMS) 연결 (`--fms N`, 기본 꺼짐) — 12-15 방식 A로 바꿈
 방식 A: **사람(카드) 찾기는 FM AI 서버, 움직임 판단·이동은 로봇, 로봇이 상태 보고.**
-자세한 협의 내용: `FMS_follow_proposal.md` (FM 담당자에게 보낸 문서).
+자세한 협의 내용: `Docs/FMS_follow_proposal.md` (FM 담당자에게 보낸 문서).
 
 - `--fms`면 로봇 카메라·YOLO를 안 켬. 서버가 보낸 θ·거리를 "우리 카메라가 봤을 박스"(`vision.box_from`)로 바꿔
   FSM에 넣음 → FOLLOW / PURSUE / SEARCH / 안전 코드는 혼자 모드와 똑같음.
@@ -405,7 +405,7 @@ for 5°, 10°: 몸을 그만큼 돌렸을 때 (앞 4.2 / 뒤 7.6 / 좌우 7.7cm)
 `wait`(WAIT일 때만): idle / paused / lost_fm / stopped / stale / no_target / **lost (우리 SEARCH 실패 → FM이 추종 대기로)**.
 
 - 토픽 앞 이름: 센서·`cmd_vel`은 기본 그대로(`/scan` 등). 팀 bringup(`/mate2/scan`)이면 `--ns /mate2`.
-  Nav2(`nav_map.launch.py`)는 아직 이름 없는 토픽 → 팀 Nav2와 합치는 건 나중 (`FMS_follow_proposal.md` 10장).
+  Nav2(`nav_map.launch.py`)는 아직 이름 없는 토픽 → 팀 Nav2와 합치는 건 나중 (`Docs/FMS_follow_proposal.md` 10장).
 - 로봇에 `farmmate_msgs` 빌드 필요 (fms_repo_2 `Hardware/Mate/farmmate`). 없으면 안내 후 종료.
 - 실행 (도메인 10): `./run.sh --fms 2 --ns /mate2` (FM 로봇 번호 1~9, mate2 = 2. 카메라는 `cam_udp.py 2`가 FM에 보냄). 도메인 12는 혼자 시험할 때만
 - 시험 (로봇 없이): `tests/test_fms_link.py` 15개 경우, `tests/sim_world.py . fms+장면` = 가짜 FM 서버가

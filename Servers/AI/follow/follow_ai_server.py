@@ -14,6 +14,8 @@ Same rules as the robot running alone (vision.py, config.py photo values), only 
 The image is the cam_udp.py JPEG (640x480, already turned 180 like the robot's own camera).
 
   python3 follow_ai_server.py [--port 9000] [--model-dir DIR]     (needs: pip install ncnn fastapi uvicorn)
+Uses config.py / vision.py / ncnn_adapter.py of the robot follow folder Hardware/Mate/person_following_v3/photo
+(12-17: moved here from that folder so the robot branch deploy/mate holds no server code; see README.md here).
 """
 import argparse
 import base64
@@ -24,7 +26,8 @@ import threading
 import time
 from pathlib import Path
 
-HERE = Path(__file__).resolve().parent
+# HERE = Path(__file__).resolve().parent   # before 12-17: this file lived in the photo folder
+HERE = Path(__file__).resolve().parents[3] / 'Hardware' / 'Mate' / 'person_following_v3' / 'photo'
 sys.path.insert(0, str(HERE))
 import config  # noqa: E402
 from vision import appearance, appearance_dist, full_view, iou, observe, same_target  # noqa: E402
