@@ -225,7 +225,11 @@ class FSM:
                 # direction, amount = self.side, math.radians(90.)   # 12-17 first: one side only
                 # 12-17 user: side known -> 90 deg that way; unknown (card did not move) -> right 90, then left 90
                 # (back past the start), targets relative to the start heading.
-                targets = [self.side * math.radians(90.)] if self.side_known else \
+                # targets = [self.side * math.radians(90.)] if self.side_known else \
+                #     [-math.radians(90.), math.radians(90.)]   # 12-17 before: side known -> that side only
+                # 12-17 user (side is often wrong): side known -> 90 deg that way, then 180 back to 90 the other way;
+                # unknown -> right 90, then left 90. Both end up looking 90 deg to each side of the start heading.
+                targets = [self.side * math.radians(90.), -self.side * math.radians(90.)] if self.side_known else \
                     [-math.radians(90.), math.radians(90.)]
                 self.hybrid_search_sweep = [yaw, targets, 0, now]
                 return 0., 'search zero before yaw'
@@ -236,7 +240,8 @@ class FSM:
                 i = self.hybrid_search_sweep[2] = i + 1
                 if i < len(targets):
                     err = targets[i] - wrap(yaw - start)
-            if i >= len(targets) or now - since >= 20.:     # 12-17 user: 20 s (was 10 s)
+            # if i >= len(targets) or now - since >= 20.:     # 12-17 user: 20 s (was 10 s)
+            if i >= len(targets) or now - since >= 25.:     # 12-17 user: 25 s (both sides = 270 deg, ~17 s at 0.3 rad/s)
                 self.state = 'WAIT'
                 return 0., 'search done (limit or timeout)'
             # return direction * min(.24, 2. * remain), 'search yaw only'   # before 12-17: 0.24 rad/s
