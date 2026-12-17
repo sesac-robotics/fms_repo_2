@@ -18,8 +18,8 @@ signal.signal(signal.SIGTERM, stop_on_signal)
 PORT = "/dev/ttyUSB0"
 BAUD = 115200
 
-PAN_MIN = 50
-PAN_MAX = 130
+PAN_MIN = 30
+PAN_MAX = 120
 TILT_MIN = 60
 TILT_DEFAULT = 120
 TILT_MAX = 120
@@ -131,7 +131,7 @@ try:
 
     pan, tilt = send("c")
 
-    scan_angles = [60, 90, 120, 90]
+    scan_angles = [30, 85, 120]
     scan_index = 0
     scan_since = None
     scan_phase = "MOVE_TO_ZONE"
@@ -311,17 +311,14 @@ try:
 
                         elapsed = time.monotonic() - scan_since
 
-                        if elapsed < 0.5:
-                            scan_phase = "SETTLE"
-                        else:
-                            scan_phase = "SCAN"
-                            remaining = max(0, 10.0 - (elapsed - 0.5))
+                        scan_phase = "SCAN"
+                        remaining = max(0, 10.0 - elapsed)
 
-                            if remaining <= 0:
-                                scan_index = (scan_index + 1) % len(scan_angles)
-                                scan_since = None
-                                scan_phase = "MOVE_TO_ZONE"
-                                remaining = 10.0
+                        if remaining <= 0:
+                            scan_index = (scan_index + 1) % len(scan_angles)
+                            scan_since = None
+                            scan_phase = "MOVE_TO_ZONE"
+                            remaining = 10.0
 
             if cmd:
                 pan, tilt = send(cmd)

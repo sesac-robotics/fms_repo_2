@@ -11,8 +11,8 @@ signal.signal(signal.SIGTERM, stop_on_signal)
 from cctv_ros_transport import RosPanTilt
 controller=RosPanTilt()
 try:
-    print('Enter c=center/enable, a=right, d=left, w=up, s=down, x=disable, q=quit')
-    print('c moves to 90/120. No motion until c is entered.')
+    print('Enter c=home/enable, a=right, d=left, w=up, s=down, x=disable, q=quit')
+    print('c moves to 30/120. No motion until c is entered.')
     while True:
         if select.select([sys.stdin],[],[],0.1)[0]:
             line=sys.stdin.readline()

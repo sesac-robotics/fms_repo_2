@@ -18,8 +18,8 @@ signal.signal(signal.SIGTERM, stop_on_signal)
 PORT = "/dev/ttyUSB0"
 BAUD = 115200
 
-PAN_MIN = 50
-PAN_MAX = 130
+PAN_MIN = 30
+PAN_MAX = 120
 TILT_MIN = 60
 TILT_DEFAULT = 120
 TILT_MAX = 120
