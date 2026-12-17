@@ -4,7 +4,6 @@
 #   ① bringup   모터 · 라이다 · 배터리 (Pinky 원본에 /mate{N} 이름표만)       farmmate_bringup/launch/mate_bringup.launch.xml
 #   ② Nav2      주행 · 위치 (MAP 이 있을 때만)                                farmmate_navigation/launch/mate_nav2.launch.xml
 #   ③ 보고 노드  로봇 → FM: 배터리 MB · 위치 MP · 이벤트 ME                   farmmate_robot/launch/report.launch.py
-#   ④ 임무 노드  (PARTS 에 mission 이 있을 때만) FM move_cmd · follow_cmd       farmmate_mission/launch/mission.launch.py
 #
 #   ros2 run farmmate_bringup start_mate
 #
@@ -12,10 +11,7 @@
 #   MATE_NS=mate1  ROS_DOMAIN_ID=11  ROS_AUTOMATIC_DISCOVERY_RANGE=SUBNET
 #   MAP=/경로/map_farm_1cm.yaml        지도 (start.sh 가 config/maps 이름을 전체 경로로 바꿔 줌)
 #   (선택) NAV2_PARAMS=/경로/설정.yaml   없으면 Pinky 원본 pinky_navigation/params/nav2_params.yaml (설치된 것)
-#   (선택) PARTS=bringup,nav2,report   켤 것만 (기본 셋 다). ,mission 을 붙이면 ④ 임무 노드도 (Nav2 active 뒤)
-#   (선택) FOLLOW=true  FM_HOST=fmserver.local   ④ 에서 사람 추종도 (12-17): 켤 때는 카메라 → FM 사진만,
-#          추종 프로그램은 임무 노드가 FM 추종 START 때 켜고 끝나면 끔
-#          FOLLOW_DIR=~/fms_repo_2/person_following_v3/photo   추종 폴더 (다른 곳에 받은 저장소로 시험할 때)
+#   (선택) PARTS=bringup,nav2,report   켤 것만 (기본 셋 다)
 #   (선택) START_POSE="x y yaw"        켤 때 로봇이 있는 자리 (지도 m, rad). 주면 RViz 로 위치 찍을 필요 없음 (예: 충전 자리)
 #   (선택) SLAM=1                      ② 를 Nav2 대신 지도 만들기(slam_toolbox)로. 키보드로 몰고 PC 에서 저장
 #   (선택) USE_SIM_TIME=true            가제보 가상 로봇으로 시험할 때만 (PARTS=nav2,report 와 같이)
@@ -117,20 +113,6 @@ if [[ $PARTS == *,report,* ]]; then
   ros2 launch farmmate_robot report.launch.py ns:="$MATE_NS" use_sim_time:=${SIM,,} &
 fi
 
-# ④ 임무 노드 (12-17, PARTS 에 mission 이 있을 때만). Nav2 가 있으면 active 가 된 뒤 켠다
-#   (추종 프로그램은 Nav2 를 10초 안에 못 찾으면 꺼지고, 임무 노드도 Nav2 가 있어야 일함)
-if [[ $PARTS == *,mission,* ]]; then
-  (
-    if [[ $PARTS == *,nav2,* ]]; then
-      echo "[farmmate] ④ 임무 노드: Nav2 active 기다림 (최대 180초)"
-      for i in $(seq 1 90); do ros2 lifecycle get /$MATE_NS/bt_navigator 2>/dev/null | grep -q '^active' && break; sleep 2; done
-      ros2 lifecycle get /$MATE_NS/bt_navigator 2>/dev/null | grep -q '^active' \
-        || { echo "[farmmate] ④ Nav2 가 180초 안에 active 가 안 됨 → 임무 노드 켜지 않음" >&2; exit 1; }
-    fi
-    echo "[farmmate] ④ 임무 노드 (추종 ${FOLLOW:-false})"
-    exec ros2 launch farmmate_mission mission.launch.py ns:="$MATE_NS" follow:="${FOLLOW:-false}" fm_host:="${FM_HOST:-fmserver.local}" \
-      follow_dir:="${FOLLOW_DIR:-$HOME/fms_repo_2/person_following_v3/photo}"
-  ) &
-fi
+# ④ 명령 노드 — 만들면 여기에:  ros2 launch farmmate_robot command.launch.py ns:="$MATE_NS" &
 
 wait
