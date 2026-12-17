@@ -52,8 +52,6 @@ class MoveIO(RosIO):
         super().__init__(map_frame, base_frame, cmd_topic, sim=False, ns=ns)
         self.robot_id = robot_id
         self.goal_no = 0
-        self.local_cancel_no = None
-        self.local_cancel_no = None
         self.cmd_lock = threading.Lock()
         self.cmd_queue = []
         self.create_subscription(MoveCommand, f'{self.pre}/move_cmd', self._on_move_cmd, RELIABLE)
@@ -216,21 +214,6 @@ class MoveIO(RosIO):
                 return
             self.goal_handle, self.nav_state = gh, 'ACTIVE'
         gh.get_result_async().add_done_callback(lambda f, no=no: self._on_result_no(f, no))
-        if self.local_cancel_no == no:
-            gh.cancel_goal_async()
-        if self.local_cancel_no == no:
-            gh.cancel_goal_async()
-
-    def local_cancel(self):
-        # Cancel even when the FollowPath goal acceptance callback is pending.
-        with self.lock:
-            self.local_cancel_no = self.goal_no
-        self.nav_cancel()
-
-    def local_cancel(self):
-        with self.lock:
-            self.local_cancel_no = self.goal_no
-        self.nav_cancel()
 
     def _on_result_no(self, fut, no):
         st = fut.result().status
@@ -392,10 +375,6 @@ def main():
     stop_flag = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
     runner = mc.MoveRunner(cfg, bays, robot_id=rid)
-    from call_server import LocalServer
-    local = LocalServer(io, runner, cfg)
-    from call_server import LocalServer
-    local = LocalServer(io, runner, cfg)
     fproc = cproc = None
     if args.follow_dir:
         fproc = ChildProc(io, args.follow_dir, '추종 프로그램', '추종 시작', '추종 끝')
@@ -430,22 +409,11 @@ def main():
                         ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', '',
                                      f'추종 {mc.F_NAME.get(action, action)}({mc.F_REASON.get(reason, reason)})',
                                      runner.follow.state, person])
-                # Keep graph execution and the local-coordinate action mutually exclusive.
-                with local.lock:
-                    for c in io.take_cmds():
-                        if local.claimed:
-                            if c.type == mc.STOP:
-                                local.stop()
-                            else:
-                                io.send_status(mc.FAILED, c.cmd_no, runner.last_node or '', 'LOCAL_BUSY')
-                            continue
-                        if runner.command(io, c, now):
-                            ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', c.cmd_no,
-                                         f'받음 {mc.TYPE_NAME.get(c.type, c.type)}', ' '.join(c.nodes), c.slot_id])
-                    if local.claimed:
-                        local.tick(now)
-                    else:
-                        runner.tick(io, now)
+                for c in io.take_cmds():
+                    if runner.command(io, c, now):
+                        ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', c.cmd_no,
+                                     f'받음 {mc.TYPE_NAME.get(c.type, c.type)}', ' '.join(c.nodes), c.slot_id])
+                runner.tick(io, now)
                 if fproc is not None:
                     following = runner.follow.state in (mc.FollowMode.ENTER, mc.FollowMode.ON)
                     if following:
@@ -480,8 +448,6 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        local.stop()
-        local.stop()
         if fproc is not None:
             fproc.close()
             cproc.close()
