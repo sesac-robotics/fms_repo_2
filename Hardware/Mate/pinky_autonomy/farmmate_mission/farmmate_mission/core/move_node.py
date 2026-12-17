@@ -3,7 +3,11 @@
 [PC 또는 로봇] 관제(FM) move_cmd 받는 노드 (2026-12-09) — FM 문서 'move_cmd_test.md' 의 '로봇 파트가 만드는 노드'
 
   구독  /<ns>/move_cmd    farmmate_msgs/MoveCommand  (FM → 로봇, Reliable)
+        /<ns>/follow_cmd  farmmate_msgs/FollowCommand (FM → 로봇, 12-16: 추종 상태 전환만. 따라가기는 추종 프로그램)
   발행  /<ns>/move_status farmmate_msgs/MoveStatus   (로봇 → FM, Reliable)
+  추종 상태 (12-16): follow_cmd START → /<ns>/controller_server · velocity_smoother 값을 읽어 두고 추종 값(move_config
+        follow_nav2 = nav2_follow.yaml)으로 → STOP 또는 move_cmd → 읽어 둔 값으로 되돌린 뒤 이동 시작.
+        추종 프로그램은 팀 Nav2 를 쓰는 모드로: person_following_v3/run.sh photo --fms N --ns /mateN --team-nav2 1
   실행  move_core.py (MoveCommand → 오케스트레이터 구간) + orchestrator.py 의 RosIO (Nav2 · 비전 · 도킹 · TF)
 
 미리 띄울 것 (오늘 S8 성공 때와 같음):
@@ -28,6 +32,8 @@ from datetime import datetime
 
 import rclpy
 from farmmate_msgs.msg import MoveCommand, MoveStatus
+from rcl_interfaces.msg import Parameter as RosParameter, ParameterType, ParameterValue
+from rcl_interfaces.srv import GetParameters, SetParameters
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 
@@ -57,6 +63,79 @@ class MoveIO(RosIO):
         self.navt = ActionClient(self, NavigateThroughPoses,
                                  f'{self.pre}/navigate_through_poses' if ns else 'navigate_through_poses')
         self.remaining = None
+        # 추종 (12-16): follow_cmd 구독 (메시지가 없는 빌드면 끔) + Nav2 파라미터 서비스
+        self.follow_queue = []
+        try:
+            from farmmate_msgs.msg import FollowCommand
+            self.create_subscription(FollowCommand, f'{self.pre}/follow_cmd', self._on_follow_cmd, RELIABLE)
+            self.follow_ok = True
+        except ImportError:
+            self.follow_ok = False
+            self.log('farmmate_msgs 에 FollowCommand 없음 → 추종 상태 전환 끔 (fms_repo_2 main 의 farmmate_msgs 로 빌드)')
+        self.pclients, self.pjobs, self.pno = {}, {}, 0
+
+    # ---- 추종 (12-16) ----
+    def _on_follow_cmd(self, m):
+        with self.cmd_lock:
+            self.follow_queue.append((int(m.robot_id), int(m.action), int(m.reason), str(m.person_id)))
+
+    def take_follow(self):
+        with self.cmd_lock:
+            q, self.follow_queue = self.follow_queue, []
+        return q
+
+    def _pclient(self, node, kind):
+        key = (node, kind)
+        if key not in self.pclients:
+            srv = GetParameters if kind == 'get' else SetParameters
+            self.pclients[key] = self.create_client(srv, f'{self.pre}/{node}/{kind}_parameters')
+        return self.pclients[key]
+
+    def _pjob(self, client, req, done):
+        self.pno += 1
+        no = self.pno
+        if not client.service_is_ready():
+            self.pjobs[no] = ('err', f'서비스 없음 {client.srv_name}')
+            return no
+        self.pjobs[no] = None
+        client.call_async(req).add_done_callback(lambda fut, no=no: self.pjobs.__setitem__(no, done(fut)))
+        return no
+
+    def param_get(self, node, names):
+        req = GetParameters.Request()
+        req.names = list(names)
+
+        def done(fut):
+            try:
+                vals = fut.result().values
+            except Exception as e:      # noqa: BLE001 — 서비스 실패는 이유만 남김
+                return ('err', str(e))
+            if len(vals) != len(names) or any(v.type == ParameterType.PARAMETER_NOT_SET for v in vals):
+                return ('err', f'없는 이름: {[n for n, v in zip(names, vals) if v.type == ParameterType.PARAMETER_NOT_SET]}')
+            try:
+                return ('ok', {n: from_pv(v) for n, v in zip(names, vals)})
+            except ValueError as e:
+                return ('err', str(e))
+        return self._pjob(self._pclient(node, 'get'), req, done)
+
+    def param_set(self, node, values):
+        req = SetParameters.Request()
+        req.parameters = [RosParameter(name=n, value=to_pv(v)) for n, v in values.items()]
+
+        def done(fut):
+            try:
+                res = fut.result().results
+            except Exception as e:      # noqa: BLE001
+                return ('err', str(e))
+            bad = [f'{n}: {r.reason}' for n, r in zip(values, res) if not r.successful]
+            return ('err', '; '.join(bad)) if bad else ('ok', None)
+        return self._pjob(self._pclient(node, 'set'), req, done)
+
+    def param_poll(self, no):
+        r = self.pjobs.get(no)
+        if r is not None:
+            self.pjobs.pop(no, None)
+        return r
 
     # ---- Nav2 (선점 안전) ----
     def nav_send(self, x, y, yaw):
@@ -162,6 +241,41 @@ class MoveIO(RosIO):
         self.status_pub.publish(m)
 
 
+def to_pv(v):
+    """파이썬 값 → rcl_interfaces/ParameterValue (Nav2 값: 실수 · 실수 배열 · 정수 · 불 · 문자열)"""
+    pv = ParameterValue()
+    if isinstance(v, bool):
+        pv.type, pv.bool_value = ParameterType.PARAMETER_BOOL, v
+    elif isinstance(v, int):
+        pv.type, pv.integer_value = ParameterType.PARAMETER_INTEGER, v
+    elif isinstance(v, float):
+        pv.type, pv.double_value = ParameterType.PARAMETER_DOUBLE, v
+    elif isinstance(v, str):
+        pv.type, pv.string_value = ParameterType.PARAMETER_STRING, v
+    elif isinstance(v, (list, tuple)):
+        pv.type, pv.double_array_value = ParameterType.PARAMETER_DOUBLE_ARRAY, [float(x) for x in v]
+    else:
+        raise ValueError(f'파라미터 값 형식 모름: {v!r}')
+    return pv
+
+
+def from_pv(pv):
+    t = pv.type
+    if t == ParameterType.PARAMETER_BOOL:
+        return bool(pv.bool_value)
+    if t == ParameterType.PARAMETER_INTEGER:
+        return int(pv.integer_value)
+    if t == ParameterType.PARAMETER_DOUBLE:
+        return float(pv.double_value)
+    if t == ParameterType.PARAMETER_STRING:
+        return str(pv.string_value)
+    if t == ParameterType.PARAMETER_DOUBLE_ARRAY:
+        return [float(x) for x in pv.double_array_value]
+    if t == ParameterType.PARAMETER_INTEGER_ARRAY:
+        return [int(x) for x in pv.integer_array_value]
+    raise ValueError(f'파라미터 형식 {t} 는 되돌리기 지원 안 함')
+
+
 def next_run_id(trace_dir):
     os.makedirs(trace_dir, exist_ok=True)
     n = 1
@@ -232,6 +346,13 @@ def main():
                 ew.writerow(['time', 'run', 'cmd_no', 'state', 'node', 'message'])
             while rclpy.ok() and not stop_flag.is_set():
                 now = time.monotonic()
+                for rid_, action, reason, person in io.take_follow():
+                    was = runner.follow.state
+                    runner.follow_cmd(io, rid_, action, reason, person, now)
+                    if runner.follow.state != was:
+                        ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', '',
+                                     f'추종 {mc.F_NAME.get(action, action)}({mc.F_REASON.get(reason, reason)})',
+                                     runner.follow.state, person])
                 # Keep graph execution and the local-coordinate action mutually exclusive.
                 with local.lock:
                     for c in io.take_cmds():
@@ -256,7 +377,13 @@ def main():
                 runner.events.clear()
                 m = runner.mission
                 c = m.cur if m else None
-                io.publish_status(f'#{runner.cmd.cmd_no} {m.status_text()}' if m else 'IDLE')
+                io.publish_status(f'#{runner.cmd.cmd_no} {m.status_text()}' if m else
+                                  (runner.follow.text() if runner.follow.active() else 'IDLE'))
+                if m is None and runner.follow.active():
+                    pose = io.pose()
+                    tw.writerow([f'{now - t0:.2f}', '', 'FOLLOW', '', 'follow', runner.follow.person, runner.follow.state,
+                                 *([f'{pose[0]:.3f}', f'{pose[1]:.3f}', f'{math.degrees(pose[2]):.1f}'] if pose else ['', '', '']),
+                                 '', runner.follow.note])
                 if m is not None:
                     pose = io.pose()
                     vt, va = io.vision_status()
@@ -270,6 +397,12 @@ def main():
     finally:
         local.stop()
         local.stop()
+        if runner.follow.active():           # 추종용 Nav2 값을 남겨 두지 않게 되돌리고 나감 (최대 follow_param_timeout + 1초)
+            runner.follow.leave(io, time.monotonic(), '종료')
+            t_end = time.monotonic() + float(cfg.get('follow_param_timeout', 3.0)) + 1.0
+            while runner.follow.active() and time.monotonic() < t_end:
+                runner.follow.tick(io, time.monotonic())
+                time.sleep(0.05)
         runner.stop(io)
         for _ in range(5):
             io.vision_enable(False)
