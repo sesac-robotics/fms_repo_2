@@ -55,6 +55,9 @@ def parse(argv=None):
     p.add_argument('--mode', choices=['photo'], default='photo')      # this folder: photo mode only
     p.add_argument('--drive', action='store_true', help='publish /cmd_vel (default alone; --fms N drives anyway)')
     p.add_argument('--dry-run', action='store_true', help='never publish, even with --fms N')
+    p.add_argument('--fms-start', default='', metavar='CARD',
+                   help='started by the orchestrator after FM START (12-17): begin as already started for this card, '
+                        'follow from the next FM UPDATE instead of waiting for START ("-" = card unknown)')
     p.add_argument('--distance-mode', choices=['auto', 'camera'], default='auto', help='camera: box height only')
     for k, v in OPTIONS.items():
         p.add_argument('--' + k.replace('_', '-'), type=type(v), default=v)

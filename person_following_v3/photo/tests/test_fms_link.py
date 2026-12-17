@@ -47,4 +47,14 @@ res.append(ok(len(OUT) == 2 and OUT[0]['state'] == 'FOLLOW' and OUT[0]['distance
               f'status sent on change only: {OUT[0]}'))
 L.mode = 'follow'; fsm.state = 'WAIT'; L.send('search done (360deg), not found -> wait'); L.send('')
 res.append(ok(OUT[-1]['wait'] == 'lost' and len(OUT) == 4 and OUT[-2]['wait'] == 'lost', f'our search failed -> wait=lost: {OUT[-1]["wait"]}'))
+# 12-17: launched by the orchestrator after FM START (--fms-start CARD): no START will come, the next UPDATE starts following
+import time as _t
+fsm2 = Fsm(); fsm2.a = types.SimpleNamespace(fms_start='card7')
+node2 = Node(); L2 = FmsLink(node2, 12, fsm2)
+t0 = _t.monotonic()
+res.append(ok(L2.mode == 'stale' and L2.take() is None, '--fms-start: begins as started, no sighting yet'))
+node2.cb(types.SimpleNamespace(robot_id=12, action=2, reason=0, theta_deg=5., distance_m=0.8))
+res.append(ok(L2.hold(t0 + 0.1) is None and L2.take()[1] == 0.8, '--fms-start: first UPDATE (no START) -> follow'))
+fsm3 = Fsm(); fsm3.a = types.SimpleNamespace()
+res.append(ok(FmsLink(Node(), 12, fsm3).mode == 'idle', 'without --fms-start: idle, waits for START as before'))
 sys.exit(0 if all(res) else 1)

@@ -47,6 +47,13 @@ class FmsLink:
                 raise SystemExit('Unexpected YIELD or reserved --depth-reason: check FollowCommand.msg')
             self.card, self.last_stamp, self.armed, self.detail = '', 0, False, ''
         qos = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
+        started = getattr(a, 'fms_start', '')
+        if started:
+            # 12-17: the orchestrator launches this program after FM START, so that START is gone.
+            # Start as 'stale' (= started, waiting for the next UPDATE): the next UPDATE of this card resumes following.
+            self.mode, self.update_t = 'stale', time.monotonic()
+            if self.guarded:
+                self.card = '' if started == '-' else started
         node.create_subscription(FollowCommand, f'/mate{rid}/follow_cmd', self.on_cmd, qos)
         self.pub = node.create_publisher(String, f'/mate{rid}/follow_status', qos)
 
