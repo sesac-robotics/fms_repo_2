@@ -152,8 +152,25 @@ try:
  run(2.,lambda:send(reason=C.REASON_LOST,d=0.))
  assert f.goals, ('PURSUE no goal',commands[-5:])
  print('PASS existing main sends PURSUE goal to simulated Nav2',flush=True)
+ send(reason=C.REASON_LOST,d=0.)
+ run(.38)
+ assert f.cancel_requests == 0, 'LOST 지연 0.38초에 활성 Nav2 목표가 취소됨'
+ send(reason=C.REASON_LOST,d=0.)
+ run(.1)
+ assert f.cancel_requests == 0, '새 LOST를 받았는데 활성 Nav2 목표가 취소됨'
+ print('통과: 0.3초가 넘는 짧은 LOST 지연에도 PURSUE 유지',flush=True)
+ run(.8)
+ assert f.cancel_requests == 1 and f.complete is not None, 'FM 명령이 끊겨도 Nav2를 취소하지 않음'
+ f.complete.set_result('cancel')
+ run(.3)
+ print('통과: FM 연결이 끊기면 PURSUE 목표 취소',flush=True)
+ send(C.START,theta=0.)
+ run(.8,lambda:send(theta=0.))
+ run(2.,lambda:send(reason=C.REASON_LOST,d=0.))
+ assert len(f.goals)>=2 and f.complete is not None, '새 PURSUE 목표가 없음'
+ cancel_before=f.cancel_requests
  run(.8,lambda:send(theta=10.))
- assert f.cancel_requests>0 and f.complete is not None, 'cancel missing'
+ assert f.cancel_requests>cancel_before and f.complete is not None, 'cancel missing'
  snap=time.monotonic()
  run(.5,lambda:send(theta=10.))
  assert not any(abs(v)>.001 or abs(w)>.001 for t,v,w in commands if t>snap), ('movement before nav terminal',commands[-8:])
@@ -162,8 +179,9 @@ try:
  run(1.,lambda:send(theta=10.))
  assert any(v>.001 or abs(w)>.001 for _,v,w in commands[-15:]),('no reacquire movement',commands[-10:])
  print('PASS existing main resumes after Nav2 terminal',flush=True)
+ goal_before=len(f.goals)
  run(2.,lambda:send(reason=C.REASON_LOST,d=0.))
- assert len(f.goals)>=2 and f.complete is not None, 'second PURSUE missing'
+ assert len(f.goals)>goal_before and f.complete is not None, 'second PURSUE missing'
  f.complete.set_result('success')
  run(1.,lambda:send(reason=C.REASON_LOST,d=0.))
  assert any(abs(w)>.01 and abs(v)<.001 for _,v,w in commands[-15:]), ('SEARCH did not pivot',commands[-15:])

@@ -214,10 +214,13 @@ def main(argv=None):
             if link:        # server sighting (once, when a new one came) as the box our camera would have given
                 frame, hold = None, link.hold(t0)
                 o = None if hold else link.take()
-                if a.hybrid_follow and not hold and not o and link.lost and t0 - link.update_t >= a.frame_timeout:
-                    fsm.reset(keep_target=True)
-                    link.mode, link.lost = 'stale', False
-                    hold = 'fms: stale LOST'
+                if (a.hybrid_follow and not hold and not o and link.lost
+                        and fsm.state in ('WAIT', 'FOLLOW')
+                        and t0 - link.update_t >= a.frame_timeout):
+                    # A stale single LOST must not start a new pursuit. An active
+                    # Nav2 goal is not canceled here: link.hold owns the longer
+                    # FM disconnection timeout and cancels it if updates stop.
+                    hold = 'fms: waiting for fresh LOST'
                 elif (a.hybrid_follow and not hold and not o and not link.lost
                       and fsm.state == 'FOLLOW' and t0 - fsm.last_seen_t >= a.frame_timeout):
                     hold = 'fms: waiting for observation'

@@ -193,7 +193,8 @@ class FSM:
                 self.state, self.phase_t, self.nav.status = 'SEARCH', now, 'idle'
                 return 0., 0., f'nav2 {st} ({dist:.2f}m from point) -> search'
             fresh = time.monotonic() - self.nav_cmd[0] < 0.3
-            return 0., 0., reason or f'nav2 {st} -> point {dist:.2f}m' + ('' if fresh else ' (no nav2 cmd)')
+            note = '' if a.team_nav2 or fresh else ' (no nav2 cmd)'
+            return 0., 0., reason or f'nav2 {st} -> point {dist:.2f}m' + note
 
     def search(self, now, pose, seen, ang, reason):
         """SEARCH: turn toward the side it left, up to search_deg (photo: Nav2 spin); blocked -> back the other way."""
