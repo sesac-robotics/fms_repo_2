@@ -4,6 +4,7 @@ import asyncio
 import base64
 import binascii
 import json
+import secrets
 import sqlite3
 
 import cv2
@@ -21,6 +22,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from .backend import BackendError, call_backend
 from . import results as strawberry_results
 from . import monitoring
+from . import archive_cleanup
+from .archive_manifest import TOKEN_HEADER
 from .engine_process import EngineProcess
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -42,6 +45,8 @@ async def lifespan(app: FastAPI):
     await asyncio.to_thread(engine.start)
     app.state.engine = engine
     try:
+        if os.getenv("STRAWBERRY_ARCHIVE_TOKEN"):
+            await asyncio.to_thread(archive_cleanup.resume, runs)
         yield
     finally:
         await asyncio.to_thread(engine.stop)
@@ -164,12 +169,19 @@ class SessionStart(BaseModel):
     input: str = Field(min_length=1)
 
 
+def archive_authorized(request):
+    token = os.getenv("STRAWBERRY_ARCHIVE_TOKEN")
+    return bool(token and secrets.compare_digest(request.headers.get(TOKEN_HEADER, "").encode(), token.encode()))
+
+
 @app.post("/strawberry/session/start")
 async def start_session(payload: SessionStart, request: Request):
     engine = getattr(request.app.state, 'engine', None)
     if not engine: raise HTTPException(503, 'engine unavailable')
     try:
-        return await asyncio.to_thread(engine.send_command, {'action': 'start', **payload.model_dump()})
+        return await asyncio.to_thread(engine.send_command, {
+            'action': 'start', **payload.model_dump(), 'archive_managed': archive_authorized(request),
+        })
     except ValueError as exc: raise HTTPException(409, str(exc)) from exc
     except (OSError, RuntimeError) as exc: raise HTTPException(503, str(exc)) from exc
 
@@ -187,6 +199,23 @@ async def stop_session(request: Request, session_id: str | None = None):
 def strawberry_sessions(task_id: str | None = None) -> dict:
     root = Path(os.getenv("STRAWBERRY_RUNS_DIR", "runs"))
     return {"sessions": strawberry_results.sessions(root, task_id=task_id)}
+
+
+@app.post("/strawberry/sessions/{session_id}/archive-ack")
+def strawberry_archive_ack(session_id: str, archived: dict, request: Request):
+    if not archive_authorized(request):
+        raise HTTPException(403, "Strawberry archive confirmation is not authorized")
+    root = Path(os.environ.get("STRAWBERRY_RUNS_DIR", str(ROOT / "runs")))
+    try:
+        return archive_cleanup.confirm(root, session_id, archived)
+    except FileNotFoundError as exc:
+        if exc.filename is None:  # The session directory itself is absent.
+            raise HTTPException(404, "Session not found") from exc
+        raise HTTPException(409, "AI archive source is incomplete") from exc
+    except (ValueError, KeyError, TypeError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise HTTPException(503, "AI archive cleanup is temporarily unavailable") from exc
 
 
 @app.get("/strawberry/sessions/{session}/results")

@@ -72,7 +72,9 @@ CREATE TABLE IF NOT EXISTS StrawberrySession (
   camera_pending INTEGER NOT NULL DEFAULT 0,
   updated REAL NOT NULL,
   inspection_map TEXT,
-  coverage TEXT
+  coverage TEXT,
+  cleanup_state TEXT,
+  cleanup_detail TEXT
 );
 CREATE INDEX IF NOT EXISTS ix_strawberry_task ON StrawberrySession(task_id, updated);
 CREATE TABLE IF NOT EXISTS StrawberryObject (

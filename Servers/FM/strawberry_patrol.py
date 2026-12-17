@@ -33,6 +33,8 @@ class StrawberryPatrol:
         self.active = None
         self.deadline = 0
         self.retry_at = {}
+        self.cleanup_enabled = bool(getattr(service, "archive_headers", None))
+        self.cleanup_retry_at = {}
 
     def observe(self, visits, eligible=None):
         # Only replace an immutable snapshot here. This runs under the driving lock.
@@ -47,12 +49,17 @@ class StrawberryPatrol:
         self.thread.start()
         self.transfer_thread = threading.Thread(target=self.run_transfer, name="strawberry-transfer", daemon=True)
         self.transfer_thread.start()
+        if self.cleanup_enabled:
+            self.cleanup_thread = threading.Thread(target=self.run_cleanup, name="strawberry-cleanup", daemon=True)
+            self.cleanup_thread.start()
 
     def close(self):
         self.closed.set()
         self.changed.set()
         self.thread.join(8)
         self.transfer_thread.join(4)
+        if self.cleanup_enabled:
+            self.cleanup_thread.join(4)
 
     def run(self):
         # FM marks in-flight tasks interrupted on startup. Reconcile any owned AI session.
@@ -93,7 +100,7 @@ class StrawberryPatrol:
             return
         for visit in eligible:
             if visit not in self.attempted:
-                self.archive.create(uuid.uuid4().hex, *visit, layout=self.layout)
+                self.archive.create(uuid.uuid4().hex, *visit, layout=self.layout, managed=self.cleanup_enabled)
                 self.attempted.add(visit)
                 return
 
@@ -117,6 +124,31 @@ class StrawberryPatrol:
                 else:
                     self.retry_at.pop(sid, None)
                 break
+
+    def run_cleanup(self):
+        while not self.closed.is_set():
+            try:
+                self.cleanup_next()
+            except Exception:
+                LOG.exception("Strawberry archive cleanup error")
+            self.closed.wait(1)
+
+    def cleanup_next(self):
+        for sid in self.archive.cleanup_candidates():
+            if time.monotonic() < self.cleanup_retry_at.get(sid, 0):
+                continue
+            try:
+                manifest = self.archive.confirmable_manifest(sid)
+                receipt = self.service.confirm_archive(manifest)
+                if not isinstance(receipt, dict) or receipt.get("state") != "PURGED" or receipt.get("manifest") != manifest:
+                    raise ValueError("AI returned an unexpected archive confirmation")
+            except (httpx.HTTPError, ValueError, KeyError, OSError, sqlite3.Error) as exc:
+                self.archive.update(sid, cleanup_state="RETRY", cleanup_detail=str(exc))
+                self.cleanup_retry_at[sid] = time.monotonic() + 10
+            else:
+                self.archive.update(sid, cleanup_state="CONFIRMED", cleanup_detail=json.dumps(receipt, ensure_ascii=False))
+                self.cleanup_retry_at.pop(sid, None)
+            break
 
     def remote(self, row):
         return next((item for item in self.service.sessions(str(row["task_id"]))["sessions"]
@@ -160,11 +192,15 @@ class StrawberryPatrol:
                     return
                 if not remote:
                     if visit in self.observed[1]:
-                        response = self.service.start_session({
+                        payload = {
                             "session_id": sid, "task_id": str(row["task_id"]), "robot_id": f'mate{row["robot_id"]}',
                             "location_id": row["location_id"], "input": f'udp://0.0.0.0:{self.service.relay_args[1][1]}',
                             "inspection_map": json.loads(row["inspection_map"]) if row["inspection_map"] else None,
-                        })
+                        }
+                        if self.cleanup_enabled and row["cleanup_state"] == "MANAGED":
+                            response = self.service.start_session(payload, managed=True)
+                        else:
+                            response = self.service.start_session(payload)
                         if response.get("session_id") != sid:
                             raise ValueError("AI returned a different inspection session ID")
                     return

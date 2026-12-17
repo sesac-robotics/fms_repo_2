@@ -168,8 +168,51 @@ def test_archive_verification_rejects_unstored_or_missing_observation(tmp_path, 
             verify(tmp_path, tmp_path / "FM.db", sid)
         db.q("INSERT INTO StrawberryImage VALUES (?,?,?,?,?)", sid, uid, oid, "representative", b"example")
         assert verify(tmp_path, tmp_path / "FM.db", sid)["fm_storage_verified"]
+        from app import archive_cleanup
+        from app.archive_manifest import ai_manifest
+        state = json.loads((run / "session_status.json").read_text())
+        state["archive_managed"] = True
+        (run / "session_status.json").write_text(json.dumps(state))
+        manifest = ai_manifest(run, sid, managed=True)
+        incorrect = dict(manifest, images=2)
+        with pytest.raises(ValueError):
+            archive_cleanup.confirm(tmp_path, sid, incorrect)
+        assert selected.exists()
+        archive.update(sid, cleanup_state="MANAGED")
+        fm_manifest = archive.confirmable_manifest(sid)
+        real_purge = archive_cleanup._purge
+        monkeypatch.setattr(archive_cleanup, "_purge", lambda *_: (_ for _ in ()).throw(OSError("interrupted")))
+        with pytest.raises(OSError, match="interrupted"):
+            archive_cleanup.confirm(tmp_path, sid, fm_manifest)
+        assert selected.exists()
+        monkeypatch.setattr(archive_cleanup, "_purge", real_purge)
+        archive_cleanup.resume(tmp_path)
+        assert list(run.iterdir()) == [run / "archive_receipt.json"]
+        assert archive_cleanup.confirm(tmp_path, sid, fm_manifest)["state"] == "PURGED"
+        assert archive.image(sid, uid, oid) == b"example"
+        from strawberry_patrol import StrawberryPatrol
+        import httpx
+
+        class LostResponse:
+            archive_headers = {"test": "enabled"}
+
+            def __init__(self):
+                self.first = True
+
+            def confirm_archive(self, current):
+                receipt = archive_cleanup.confirm(tmp_path, sid, current)
+                if self.first:
+                    self.first = False
+                    raise httpx.ReadTimeout("confirmation response lost")
+                return receipt
+
+        coordinator = StrawberryPatrol(LostResponse(), archive, None)
+        coordinator.cleanup_next()
+        assert archive.get("run_" + sid)["cleanup_state"] == "RETRY"
+        coordinator.cleanup_retry_at[sid] = 0
+        coordinator.cleanup_next()
+        assert archive.get("run_" + sid)["cleanup_state"] == "CONFIRMED"
         archive.update(sid, completion="partial")
-        with pytest.raises(ValueError, match="fully stored"):
-            verify(tmp_path, tmp_path / "FM.db", sid)
+        assert not archive.cleanup_candidates()
     finally:
         db.c.close()

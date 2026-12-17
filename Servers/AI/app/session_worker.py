@@ -16,6 +16,8 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'app'/'strawberry'))
 sys.path.insert(0,str(ROOT.parents[1]))
+from Servers.AI.app.archive_manifest import RECEIPT
+
 os.environ['YOLO_AUTOINSTALL']='false'
 
 
@@ -92,7 +94,7 @@ def main():
             super().finalize(record,reason)
     def run_session(config,stop):
         sid=config['session_id'];out=runs/('run_'+sid)
-        def session_status(state,**kw):atomic_write(out/'session_status.json',json.dumps({'status':state,'session_id':sid,'task_id':config.get('task_id'),'robot_id':config['robot_id'],'location_id':config.get('location_id'),**kw}).encode())
+        def session_status(state,**kw):atomic_write(out/'session_status.json',json.dumps({'status':state,'session_id':sid,'task_id':config.get('task_id'),'robot_id':config['robot_id'],'location_id':config.get('location_id'),'archive_managed':config.get('archive_managed') is True,**kw}).encode())
         pipeline=disp=cap=receiver=None;error=None;frames=received=0
         received_ids=[];processed_ids=[];arrival_times=[];processing_times=[];metrics={}
         coverage=Counter();previous_location=None
@@ -233,7 +235,9 @@ def main():
                 sid=req.get('session_id')
                 if sid and sid!=active['session']:
                     if isinstance(sid,str) and len(sid)<=64 and all(c in '0123456789abcdefABCDEF-' for c in sid):
-                        try: previous=json.loads((runs/('run_'+sid)/'session_status.json').read_text())
+                        run=runs/('run_'+sid)
+                        if (run/RECEIPT).is_file():return {'session_id':sid,'status':'COMPLETED'}
+                        try: previous=json.loads((run/'session_status.json').read_text())
                         except (OSError,ValueError): previous={}
                         if previous.get('status') in ('COMPLETED','FAILED'):
                             return {'session_id':sid,'status':previous['status']}

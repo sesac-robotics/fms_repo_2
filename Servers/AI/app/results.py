@@ -5,13 +5,15 @@ import json
 import sqlite3
 from pathlib import Path
 
+from .archive_manifest import RECEIPT
+
 
 def _session(root: Path, session: str) -> Path:
     if not session.startswith('run_') or '/' in session or '\\' in session:
         raise ValueError('invalid session')
     root = Path(root).resolve()
     path = (root / session).resolve()
-    if path.parent != root or not path.is_dir():
+    if path.parent != root or not path.is_dir() or (path / RECEIPT).is_file():
         raise FileNotFoundError(session)
     return path
 
@@ -22,7 +24,7 @@ def sessions(root: Path, *, task_id: str | None = None) -> list[dict]:
         return []
     result = []
     for path in sorted(root.glob('run_*'), reverse=True):
-        if not path.is_dir() or path.is_symlink():
+        if not path.is_dir() or path.is_symlink() or (path / RECEIPT).is_file():
             continue
         try:
             status = json.loads((path / 'session_status.json').read_text())
