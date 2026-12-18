@@ -27,7 +27,7 @@ cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─
 
 ## 실행 방법
 
-1. **[노트북] 회귀 시험:** `bash tests/run_tests.sh` (전부 ok여야 함)
+1. **[노트북] 시험:** 사진 모드 시험 코드는 별도 보관한다.
 2. **[노트북 → Pinky] 복사:** 이 폴더, 모델 폴더 `yolo26n_ncnn_model/`(혼자 실행 때), 맵 `mate2_aligned_swapped.yaml/.pgm`을 Pinky에 복사한다. 맵은 저장소에 없다.
 3. **[Pinky] 최초 1회:** `bash setup.sh`
 4. **[Pinky] bringup** (터미널 하나에서만):
@@ -188,7 +188,7 @@ FM 번호와 팀 Nav2 네임스페이스를 함께 지정하면 혼합 추종이
 - `nav2_follow.yaml`의 정지·감속·회전 영역은 모의시험에서 사용한 후보값이다. 실제 바구니 치수, LiDAR 장착·TF, 사각지대와 제동거리에 맞춘 검증이 필요하다. 장애물이 사라지면 관측이 유효한 동안 다시 움직일 수 있다.
 - 오케스트레이터는 추종 시작마다 이 `nav2_follow.yaml`에서 네 가지 Nav2 값을 읽어 적용하고 종료 시 시작 전에 저장한 팀 값으로 복원한다. YAML 오류 시 이전에 정상적으로 읽은 값을 사용하고 오류를 기록한다. 실제 적용값도 확인한다.
 - `farmmate_mission` 빌드 시 동일한 YAML이 패키지 설정으로 설치된다. 추종 코드의 Collision Monitor도 설치된 같은 파일을 사용한다. 저장소 YAML을 변경했다면 로봇에서 해당 패키지를 다시 빌드해야 설치본에 반영된다.
-- 통합 모의시험은 `farmmate_msgs`와 ROS 2 Jazzy 환경에서 `RMW_IMPLEMENTATION=rmw_cyclonedds_cpp ROS_DOMAIN_ID=217 ROS_LOCALHOST_ONLY=1 python3 tests/test_hybrid_ros.py`로 실행한다. 실제 FM·카메라·Nav2 경로와 바퀴는 모의시험 범위에 없다.
+- 과거 통합 모의시험에는 실제 FM·카메라·Nav2 경로와 바퀴가 포함되지 않았다. 시험 코드는 별도 보관한다.
 - 혼합 추종에서는 `--no-turn 1`을 지정해도 FOLLOW·SEARCH 회전을 사용한다. 이전 Nav2 전용 추종 동작은 `--hybrid-follow 0`으로 선택할 수 있다.
 
 ### 영상별 추종 명령 지연 측정
