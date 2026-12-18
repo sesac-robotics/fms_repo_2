@@ -8,6 +8,7 @@
 #   Servers/FM/fms.sh 4 5 fake                     로봇 없이 시험용 로봇과 (개발 폴더에서만, 도메인 77)
 # 집 충전소 기본: 아래 HOME_OF 표, 없으면 로봇 N = CN.  켤 때 집 50 cm 안에 있는 로봇에게 충전소 위치를 알려 줌 (FM_MA_START=0 으로 끔)
 # 바꾸기:  FM_PLANNER=reserve (MAPF 끄기) · MAP_DIR=Shared/Config/다른지도 · AI_URL=http://…:8200 (기본 farmmate-ai.local) · AI_URL= (AI 없이)
+# 재배지 IO는 기본으로 함께 시작한다. FARM_IO_ENABLED=0 으로 끌 수 있다.
 declare -A HOME_OF=([5]=C1)                         # 12-11: mate5 는 C1
 CLEAN=""; trap 'eval "$CLEAN"' EXIT                # 끌 때 정리할 것 (시험용 로봇 · 이름 주소)
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
@@ -65,7 +66,8 @@ mkdir -p "$RUN"
 # 서버들이 읽는 값
 export ROBOTS HOMES FM_MA_START FM_PORT="${FM_PORT:-8100}" WEB_PORT="${WEB_PORT:-8000}" WEB_HOST="${WEB_HOST:-0.0.0.0}" ADMIN_KEY="${ADMIN_KEY:-farm-2026}" \
        WEB_DB="$RUN/web.db" FM_DB="${FM_DB:-$RUN/FM.db}" FM_TASK_FILE="${FM_TASK_FILE:-$RUN/last_task_id}" TRACE="$RUN/trace_$(date +%m%d_%H%M%S).jsonl" VENV PYTHONDONTWRITEBYTECODE=1 \
-       ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}"
+       ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}" \
+       FARM_IO_ENABLED="${FARM_IO_ENABLED:-1}" FARM_ID="${FARM_ID:-1}" AGENT_PORT="${AGENT_PORT:-8888}"
 MAPS=()
 MAP_DIR="${MAP_DIR:-$WS/Servers/FM/map}"                       # 기본 = 관제 지도 (확정 맵 map_farm_1cm · C1 ~ C4 · 선반 1-1 ~ 4-4)
 if [ -n "${MAP_DIR:-}" ]; then
@@ -86,6 +88,41 @@ if [ "$WEB_HOST" = 0.0.0.0 ] && command -v avahi-publish >/dev/null 2>&1; then
   fi
 fi
 
+# Agent는 호스트에서 띄운다. Docker 모드에서도 --net=host로 FM·브리지와 통신한다.
+# 이미 포트를 쓰는 프로세스는 건드리지 않는다. Agent인지 직접 확인해야 한다.
+if [ "$FARM_IO_ENABLED" = 1 ]; then
+  [[ "$AGENT_PORT" =~ ^[0-9]{1,5}$ ]] && ((10#$AGENT_PORT >= 1 && 10#$AGENT_PORT <= 65535)) || { echo "[farm-io] AGENT_PORT는 1~65535여야 합니다" >&2; exit 1; }
+  [[ "$FARM_ID" =~ ^[1-9][0-9]{0,2}$ ]] && ((FARM_ID <= 255)) || { echo "[farm-io] FARM_ID는 1~255여야 합니다" >&2; exit 1; }
+  if ss -uln 2>/dev/null | awk -v p=":$AGENT_PORT" 'NR>1 && $5 ~ (p "$") {found=1} END {exit !found}'; then
+    echo "[farm-io] UDP $AGENT_PORT 사용 중: 기존 Agent를 재사용합니다 (다른 프로세스라면 확인 필요)"
+  else
+    IO_AGENT_WS="${MICRO_ROS_WS:-$HOME/micro_ros_ws}"
+    if [ ! -f "$IO_AGENT_WS/install/local_setup.bash" ] && [ -z "${MICRO_ROS_WS:-}" ] && [ -f "$HOME/dev_ws/micro_ros_ws/install/local_setup.bash" ]; then
+      IO_AGENT_WS="$HOME/dev_ws/micro_ros_ws"
+    fi
+    if [ -f /opt/ros/jazzy/setup.bash ] && [ -f "$IO_AGENT_WS/install/local_setup.bash" ]; then
+      echo "[farm-io] micro-ROS Agent 시작: UDP $AGENT_PORT ($IO_AGENT_WS)"
+      ( source /opt/ros/jazzy/setup.bash; source "$IO_AGENT_WS/install/local_setup.bash"; exec ros2 run micro_ros_agent micro_ros_agent udp4 --port "$AGENT_PORT" ) &
+      IO_AGENT_PID=$!
+      CLEAN+="kill $IO_AGENT_PID 2>/dev/null; "
+    elif command -v docker >/dev/null 2>&1; then
+      IO_AGENT_NAME="farmmate_io_agent_$(id -u)_$$"
+      echo "[farm-io] micro-ROS Agent Docker 시작: UDP $AGENT_PORT"
+      docker run --rm --net=host -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE --name "$IO_AGENT_NAME" "${AGENT_IMAGE:-microros/micro-ros-agent:jazzy}" udp4 --port "$AGENT_PORT" &
+      IO_AGENT_PID=$!
+      CLEAN+="docker stop $IO_AGENT_NAME >/dev/null 2>&1; kill $IO_AGENT_PID 2>/dev/null; "
+    else
+      echo "[farm-io] Agent를 시작할 수 없습니다. MICRO_ROS_WS 또는 Docker를 준비해 주세요. IO 없이 실행: FARM_IO_ENABLED=0 $0 $*" >&2
+      exit 1
+    fi
+    sleep 1
+    if ! kill -0 "$IO_AGENT_PID" 2>/dev/null; then
+      echo "[farm-io] Agent가 시작 직후 종료됐습니다. 위 오류를 확인하세요." >&2
+      exit 1
+    fi
+  fi
+fi
+
 # 실제로 켜는 부분 (바로 켤 때도, Docker 안에서도 같은 것)
 INNER='
   PY="$VENV/bin/python"; B="${BUILD_DIR:-/tmp/farmmate_msgs_ws_$(id -u)}"
@@ -93,6 +130,10 @@ INNER='
   rm -rf "$B"; mkdir -p "$B/src"; cp -r Hardware/Mate/farmmate/src/farmmate_msgs "$B/src"; source /opt/ros/jazzy/setup.bash
   echo "[1/3] farmmate_msgs 빌드 (약 15초)…"; (cd "$B" && colcon build >"$B/build.log" 2>&1) || { tail -5 "$B/build.log"; exit 1; }
   source "$B/install/setup.bash"
+  if [ "$FARM_IO_ENABLED" = 1 ]; then
+    echo "[farm-io] 브리지 시작: farm$FARM_ID, 도메인 $ROS_DOMAIN_ID"
+    python3 -u Hardware/Farm/farmmate_io/host/farmmate_bridge.py --farm-id "$FARM_ID" --enable-fms &
+  fi
   echo "[2/3] 실제 로봇 mate{$ROBOTS} 와 통신 (도메인 $ROS_DOMAIN_ID). 로봇이 보내면 \"MB 처음 받음\" 이 나옵니다"
   (cd Servers/FM && exec $PY -u main.py) & (cd Servers/Web && exec $PY -u server.py) &
   if [ "$WEB_HOST" = 0.0.0.0 ]; then H="$(hostname -I 2>/dev/null | cut -d" " -f1)"; H="${H:-localhost}"; else H=localhost; fi
@@ -110,5 +151,5 @@ echo "(ROS 2 Jazzy 가 없는 PC → Docker 이미지 ${SF_IMAGE:-fms-jazzy} 로
 TTY=(); [ -t 0 ] && TTY=(-it)
 docker run --rm --init "${TTY[@]}" --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE \
   -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_DOCK -e FM_ROLL -e FM_BATTERY_OK -e FM_HOME_ANY -e FM_FOLLOW_YIELD -e FM_RETRY_MAX -e FM_UTURN_BAN -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_DB -e FM_TASK_FILE -e TRACE -e VENV \
-  -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
+  -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e FARM_IO_ENABLED -e FARM_ID -e AGENT_PORT -e ROS_LOG_DIR=/tmp/roslog \
   -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"
