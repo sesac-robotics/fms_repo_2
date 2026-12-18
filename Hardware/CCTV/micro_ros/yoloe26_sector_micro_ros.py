@@ -19,7 +19,7 @@ PORT = "/dev/ttyUSB0"
 BAUD = 115200
 
 PAN_MIN = 10
-PAN_MAX = 140
+PAN_MAX = 150
 TILT_MIN = 60
 TILT_DEFAULT = 130
 TILT_MAX = 165
@@ -131,7 +131,7 @@ try:
 
     pan, tilt = send("c")
 
-    scan_angles = [10, 65, 140]
+    scan_angles = [10, 65, 150]
     scan_index = 0
     scan_since = None
     tilt_down = True
