@@ -8,6 +8,7 @@
   dock_node  : 라이다 칸 도킹 (dock.py --target bay --remote --ns <ns> --corridor 35 --scan-timeout 0.8, 칸 앞 통로 실측 35cm)
   cdock_node : 충전 칸 V 라이다 도킹 (12-14, dock.py --target park --remote --topic cdock --pick-lat 9 --idle-skip,
                토픽 /<ns>/cdock/…, 기록 pdock_runs.csv). charger_stop = 라이다 → V 꼭짓점 정지 거리(cm), 실물 충전 단자에 맞게
+  cdock_aligned_node : 검증된 후진 접근 전용. /<ns>/cdock_aligned/… 에서 제자리 회전·전진·재시도 후퇴를 거부
   move_node  : /<ns>/move_cmd → /<ns>/move_status (설정 config/move_config.yaml)
   (vision:=true) ~/path_follow/path_follow_onboard.py — 카메라(camera_ros format:=RGB888)는 따로 켜야 함
 기록: MISSION_LOG (기본 ~/mission_log)
@@ -59,6 +60,12 @@ def generate_launch_description():
              condition=IfCondition(L('charger_v')),
              arguments=['--target', 'park', '--remote', '--ns', ns, '--topic', 'cdock', '--pick-lat', '9',
                         '--idle-skip', '--start-wait', '2', '--d-stop', L('charger_stop'),
+                        '--lat-bias', L('charger_lat'), '--yaw-bias', L('charger_yaw'),
+                        '--scan-timeout', L('scan_timeout')]),
+        Node(package='farmmate_mission', executable='dock_node', name='mission_cdock_aligned', output='screen', additional_env=ONE_BLAS,
+             condition=IfCondition(L('charger_v')),
+             arguments=['--target', 'park', '--remote', '--ns', ns, '--topic', 'cdock_aligned', '--pick-lat', '9',
+                        '--idle-skip', '--aligned-only', '--start-wait', '2', '--d-stop', L('charger_stop'),
                         '--lat-bias', L('charger_lat'), '--yaw-bias', L('charger_yaw'),
                         '--scan-timeout', L('scan_timeout')]),
         Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen', additional_env=ONE_BLAS,

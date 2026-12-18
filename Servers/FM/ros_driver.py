@@ -12,6 +12,7 @@ import rclpy
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import PoseStamped, PoseWithCovarianceStamped
 from nav2_msgs.action import FollowPath, NavigateThroughPoses
+from nav2_msgs.msg import SpeedLimit
 from nav_msgs.msg import Path as NavPath
 import os
 
@@ -23,6 +24,7 @@ FM_LINK = os.environ.get("FM_LINK", "cmd")   # cmd (기본) = 노드 순서만 m
 #   도킹 OUT = 칸 앞 길 노드까지 Nav2 로 · 도킹 IN = 접근 노드까지만 Nav2 로 (칸 안에는 안 들어감) → 도킹 성공으로 처리. 미션 노드가 합쳐지면 지움
 FM_DOCK = os.environ.get("FM_DOCK", "")
 from rclpy.action import ActionClient
+from rclpy.duration import Duration
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
@@ -132,6 +134,7 @@ class RosDriver(Node):
         self.g, self.m, self.q = g, None, queue.Queue()
         self.home_yaw = home_yaw or {}      # 충전소마다 바라보는 방향 (그래프 파일의 home_yaw). 없으면 남쪽 (테스트베드)
         self.bots = {i: Bot(i, n) for i, n in robots.items()}
+        self._strawberry_limit_refresh: dict[int, float] = {}
         for b in self.bots.values():
             ns = f"/mate{b.id}"
             self.create_subscription(BatteryStatus, f"{ns}/battery_status", lambda m, b=b: self._on_battery(b, m), BEST)
@@ -146,6 +149,7 @@ class RosDriver(Node):
             b.ma = self.create_publisher(PoseWithCovarianceStamped, f"{ns}/initialpose", RELIABLE)
             b.mx = self.create_client(SetBool, f"{ns}/emergency_stop")
             b.strawberry_camera = self.create_client(SetBool, f"{ns}/strawberry_udp_sender/enable")
+            b.speed_limit = self.create_publisher(SpeedLimit, f"{ns}/speed_limit", RELIABLE)
             b.mc = self.create_publisher(MoveCommand, f"{ns}/move_cmd", RELIABLE)
             if b.A:
                 self.get_logger().info(f"mate{b.id}: 로봇 지도가 달라 좌표를 바꿔 주고받음 (robot_tf.json {(TF.get(str(b.id)) or TF['all']).get('map', '')})")
@@ -238,7 +242,27 @@ class RosDriver(Node):
         if not response.success:
             raise RuntimeError(response.message)
 
+    def update_strawberry_speed_limits(self, robot_ids: set[int], percent: int):
+        """Refresh limits in the farm and clear them on exit, even after reconnecting."""
+        now = time.monotonic()
+        refresh = self._strawberry_limit_refresh
+        # If Nav2 was absent at exit, keep the reset pending until it is reachable.
+        for rid in refresh.keys() - robot_ids:
+            publisher = self.bots[rid].speed_limit
+            if publisher.get_subscription_count():
+                publisher.publish(SpeedLimit(speed_limit=0.0, percentage=True))
+                del refresh[rid]
+        for rid in robot_ids:
+            publisher = self.bots[rid].speed_limit
+            if now >= refresh.get(rid, 0.0) and publisher.get_subscription_count():
+                publisher.publish(SpeedLimit(speed_limit=float(percent), percentage=True))
+                refresh[rid] = now + 1.0
+
     def stop(self):
+        for rid in self._strawberry_limit_refresh:
+            publisher = self.bots[rid].speed_limit
+            publisher.publish(SpeedLimit(speed_limit=0.0, percentage=True))
+            publisher.wait_for_all_acked(Duration(seconds=0.2))
         self._ex.shutdown()
         self._th.join(3)
         self.destroy_node()

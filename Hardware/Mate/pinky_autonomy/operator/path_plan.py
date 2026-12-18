@@ -12,7 +12,8 @@ import math
 
 import numpy as np
 
-# 로봇 Nav2 footprint (base_footprint 기준, 앞 +x, 바구니 꼬리 17 cm) + footprint_padding 0.005 — nav2_basket.yaml 과 같게
+# 경로 검사용 기존 차체 (base_footprint 기준). Nav2·라이다 감시 차체와 값이 다르다.
+# 충전소 출차는 설정의 라이다 감시 차체로도 검사하며, 실측 없이 이 값을 축소하지 않는다.
 FOOT = [(0.040, 0.056), (0.040, -0.056), (-0.075, -0.056), (-0.170, -0.040), (-0.170, 0.040), (-0.075, 0.056)]
 PAD = 0.005
 RADII = tuple(round(0.04 + 0.02 * k, 2) for k in range(14))     # 4 ~ 30 cm
@@ -99,6 +100,28 @@ class MapFit:
 
     def fits_path(self, poses):
         return all(self.fits(x, y, a) for x, y, a in poses)
+
+    def with_keepouts(self, polygons):
+        """Copy the planning map and reserve polygons without changing the map file."""
+        import copy
+        guarded = copy.copy(self)
+        guarded.wall = self.wall.copy()
+        guarded._dt = None
+        for polygon in polygons:
+            xs, ys = zip(*polygon)
+            ii, jj = self._ij(np.asarray(xs), np.asarray(ys))
+            for j in range(max(0, int(jj.min())), min(self.h - 1, int(jj.max())) + 1):
+                for i in range(max(0, int(ii.min())), min(self.w - 1, int(ii.max())) + 1):
+                    x = self.ox + (i + 0.5) * self.res
+                    y = self.oy + (self.h - j - 0.5) * self.res
+                    if _inside(x, y, polygon):
+                        guarded.wall[j, i] = True
+            for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+                for x, y in _line(a, b, self.res / 2):
+                    i, j = self._ij(x, y)
+                    if 0 <= i < self.w and 0 <= j < self.h:
+                        guarded.wall[j, i] = True
+        return guarded
 
     @property
     def dt(self):
@@ -452,7 +475,167 @@ def plan_back(poses, node_ix, fit, stop_short=0.10):
     return None
 
 
-# ---------- 충전 칸 앞(CA)에서 그래프로: 제자리 회전이 안 될 때 후진 호 (041 charger_out, 12-16 mate2 · mate4 실주행) ----------
+def _forward_join(pose, remaining, fits, checked, via_radius, margin):
+    """Two forward arcs join near the first node, tangent to the next leg.
+
+    Solve both signed radii from the displacement and heading constraints.
+    A small, bounded lattice keeps this suitable for the vehicle CPU. The
+    first node may be rounded only inside via_radius; it is never skipped.
+    """
+    if len(remaining) < 2 or via_radius <= 0:
+        return None
+    first, following = np.asarray(remaining[0]), np.asarray(remaining[1])
+    outgoing = following - first
+    distance = float(np.linalg.norm(outgoing))
+    if distance < 1e-6:
+        return None
+    outgoing /= distance
+    normal = np.array([-outgoing[1], outgoing[0]])
+    x, y, yaw = pose
+    c, s = math.cos(yaw), math.sin(yaw)
+    rotation = np.array([[c, -s], [s, c]])
+
+    def arc(start, radius, turn):
+        steps = max(2, math.ceil(abs(radius * turn) / 0.005),
+                    math.ceil(abs(turn) / math.radians(2)))
+        cs, sn = math.cos(start[2]), math.sin(start[2])
+        return [(start[0] + cs * radius * math.sin(a) - sn * radius * (1 - math.cos(a)),
+                 start[1] + sn * radius * math.sin(a) + cs * radius * (1 - math.cos(a)),
+                 wrap(start[2] + a)) for a in np.linspace(0, turn, steps + 1)]
+
+    best, best_score = None, None
+    for advance in (0.0, 0.04, 0.08):
+        for lateral in (-0.09, -0.08, -0.04, 0.0, 0.04, 0.08, 0.09):
+            if math.hypot(advance, lateral) > via_radius + 1e-9 or advance >= distance:
+                continue
+            end = first + outgoing * advance + normal * lateral
+            heading = math.atan2(following[1] - end[1], following[0] - end[0])
+            total = wrap(heading - yaw)
+            if not math.radians(10) <= abs(total) <= math.radians(135):
+                continue
+            tail, _, _ = plan([tuple(end)] + list(remaining[1:]), fits[0])
+            if len(tail) < 2 or abs(wrap(tail[0][2] - heading)) > math.radians(3):
+                continue
+            delta = rotation.T @ (end - (x, y))
+            for degrees in range(7, 88, 6):
+                a = math.copysign(math.radians(degrees), total)
+                b = total - a
+                if a * b <= 0:
+                    continue
+                col1 = (math.sin(a), 1 - math.cos(a))
+                col2 = (math.cos(a) * math.sin(b) - math.sin(a) * (1 - math.cos(b)),
+                        math.sin(a) * math.sin(b) + math.cos(a) * (1 - math.cos(b)))
+                matrix = np.column_stack((col1, col2))
+                if abs(float(np.linalg.det(matrix))) < 1e-9:
+                    continue
+                r1, r2 = np.linalg.solve(matrix, delta)
+                if any(r * total <= 0 or not 0.04 <= abs(r) <= 2.0 for r in (r1, r2)):
+                    continue
+                path = arc(pose, r1, a)
+                path.extend(arc(path[-1], r2, b)[1:])
+                path.extend(tail[1:])
+                if not all(f.fits_path(path[::4]) for f in fits):
+                    continue
+                candidate = checked(path)
+                if candidate is None:
+                    continue
+                clearance = min(f.clearance(candidate) for f in fits)
+                if clearance < margin:
+                    continue
+                score = clearance, -length(candidate)
+                if best_score is None or score > best_score:
+                    best, best_score = candidate, score
+    return best
+
+
+def plan_forward_exit(pose, remaining, fit, *, extra_fit=None, via_radius=0.09, margin=0.01,
+                      heading_tolerance=3.0):
+    """Join an exit to its remaining graph nodes while driving forward.
+
+    Preserve the measured start heading. Every interpolated body pose must fit
+    the map. A tangent arc may join the first node only when its final heading
+    also joins the rest of the path. Return (poses, note), or None if an exit
+    cannot be checked. The caller must stop rather than fall back to reversing.
+    """
+    if fit is None or pose is None or not remaining:
+        return None
+    x, y, yaw = pose
+    forward = math.cos(yaw), math.sin(yaw)
+    fits = (fit,) if extra_fit is None else (fit, extra_fit)
+
+    def checked(poses):
+        if len(poses) < 2 or abs(wrap(poses[0][2] - yaw)) > math.radians(heading_tolerance):
+            return None
+        poses = [(x, y, yaw)] + list(poses[1:])
+        for a, b in zip(poses, poses[1:]):
+            distance = math.dist(a[:2], b[:2])
+            if distance < 1e-9:
+                if abs(wrap(b[2] - a[2])) > 1e-6:
+                    return None                 # 방향만 바꾸는 숨은 제자리 회전도 금지
+                continue
+            direction = math.atan2(b[1] - a[1], b[0] - a[0])
+            if any(abs(wrap(direction - heading)) >= math.pi / 2
+                   for heading in (a[2], b[2])):
+                return None                     # 모든 구간의 이동 방향이 차량 앞 방향과 이어져야 함
+        dense = [poses[0]]
+        for a, b in zip(poses, poses[1:]):
+            turn = wrap(b[2] - a[2])
+            steps = max(1, math.ceil(math.dist(a[:2], b[:2]) / 0.005),
+                        math.ceil(abs(turn) / math.radians(2)))
+            for k in range(1, steps + 1):
+                fraction = k / steps
+                dense.append((a[0] + fraction * (b[0] - a[0]),
+                              a[1] + fraction * (b[1] - a[1]),
+                              wrap(a[2] + fraction * turn)))
+        first_goal = remaining[0]
+        join = min(range(len(dense)), key=lambda k: math.dist(dense[k][:2], first_goal))
+        if any((px - x) * forward[0] + (py - y) * forward[1] < -1e-6
+               for px, py, _ in dense[:join + 1]):
+            return None
+        if not all(f.fits_path(dense) for f in fits):
+            return None
+        return dense if min(f.clearance(dense) for f in fits) >= margin else None
+
+    poses, _, _ = plan([(x, y)] + list(remaining), fit)
+    candidate = checked(poses)
+    if candidate:
+        return candidate, '전진 출차'
+
+    joined = _forward_join(pose, remaining, fits, checked, via_radius, margin)
+    if joined is not None:
+        return joined, '전진 두 원호 출차 (충전소 접근 공간 보호)'
+
+    gx, gy = remaining[0]
+    dx, dy = gx - x, gy - y
+    along = forward[0] * dx + forward[1] * dy
+    across = -forward[1] * dx + forward[0] * dy
+    if along <= 1e-6:
+        return None
+    if abs(across) < 1e-6:
+        arc = [(px, py, yaw) for px, py in _line((x, y), (gx, gy), 0.005)]
+    else:
+        angle = 2 * math.atan2(across, along)
+        if abs(angle) > math.radians(120):
+            return None
+        radius = (along * along + across * across) / (2 * across)
+        steps = max(2, math.ceil(abs(radius * angle) / 0.005))
+        arc = []
+        for k in range(steps + 1):
+            turn = angle * k / steps
+            u, v = radius * math.sin(turn), radius * (1 - math.cos(turn))
+            arc.append((x + forward[0] * u - forward[1] * v,
+                        y + forward[1] * u + forward[0] * v,
+                        wrap(yaw + turn)))
+    if len(remaining) > 1:
+        tail, _, _ = plan(list(remaining), fit)
+        if len(tail) < 2 or abs(wrap(tail[0][2] - arc[-1][2])) > math.radians(5):
+            return None
+        arc.extend(tail[1:])
+    candidate = checked(arc)
+    return (candidate, '접선 원호 전진 출차') if candidate else None
+
+
+# ---------- Legacy reverse exit planner ----------
 
 def _rev_arc(fit, x, y, h, goal, r, sgn, step=0.01, max_len=1.5):
     """(x, y, h) 에서 반지름 r 로 후진하며 돌다가 꼬리가 goal 을 향하면 곧게 goal 까지. [(x, y, 바라보는 방향)] 또는 None"""

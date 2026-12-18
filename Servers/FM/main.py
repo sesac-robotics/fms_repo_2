@@ -47,6 +47,13 @@ def inspection_layout(data, bots):
 
 
 def main():
+    try:
+        strawberry_speed_percent = int(os.environ.get("STRAWBERRY_SPEED_PERCENT", "0"))
+        if not 0 <= strawberry_speed_percent <= 100:
+            raise ValueError
+    except ValueError:
+        raise SystemExit("STRAWBERRY_SPEED_PERCENT는 0~100 사이의 정수여야 합니다 (0은 사용 안 함)") from None
+
     g, data = load_testbed()
     if os.environ.get("MAP_DIR"):
         import footprint
@@ -110,21 +117,26 @@ def main():
             try:
                 with m.lock:
                     m.tick()
-                    if patrol:
+                    if patrol or strawberry_speed_percent:
                         inside = [r for r in m.robots.values() if r.task and r.task.type == "patrol"
                                   and r.task.status == "IN_PROGRESS"
                                   and g.area.get(r.node) == "farm"]
-                        patrol.observe(((r.task.id, r.id, "farm") for r in inside),
-                                       ((r.task.id, r.id, "farm") for r in inside if m._online(r) and not r.stuck))
+                        if strawberry_speed_percent:
+                            driver.update_strawberry_speed_limits({r.id for r in inside}, strawberry_speed_percent)
+                        if patrol:
+                            patrol.observe(((r.task.id, r.id, "farm") for r in inside),
+                                           ((r.task.id, r.id, "farm") for r in inside if m._online(r) and not r.stuck))
             except Exception:
                 traceback.print_exc()                    # 한 번 잘못돼도 서버는 계속
             time.sleep(max(0.0, DT - (time.monotonic() - t)))
 
-    threading.Thread(target=loop, daemon=True).start()
+    loop_thread = threading.Thread(target=loop, daemon=True)
+    loop_thread.start()
     try:
         uvicorn.run(make_app(m, data, cams, ai, strawberry=strawberry, strawberry_archive=archive), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
     finally:
         loop_stop.set()
+        loop_thread.join()
         if patrol:
             patrol.close()
         driver.stop()

@@ -77,6 +77,9 @@ var UI = (function () {
     var d = FARM.drawing, g = sv("g", { class: "floor" });
     g.appendChild(sv("rect", { x: 0, y: 0, width: d.size[0], height: d.size[1], class: "outer" }));
     if (d.image) g.appendChild(sv("image", { href: d.image, x: 0, y: 0, width: d.size[0], height: d.size[1], preserveAspectRatio: "none", class: "scan" }));   // 로봇이 딴 지도 그림
+    (d.chargerStations || []).forEach(function (points) {
+      g.appendChild(sv("polyline", { points: points.map(function (p) { return p.join(","); }).join(" "), class: "charger-station" }));
+    });
     d.zones.forEach(function (z) { g.appendChild(sv("rect", { x: z.x, y: z.y, width: z.w, height: z.h, class: "zone" })); });
     d.beds.forEach(function (b) { g.appendChild(sv("rect", { x: b[0], y: b[1], width: b[2], height: b[3], rx: 12, class: "bed" })); });
     d.racks.forEach(function (b) { g.appendChild(sv("rect", { x: b[0], y: b[1], width: b[2], height: b[3], class: "rack" })); });

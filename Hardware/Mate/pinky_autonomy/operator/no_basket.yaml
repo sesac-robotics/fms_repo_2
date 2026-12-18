@@ -4,5 +4,6 @@
 # --- 아래부터 덮어쓰는 값 ---
 body: [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]   # 바구니 없는 몸 (라이다 감시 · 경로 지도 검사 · 비켜 가기 뒤끝 모두)
 path_rev_exit: false     # nav2_no_basket 에 FollowPathReverse 없음 → 충전 칸 앞에서 후진 호 안 씀 (몸이 작아 제자리 회전)
+charger_approach_controller: ''  # 후진 제어기 없는 설정에서는 path/lidar 충전소 복귀를 시작 전에 거부
 # obstacle_avoid: 12-17 mate1 카메라 달림 → 공용 값(true) 그대로. 카메라 없는 로봇은 false 로 (막히면 서서 기다렸다가 FAILED)
 # 비전: REAR=5 CAM=url ~/fms_repo_2/pinky_autonomy/operator/run_025_orch.sh mate1   (camera_ros 면 CAM 빼기)

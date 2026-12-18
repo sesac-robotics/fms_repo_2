@@ -36,6 +36,19 @@ def wrap(a):
     return (a + math.pi) % (2 * math.pi) - math.pi
 
 
+def aligned_only_guard(state, linear=0.0, angular=0.0):
+    """Already-aligned charger handoff permits rear approach/final motion only."""
+    if state not in ('APPROACH', 'FINAL'):
+        return f'정렬된 도킹 인계에서 {state} 동작을 허용하지 않음'
+    if not math.isfinite(linear) or not math.isfinite(angular):
+        return '도킹 속도 명령이 유효하지 않음'
+    if linear > 1e-6:
+        return '정렬된 도킹 인계에서 전진 재시도하지 않음'
+    if abs(linear) <= 1e-6 and abs(angular) > 1e-6:
+        return '정렬된 도킹 인계에서 제자리 회전하지 않음'
+    return None
+
+
 def steer(dist, lat, yaw, c: CtrlParams):
     """축 위 look 앞 지점을 향하도록 하는 방향 오차(rad)"""
     return wrap(yaw + math.atan2(lat, c.look))

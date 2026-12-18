@@ -49,6 +49,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `STRAWBERRY_AI_URL` | 미설정 | 딸기 AI HTTP 주소. 설정 시 순찰 연동, 세션 API 프록시와 딸기 UDP 릴레이 활성화 |
 | `STRAWBERRY_RELAY_BIND`, `STRAWBERRY_RELAY_PORT` | `0.0.0.0`, `5100` | 딸기 릴레이 수신 주소와 UDP 포트 |
 | `STRAWBERRY_AI_HOST`, `STRAWBERRY_AI_PORT` | AI URL의 호스트, `5101` | 딸기 AI 영상 수신 주소와 UDP 포트 |
+| `STRAWBERRY_SPEED_PERCENT` | `0` | 재배지에서 순찰 중인 차량의 Nav2 속도를 기본값의 1~100%로 제한. `0`은 사용 안 함 |
 | `FM_STRAWBERRY_MAP` | 그래프의 옆 파일 `strawberry_inspection.json` | 랙·면 및 방향성 검사 구간 설정. Docker에서는 컨테이너에서 읽을 수 있는 경로 사용 |
 
 ### 딸기 검사 순찰
@@ -62,6 +63,8 @@ STRAWBERRY_AI_HOST=farmmate-ai.local \
 ```
 
 FM은 `ALL` 순찰이 그래프의 `farm` 구역에 진입할 때 세션을 자동 생성한다. 현재 경계는 진입 `O1 → F2E`, 이탈 `F2E → O1`이다. 차량에서 `/mate3/strawberry_udp_sender/enable`을 제공하도록 [차량 송신기를 실행한다](../AI/docs/DEPLOYMENT.md). 운영자는 관리자 GUI에서 순찰을 요청하고 모니터링과 순찰 이력을 확인한다.
+
+예를 들어 `STRAWBERRY_SPEED_PERCENT=80`을 FM 실행 환경에 추가하면 순찰 차량은 `farm` 진입부터 기본 Nav2 속도의 80%로 주행한다. AI와 카메라가 준비되는 동안에도 제한이 적용되고, 구역 이탈이나 순찰 종료·취소 시 기본 속도로 돌아간다.
 
 FM은 진입·이탈과 임무 상태를 기존 관제 루프에서 읽고, HTTP·ROS 제어와 결과 수집은 별도 스레드에서 처리한다. 미배정 임무를 취소하면 검사 세션이 없다. 검사 중 관리자 복귀나 임무 종료는 진행 중인 검사도 종료한다. 최종 결과와 이미지가 저장되면 FM DB로 보고서를 조회할 수 있다. API 순서 및 저장 상태는 [딸기 AI 연동 가이드](../AI/docs/INTEGRATION_GUIDE.md)에 있다.
 

@@ -72,6 +72,7 @@ DEFAULT_CFG = dict(
     charger_v_start=0.48,         # lidar: V 도킹 시작 거리 (라이다 → V 꼭짓점, m). 12-07 실물 park 3/3 이 42 ~ 56cm 출발
     charger_v_dstop=0.202,        # lidar: 도킹 노드 --d-stop(launch charger_stop) 과 같게 (m). V 시작 자리 계산에만 씀
     charger_dock_timeout=60.0,
+    charger_approach_controller='FollowPathReverse',  # path/lidar 복귀: 도킹 방향으로 후진 접근. 미지원 설정은 빈 문자열로 정지
     charger_fwd_max_lat=0.08,     # 줄 따라 앞으로 시작 때 허용 옆 거리 (m). 앞으로 빼서 돌면 옆으로 몇 cm 밀림 → 앞으로 가며 바로잡음
     charger_turn_default=10.0,    # CA2~CA4 는 오른쪽 벽까지 10cm → ±10° 까지만 회전 여유 1cm 넘음 (지도 계산)
     charger_out_max=0.30,         # DOCK_OUT 충전 칸 → 접근 노드 최대 거리 (C4 → CA4 18.6cm)
@@ -85,7 +86,7 @@ DEFAULT_CFG = dict(
     path_controller='FollowPathGraph',  # path: Nav2 controller_server 의 앞으로 전용 RPP (nav2_basket.yaml, allow_reversing false)
     path_footprint=None,          # path: 몸 꼭짓점 [[x, y], …] base 기준 (지도 검사 · 제자리 회전 가능 판단). 없으면 바구니형
                                   #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
-    path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
+    path_rev_exit=False,          # 이전 설정 파일 호환용. 충전소 출차는 전진 경로만 사용하며 후진 우회하지 않음
     path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
     path_back_out=True,           # path: 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽(120° 넘게)이고 돌 자리가 없으면 줄을 따라 후진해
                                   #   돌 수 있는 첫 노드까지 → 거기서 돌아 앞으로 (12-16 mate4 F1W → F1E, 2.5초마다 FAILED 반복)
@@ -306,16 +307,24 @@ def _nav(name, x, y, yaw_rad, cfg, clear):
 
 
 def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
-    """FM 노드까지 가는 구간: drive_mode path 면 path, 아니면 nav. prev = 출발 노드 (충전 칸 · CA 면 후진 호 허용)"""
+    """FM 노드까지 가는 구간. 충전 칸·CA 출발은 전진 경로만 허용한다."""
     if cfg.get('drive_mode') != 'path':
         return _nav(name, x, y, yaw_rad, cfg, clear)
+    charger_exit = prev is not None and prev in _charger_nodes(cfg)
+    exit_foot = None
+    if charger_exit:
+        from path_plan import body_corners
+        exit_foot = [list(point) for point in body_corners(cfg['footprint'])]
     d = dict(type='path', name=name, x=round(x, 4), y=round(y, 4), timeout=cfg['nav_timeout'], clear_costmaps=clear,
              map=cfg.get('map_path'), arc_fit=bool(cfg['path_arc_fit']), turn_deg=float(cfg['path_turn_deg']),
              turn_w=float(cfg['path_turn_w']), end_tol=float(cfg['path_end_tol']),
              turn_check=bool(cfg['path_turn_check']), track_giveup=float(cfg['path_track_giveup']),
              controller=str(cfg['path_controller']),
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
-             rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
+             rev_exit=False,
+             charger_exit=charger_exit, exit_foot=exit_foot,
+             exit_keepouts=_charger_keepouts(cfg, prev) if charger_exit else [],
+             exit_margin=max(0.0, float(cfg['charger_room_margin'])),
              turn_guard=bool(cfg['path_turn_guard']),
              back_out=bool(cfg['path_back_out']), reroute=bool(cfg['path_reroute']),
              graph_nodes=cfg.get('graph_nodes') or None,
@@ -336,6 +345,32 @@ def _charger_nodes(cfg):
     return out
 
 
+def _charger_keepouts(cfg, origin):
+    """Reserve other charger bays, including their approach, even when empty.
+
+    Extrude the configured monitoring body between the graph approach and
+    charger centre. This does not depend on another robot reporting its pose.
+    """
+    from path_plan import body_corners, PAD
+    body = body_corners(cfg['footprint'])
+    polygons = []
+    for name, charger in cfg.get('chargers', {}).items():
+        if origin in (name, charger['approach']):
+            continue
+        slot = cfg['graph_slots'][name]
+        ax, ay, yaw = charger['ax'], charger['ay'], charger['out']
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = float(slot['x']) - ax, float(slot['y']) - ay
+        along, across = c * dx + s * dy, -s * dx + c * dy
+        lo = min(0.0, along) + min(q[0] for q in body) - PAD
+        hi = max(0.0, along) + max(q[0] for q in body) + PAD
+        left = min(0.0, across) + min(q[1] for q in body) - PAD
+        right = max(0.0, across) + max(q[1] for q in body) + PAD
+        polygons.append([(ax + c * u - s * v, ay + s * u + c * v)
+                         for u, v in ((lo, left), (hi, left), (hi, right), (lo, right))])
+    return polygons
+
+
 def merge_path(raw, marks):
     """이어진 path 구간 중 앞 것(PASSED 노드)을 다음 path 의 via 로 합침 → 한 FollowPath 경로로 모퉁이를 서지 않고 돎"""
     out, om = [], []
@@ -346,6 +381,8 @@ def merge_path(raw, marks):
                 and pm is not None and pm[0] == PASSED):
             via = list(prev.get('via') or []) + [dict(name=pm[1], x=prev['x'], y=prev['y'])]
             spec = dict(spec, via=via, clear_costmaps=bool(prev['clear_costmaps']), rev_exit=bool(prev.get('rev_exit')),
+                        charger_exit=bool(prev.get('charger_exit')), exit_foot=prev.get('exit_foot'),
+                        exit_keepouts=prev.get('exit_keepouts'), exit_margin=prev.get('exit_margin', 0.01),
                         timeout=float(prev['timeout']) + float(spec['timeout']))
             out[-1], om[-1] = spec, mark
             continue
@@ -521,6 +558,21 @@ def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
             approach = approach[:-1]
         else:
             ca_xy = (charger['ax'], charger['ay'])
+        if cfg.get('drive_mode') == 'path' and cfg['charger_mode'] == 'lidar':
+            if not cfg['charger_approach_controller']:
+                raise ValueError('충전소 후진 접근 제어기가 없음 — 검증되지 않은 회전·전진 도킹으로 대체하지 않음')
+            from path_plan import body_corners
+            spec = _drive(ca, ca_xy[0], ca_xy[1], out, cfg, clear=True)
+            spec.update(charger_approach=True, dock_yaw=math.degrees(out),
+                        dock_max_lat=float(cfg['charger_max_lat']), dock_max_yaw=float(cfg['charger_max_yaw']),
+                        rev_controller=str(cfg['charger_approach_controller']),
+                        exit_foot=[list(point) for point in body_corners(cfg['footprint'])],
+                        exit_keepouts=_charger_keepouts(cfg, slot),
+                        via=[dict(name=node, x=cmd.x[i], y=cmd.y[i]) for i, node in enumerate(approach)])
+            add([spec], (PASSED, ca, ''))
+            add([dict(type='dock', name=f'{slot} V 도킹', topic='cdock_aligned', aligned_only=True,
+                      timeout=float(cfg['charger_dock_timeout']))], (DONE, cmd.nodes[-1], ''))
+            return raw, marks
         prev, kind = last_node, None
         for i, node in enumerate(approach):
             kind = go(i, prev, kind, (PASSED, node, ''))
@@ -642,6 +694,7 @@ class MoveRunner:
 
     def __init__(self, cfg, bays, robot_id=0):
         self.cfg, self.bays, self.robot_id = cfg, bays, int(robot_id)
+        self.charger_departure = None
         self.cmd = None
         self.mission = None
         self.marks = []
@@ -659,6 +712,51 @@ class MoveRunner:
 
     def busy(self):
         return self.mission is not None
+
+    def _guard_charger_departure(self, io, cmd, raw):
+        """Keep departure protection across commands until the body can turn clear."""
+        if cmd.type in (DOCK_IN, DOCK_OUT):
+            self.charger_departure = None
+            if cmd.type == DOCK_IN and raw and raw[0].get('charger_approach'):
+                self.charger_departure = {key: raw[0][key] for key in
+                                          ('exit_foot', 'exit_keepouts', 'exit_margin')}
+                self.charger_departure['charger_exit'] = True
+            # An interrupted arrival must keep the same bay protection for a new MOVE.
+            return
+        if cmd.type != MOVE or not raw or raw[0].get('type') != 'path':
+            return
+        keys = ('charger_exit', 'exit_foot', 'exit_keepouts', 'exit_margin')
+        if raw[0].get('charger_exit'):
+            self.charger_departure = {key: raw[0][key] for key in keys}
+            return
+        if self.charger_departure is None:
+            return
+        from path_plan import PAD, _inside
+        pose = io.pose()
+        radius = max(math.hypot(*point) for point in self.charger_departure['exit_foot']) + PAD
+        clear = pose is not None
+        for polygon in _charger_keepouts(self.cfg, None):
+            if not clear:
+                break
+            if _inside(pose[0], pose[1], polygon):
+                clear = False
+                break
+            for a, b in zip(polygon, polygon[1:] + polygon[:1]):
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                t = max(0.0, min(1.0, ((pose[0] - a[0]) * dx + (pose[1] - a[1]) * dy)
+                                 / max(dx * dx + dy * dy, 1e-12)))
+                if math.hypot(pose[0] - a[0] - t * dx, pose[1] - a[1] - t * dy) <= radius:
+                    clear = False
+                    break
+        if clear:
+            self.charger_departure = None
+            io.log('충전소 접근 공간에서 차체 회전 범위가 벗어남 → 일반 경로 주행')
+        else:
+            raw[0].update(self.charger_departure, rev_exit=False)
+            # N1 이후의 작은 방향 오차는 전진하며 이어 붙이되, 보호 영역과 실제
+            # 시작 방향으로 차체를 검사한다. 큰 방향 변경·제자리 회전은 계속 금지.
+            raw[0]['exit_heading_tolerance'] = min(30.0, float(self.cfg['path_turn_deg']))
+            io.log('명령 변경 후에도 충전소 전진 출차 보호 유지')
 
     def _continue_move(self, cmd):
         """12-17 (won5 050 D, move_continue): 앞 MOVE 로 u → v 를 path 로 가는 중 (u = 마지막 PASSED, v = 앞 MOVE 끝)
@@ -706,6 +804,7 @@ class MoveRunner:
                     flip = (b[0] + 180.0 + 180.0) % 360.0 - 180.0
                     io.log(f'move_cmd {cmd.describe()}: 지난번 {b[0]:+.0f}° 방향은 옆 칸 로봇 때문에 못 돎 → 반대 {flip:+.0f}° 로 칸 앞에 섬')
             raw, marks = plan(cmd, self.cfg, self.bays, self.last_node, self.came_from.get(cmd.slot_id), flip)
+            self._guard_charger_departure(io, cmd, raw)
             segs = core.build_segments(raw, self.bays) if raw else []
         except ValueError as e:
             err, raw, segs, marks = e, [], [], []
@@ -715,12 +814,14 @@ class MoveRunner:
         # path (FollowPath) 는 같은 액션이라 새 경로가 앞 경로를 이어받음 (지금 자리에서 다시 만듦)
         keep_nav = (cmd.type == MOVE and err is None and segs and segs[0].kind in ('nav', 'path')
                     and cur is not None and cur.kind == segs[0].kind and cur.phase == 'driving'
+                    and not segs[0].p.get('charger_exit')  # 출차는 기존 액션을 멈춘 뒤 현재 방향에서 다시 검사
                     and bool(segs[0].p.get('through')) == bool(cur.p.get('through'))
                     and not getattr(cur, 'rev', None))        # 후진(후진 호 · 줄 따라 후진) 중이면 이어받지 않음: 서서 새로 계획
                                                               #   (12-16 mate4: 후진 중 받은 MOVE 를 앞으로 이어 보내 경로를 놓침)
         # (12-16 20:25 F1) 비켜 가는 중(025 가 몰고 있음)에 새 MOVE (관제가 지나간 노드 다음을 보냄) → 끊지 않고 새 구간이 이어받음
         adopt = (cmd.type == MOVE and err is None and segs and segs[0].kind == 'path' and cur is not None
                  and cur.kind == 'path' and getattr(cur, 'phase', '') == 'avoid' and getattr(cur, 'avoid_seg', None) is not None
+                 and not segs[0].p.get('charger_exit')
                  and not getattr(cur, 'rev', None) and bool(self.cfg.get('avoid_keep_on_move', True)))
         if adopt:
             segs[0].adopt = cur

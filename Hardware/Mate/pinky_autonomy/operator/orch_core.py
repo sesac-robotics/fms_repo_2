@@ -480,13 +480,16 @@ class PathSeg(NavSeg):
     #   (041 12-16 mate4: 바퀴가 미끄러져 AMCL 92° · 실제 약 60°). turn_checks 번까지
     # track_giveup: '경로상의 위치 미확인' · '지도 위치 급변' 으로 선 채 이만큼 지나면 FAIL (FM 이 다시 보냄, 041 8초)
     # foot: 몸 꼭짓점 [[x, y], …] (지도 검사용, 없으면 바구니형). 로봇마다 다름 → 제자리 회전 가능한 곳이 다름
-    # rev_exit (12-16, 충전 칸 앞 CA 에서 출발할 때만): 첫 방향으로 제자리 회전이 지도상 안 되면 (바구니형 CA3 → R5, CA4 → R6)
-    #   조금 돌고 후진 호로 다음 노드까지 (rev_controller · rev_checker, 041 charger_out 실주행) → 그 노드에서 돌아 나머지 경로.
-    #   후진 길도 없으면 FAIL. rev_exit 가 아니면 돌 자리가 없을 때 돌지 않고 그대로 보냄
+    # charger_exit: 현재 방향에 이어지는 전진 경로를 두 차체 모델로 검사한다. 실패하면 정지한다.
+    #   출차 중에는 비전 회피나 회피 경로 이어받기로 이 검사를 우회하지 않는다.
+    # rev_exit: 예전 직접 작성한 path 구간 호환용. MoveRunner의 충전소 출차에서는 사용하지 않는다.
     DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPathGraph', checker='general_goal_checker', arc_fit=True,
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
                     rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
+                    charger_exit=False, exit_foot=None, exit_keepouts=None, exit_margin=0.01,
+                    exit_heading_tolerance=3.0,
+                    charger_approach=False, dock_yaw=0.0, dock_max_lat=0.05, dock_max_yaw=8.0,
                     moving=False, near_node=0.10, turn_guard=True, back_out=True, back_deg=120.0,
                     reroute=True, graph_nodes=None, graph_adj=None, here_r=0.15, creep_max=0.12, creep_v=0.03)
     # turn_guard (12-16 jiu): 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄 (io.sweep_check). 지도에 없는 점이 있으면 서서 기다리고,
@@ -504,27 +507,36 @@ class PathSeg(NavSeg):
     def start(self, io, now):
         Segment.start(self, io, now)
         p = self.p
+        if p['charger_exit'] or p['charger_approach']:
+            p['avoid'] = False
         p['through'] = False                       # NavSeg 의 through 처리는 안 씀 (경유는 경로 위치로 셈)
         self.via = list(p['via'] or [])
         self.passed, self.skip, self.retried = 0, False, False
-        self.goal = (float(p['x']), float(p['y']), 0.0)
+        self.goal = (float(p['x']), float(p['y']), math.radians(float(p['dock_yaw'])) if p['charger_approach'] else 0.0)
         self.avoid_seg, self.avoids, self.block_t, self.block_why = None, 0, None, ''
         self.poses, self.prog, self.kind_note = [], 0, ''
         self.via_base, self.via_idx = 0, []
         self.checks, self.expect_yaw = 0, None
+        self.dock_turns = 0
         self.rev, self.rev_note = None, ''
         self.creep = None
         self.turn_block_t = self.turn_clear_t = None
         self.fit = None
+        self.exit_fit = None
         if p['map']:
             import path_plan
             self.fit = path_plan.load_map(p['map'], p['foot'])
+            if p['charger_exit'] or p['charger_approach']:
+                self.exit_fit = path_plan.load_map(p['map'], p['exit_foot'] or p['foot'])
+                if p['exit_keepouts']:
+                    self.fit = self.fit.with_keepouts(p['exit_keepouts'])
+                    self.exit_fit = self.exit_fit.with_keepouts(p['exit_keepouts'])
         self.phase, self.t_phase = 'connect', now
         if p['clear_costmaps']:
             io.clear_costmaps()
             self.phase = 'clear'
         old, self.adopt = getattr(self, 'adopt', None), None
-        if old is not None:
+        if old is not None and not (p['charger_exit'] or p['charger_approach']):
             self._adopt_avoid(io, now, old)
 
     def _adopt_avoid(self, io, now, old):
@@ -577,8 +589,54 @@ class PathSeg(NavSeg):
     def _nodes_left(self):
         return [(float(v['x']), float(v['y'])) for v in self.via[self.passed:]] + [self.goal[:2]]
 
+    def _plan_charger_approach(self, io):
+        """Reverse a checked departure, preserving the final docking heading."""
+        import path_plan
+        pose = io.pose()
+        self.rev, self.creep = None, None
+        if pose is None or self.fit is None or self.exit_fit is None:
+            self.rev_note = '충전소 후진 접근: 현재 위치 또는 지도 없음'
+            return None
+        remaining = self.via[self.passed:]
+        escape_nodes = [(float(v['x']), float(v['y'])) for v in reversed(remaining)] + [pose[:2]]
+        forward = path_plan.plan_forward_exit(self.goal, escape_nodes, self.exit_fit, extra_fit=self.fit,
+                                              margin=float(self.p['exit_margin']),
+                                              via_radius=max(0.0, min(0.09, float(self.p['near_node']) - 0.01)))
+        if forward is None:
+            self.rev_note = '충전소 후진 접근 경로를 확보하지 못함 — CA 앞 회전·전진 우회 없이 정지'
+            return None
+        poses = list(reversed(forward[0]))
+        heading = poses[0][2]
+        error = wrap(heading - pose[2])
+        count = max(1, math.ceil(abs(error) / math.radians(2)))
+        sweep = [(pose[0], pose[1], wrap(pose[2] + error * k / count)) for k in range(count + 1)]
+        fits = (self.fit, self.exit_fit)
+        if (not all(f.fits_path(sweep) for f in fits)
+                or min(f.clearance(sweep) for f in fits) < float(self.p['exit_margin'])):
+            self.rev_note = '충전소 후진 접근 시작 방향을 안전하게 맞출 공간이 없음'
+            return None
+        self.poses, self.prog, self.via_base, self.via_idx = poses, 0, self.passed, []
+        index = 0
+        for v in remaining:
+            index = min(range(index, len(poses)), key=lambda k: math.dist(poses[k][:2], (v['x'], v['y'])))
+            if math.dist(poses[index][:2], (v['x'], v['y'])) > float(self.p['near_node']):
+                self.rev_note = '충전소 후진 접근 경로가 예약된 경유 노드에서 벗어남'
+                return None
+            self.via_idx.append(index)
+        self.rev = dict(path=poses, ix=len(self.via), name=self.name, goal_xy=self.goal[:2])
+        self.kind_note = f'충전소 후진 접근 {len(poses)}점 {path_plan.length(poses):.2f}m · 도킹 방향 {math.degrees(self.goal[2]):.0f}°'
+        if abs(math.degrees(error)) > float(self.p['turn_tol']):
+            self.dock_turns += 1
+            if self.dock_turns > 2:
+                self.rev_note = '충전소 후진 접근 시작 방향 재정렬 한도 초과'
+                return None
+            return heading
+        return None
+
     def _replan(self, io):
         """지금 자리 → 남은 노드. 반환: 먼저 돌 방향(rad) 또는 None"""
+        if self.p['charger_approach']:
+            return self._plan_charger_approach(io)
         import path_plan
         pose = io.pose()
         self.rev = None
@@ -606,7 +664,7 @@ class PathSeg(NavSeg):
             pts = [pose[:2]] + pts
         side, self.av_merge = getattr(self, 'av_merge', None), None
         merged = None
-        if side is not None and pose is not None:
+        if side is not None and pose is not None and not self.p['charger_exit']:
             merged = path_plan.side_merge(side['ref'], pose, side['lat'], float(self.p['avoid_rear']),
                                           float(self.p['avoid_merge_swing']))
         if merged is not None:
@@ -628,6 +686,17 @@ class PathSeg(NavSeg):
                 io.log(f'{self.label()} 뺀 노드를 빼면 지도에 안 맞음 ({kind}) → 다시 넣음 ({k2})')
                 pts, left = [pose[:2]] + full_pts, full_left
                 self.poses, kind, corners = p2, k2, c2
+        if self.p['charger_exit']:
+            forward = path_plan.plan_forward_exit(
+                pose, pts[1:], self.exit_fit, extra_fit=self.fit,
+                via_radius=max(0.0, min(0.09, float(self.p['near_node']) - 0.01)),
+                margin=float(self.p['exit_margin']), heading_tolerance=float(self.p['exit_heading_tolerance']))
+            if forward is None or self.fit is None or not self.fit.fits_path(forward[0]):
+                self.poses = []
+                self.rev_note = '충전소 전진 출차 경로를 확보하지 못함 — 후진 우회 없이 정지'
+                return None
+            self.poses, kind = forward
+            corners = []
         self.prog = 0
         self.via_base, self.via_idx, k = self.passed, [], 0     # 남은 경유 노드마다 경로 점 번호 (앞으로만 찾음)
         for v in self.via[self.passed:]:
@@ -636,6 +705,8 @@ class PathSeg(NavSeg):
         names = [v.get('name', '?') for v in self.via[self.passed:]] + [self.name]
         cn = ' '.join(f'{names[i - 1] if 0 < i <= len(names) else "?"}:{r}cm/{m}' for i, r, m in corners)
         self.kind_note = f'경로 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m ({kind}{" " + cn if cn else ""})'
+        if self.p['charger_exit']:
+            return None                           # 출발 방향에 이어지는 전진 경로. 제자리 회전·후진 분기로 넘기지 않음
         if pose is None or len(self.poses) < 2 or float(self.p['turn_deg']) <= 0 or self.p['moving']:
             return None
         target = path_plan.start_heading(self.poses)
@@ -700,6 +771,9 @@ class PathSeg(NavSeg):
             self.rev_note = ''
             self.turn_to = self._replan(io)
             if self.rev_note:
+                if p['charger_exit'] or p['charger_approach']:
+                    io.nav_cancel()
+                    io.cmd(0.0, 0.0)
                 self.note = self.rev_note
                 return FAIL
             if self.creep is not None:
@@ -746,7 +820,7 @@ class PathSeg(NavSeg):
                 self.phase, self.t_phase = 'settle', now
                 return RUNNING
             if p['turn_guard'] and hasattr(io, 'sweep_check'):
-                why = io.sweep_check(pose[2], self.turn_to, p['foot'])
+                why = io.sweep_check(pose[2], self.turn_to, p['exit_foot'] if p['charger_approach'] else p['foot'])
                 if why or self.turn_block_t is not None:
                     r = self._turn_wait(io, now, why)
                     if r is not None:
@@ -823,6 +897,12 @@ class PathSeg(NavSeg):
                 return FAIL
             return RUNNING
         if self.phase == 'driving' and self.rev:
+            if p['charger_approach']:
+                pose = io.pose()
+                if pose is not None:
+                    import path_plan
+                    self.prog = path_plan.progress(self.poses, pose[0], pose[1], self.prog)
+                    self._skip_passed_via(io)
             if p['obstacle']:
                 why = io.obstacle_check(now)
                 if why:
@@ -846,6 +926,22 @@ class PathSeg(NavSeg):
             if p['obstacle']:
                 io.obstacle_watch(None)
             ix, nm = self.rev['ix'], self.rev['name']
+            if p['charger_approach']:
+                pose = io.pose()
+                yaw = self.goal[2]
+                lateral = (abs(-(pose[0] - self.goal[0]) * math.sin(yaw)
+                               + (pose[1] - self.goal[1]) * math.cos(yaw)) if pose is not None else math.inf)
+                error = abs(math.degrees(wrap(pose[2] - yaw))) if pose is not None else math.inf
+                if (pose is None or self.passed != len(self.via)
+                        or lateral > float(p['dock_max_lat']) or error > float(p['dock_max_yaw'])
+                        or math.dist(pose[:2], self.goal[:2]) > 0.06
+                        or not self.fit.fits_path([pose]) or not self.exit_fit.fits_path([pose])
+                        or min(self.fit.clearance([pose]), self.exit_fit.clearance([pose])) < float(p['exit_margin'])):
+                    io.nav_cancel()
+                    io.cmd(0.0, 0.0)
+                    self.note = (f'충전소 후진 접근 인계 조건 미달 — 옆 {lateral * 100:.1f}cm 방향 {error:.1f}°'
+                                 f' 경유 {self.passed}/{len(self.via)}')
+                    return FAIL
             self.rev = None
             if ix >= len(self.via):
                 pose = io.pose()
@@ -903,6 +999,15 @@ class PathSeg(NavSeg):
         return None
 
     def _after_turn(self, io, now):
+        if self.p['charger_approach']:
+            self.turn_to = self._replan(io)
+            if self.rev_note:
+                io.nav_cancel()
+                io.cmd(0.0, 0.0)
+                self.note = self.rev_note
+                return FAIL
+            self.phase, self.t_phase = ('turn' if self.turn_to is not None else 'send'), now
+            return RUNNING
         if self.rev is not None:                     # 후진 호 앞 작은 회전을 마침 → 다시 찾지 않고 (반대쪽으로 또 돌게 됨) 지금 자리에서 호만 다시
             import path_plan
             pose = io.pose()
@@ -973,6 +1078,10 @@ class PathSeg(NavSeg):
         while self.passed < len(self.via) and self.passed - self.via_base < len(self.via_idx):
             if self.prog < self.via_idx[self.passed - self.via_base]:
                 break
+            if self.p['charger_approach']:
+                pose, waypoint = io.pose(), self.via[self.passed]
+                if pose is None or math.dist(pose[:2], (waypoint['x'], waypoint['y'])) > float(self.p['near_node']):
+                    break
             self.passed += 1
 
     def _resume(self, io, now, why):
@@ -1413,7 +1522,7 @@ class DockSeg(Segment):
     시작할 때 /dock/status 의 req 번호를 기억 → 하트비트(True) → req 가 올라가면 그 요청의 DONE/FAIL 을 기다림
     bay (12-09): 지정 칸 이름. /dock/bay 로 보내고, 도킹 노드 상태에 bay=<이름> 이 보인 뒤에 요청 (다른 칸 위치로 시작하지 않게)"""
     kind = 'dock'
-    DEFAULTS = dict(target=None, bay=None, timeout=90.0, status_timeout=1.5, start_wait=2.0, topic='dock')
+    DEFAULTS = dict(target=None, bay=None, timeout=90.0, status_timeout=1.5, start_wait=2.0, topic='dock', aligned_only=False)
     # topic (12-14): 어느 도킹 노드에 (dock = 칸 도킹 dock.py --target bay, cdock = 충전 V dock.py --target park --topic cdock)
     # WAIT = 요청 후 대상 찾는 중(최대 1초). TURN90·SLIDE·SHIFT = 복도 모드(--corridor) 상태 (12-09 추가: 빠져 있어 '상태 이상' FAIL 이었음)
     # LANE_T1·LANE_GO·LANE_T2 = 칸에서 비켜서기 (12-11 dock.py 추가. 빠져 있어 mate5 2-2 에서 '상태 이상: LANE_T1' → 중지 요청 FAIL)
@@ -1490,6 +1599,9 @@ class DockSeg(Segment):
             return self._end(io, DONE, msg or 'DONE')
         if state == 'FAIL':
             return self._end(io, FAIL, f'도킹 FAIL: {msg}')
+        if p['aligned_only'] and state not in ('WAIT', 'APPROACH', 'FINAL'):
+            io.cmd(0.0, 0.0)
+            return self._end(io, FAIL, f'정렬된 충전소 인계에서 금지된 동작: {state}')
         if state not in self.RUNNING_STATES:
             return self._end(io, FAIL, f'도킹 노드 상태 이상: {state}')
         return RUNNING

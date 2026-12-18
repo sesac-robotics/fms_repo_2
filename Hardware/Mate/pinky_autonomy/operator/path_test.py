@@ -11,13 +11,17 @@ import math
 import os
 import sys
 
+# 이 시험은 배포용 core 를 검증한다. operator 의 별도 원본을 가져오면
+# farmmate_mission 에 적용한 출차 정책을 시험하지 못한다.
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, '..', 'farmmate_mission', 'farmmate_mission', 'core'))
+
 import move_core as mc
 import orch_core as core
 import path_plan as pp
 
 DT = 0.1
 V = 0.15
-HERE = os.path.dirname(os.path.abspath(__file__))
 REASON = '진행 경로의 장애물 감지'
 fails = 0
 
@@ -430,56 +434,73 @@ for name, true_d, amcl_d in (('R6', 90, 115), ('R5', -90, -65), ('T2', 90, 90)):
     expect(f'{name} 실제 {true_d}° · AMCL {amcl_d}° → 고칠 각 {want if want else "없음"}',
            (got is None and want == 0) or (got is not None and abs(got - want) <= 3), (got, now_s, best_s, best_d))
 
-print('13) C4 에서 나와 CA4 (남쪽을 봄) → MOVE [R6, R7]: 바구니형은 CA4 에서 못 돎 → 조금 돌고 후진 호로 R6 → R6 에서 돌아 R7')
-r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA4'], -90)
-r.last_node = 'CA4'
-ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
-expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
-expect('첫 전송 = FollowPathReverse + general_goal_checker, 끝 = R6', io.sends[0][2] == 'FollowPathReverse' and io.checkers == ['general_goal_checker']
-       and math.dist(io.sends[0][1][-1][:2], G['R6']) < 0.01, [x[2] for x in io.sends])
-expect('후진 호 몸이 지도에 다 들어감', FIT.fits_path(io.sends[0][1]))
-expect('그다음 R6 에서 제자리 회전 → FollowPathGraph 로 R7', len(io.sends) == 2 and io.sends[1][2] == 'FollowPathGraph' and io.max_ang > 0,
-       ([x[2] for x in io.sends], io.max_ang))
-expect('R7 도착', at(io, 'R7'), (io.x, io.y))
+# 이전 시험은 C2/C3/C4의 후진 호를 정답으로 삼았다. 충전소 뒤와 옆 차량을
+# 정적 지도만으로 피할 수 없으므로 새 정책은 현재 방향에 이어지는 전진 경로만
+# 허용한다. 검증된 경로가 없으면 회전·후진 명령 없이 FAILED 로 정지해야 한다.
+def expect_exit_stopped(name, ev, io, start):
+    expect(name + ' FAILED · 전진 출차 불가 이유', short(ev)[-1][0] == 'FAILED'
+           and '전진 출차' in ev[-1][4], short(ev))
+    expect(name + ' 경로·제자리 회전·이동 명령 없음', not io.sends and io.max_ang == 0
+           and io.lin == 0 and io.ang == 0 and math.dist((io.x, io.y), start[:2]) < 1e-9,
+           ([x[2] for x in io.sends], io.max_ang, io.lin, io.ang))
 
-r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA3'], 90)
-r.last_node = 'CA3'
-ev = run(r, io, [(0, C(1, mc.MOVE, ['R5', 'R4']))])
-expect('C3 (CA3 북쪽을 봄) → [R5, R4] 도 후진 호 → R5 → R4', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R5'), ('ARRIVED', 1, 'R4')]
-       and io.sends[0][2] == 'FollowPathReverse' and FIT.fits_path(io.sends[0][1]), (short(ev), [x[2] for x in io.sends]))
 
-print('14) 같은 자리, 바구니 없는 로봇 (path_footprint) → CA4 에서 제자리 회전 후 앞으로 (후진 없음)')
+print('13) C4/C3: 현재 방향에서 검증된 전진 출차가 없으면 후진 호 대신 정지')
+for ca, yd, nodes in (('CA4', -90, ['R6', 'R7']), ('CA3', 90, ['R5', 'R4'])):
+    r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G[ca], yd)
+    r.last_node = ca
+    ev = run(r, io, [(0, C(1, mc.MOVE, nodes))])
+    expect_exit_stopped(ca, ev, io, G[ca])
+
+print('14) 바구니 없는 path_footprint 만 지정해도 출차 중 제자리 회전은 허용하지 않음')
 cfg_p = dict(cfg, path_footprint=[[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]])
 r, io = mc.MoveRunner(cfg_p, bays, robot_id=4), FakeIO(*G['CA4'], -90)
 r.last_node = 'CA4'
 ev = run(r, io, [(0, C(1, mc.MOVE, ['R6', 'R7']))])
-expect('보고', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'R6'), ('ARRIVED', 1, 'R7')], short(ev))
-expect('후진 없음 · 회전 있음', all(x[2] == 'FollowPathGraph' for x in io.sends) and io.max_ang > 0, ([x[2] for x in io.sends], io.max_ang))
+expect_exit_stopped('CA4 작은 경로 footprint', ev, io, G['CA4'])
 
-print('15) C1: CA1 → N1 이 정면 → 돌지도 후진하지도 않고 바로 앞으로 · C2 · C3 (12-17 그래프 = FM 그래프, N3 없음): 후진 호로 나온 뒤 앞으로')
-for ca, yd, nodes, ctrls in (('CA1', -90, ['N1', 'R4'], ['FollowPathGraph']),
-                             ('CA2', -90, ['N1', 'R4'], ['FollowPathReverse', 'FollowPathGraph']),
-                             ('CA3', 90, ['R5', 'R4'], ['FollowPathReverse', 'FollowPathGraph'])):
-    r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G[ca], yd)
-    r.last_node = ca
+print('15) C1 정면 출차는 전진 · C2 nominal/실측 및 C3 는 경로를 확보하지 못하면 정지')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA1'], -90)
+r.last_node = 'CA1'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['N1', 'R4']))])
+expect('CA1 → [N1, R4]: 전진 도착 · 제자리 회전 없음', short(ev)[-1] == ('ARRIVED', 1, 'R4')
+       and io.max_ang == 0 and [x[2] for x in io.sends] == ['FollowPathGraph']
+       and all(FIT.fits_path(x[1]) for x in io.sends),
+       (short(ev), io.max_ang, [x[2] for x in io.sends]))
+for name, start, yd, nodes in (('CA2 nominal', G['CA2'], -90, ['N1', 'R4']),
+                              ('CA2 실측 dock-out 끝', (2.294, 2.329), -92.7, ['N1', 'R4']),
+                              ('CA3', G['CA3'], 90, ['R5', 'R4'])):
+    r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*start, yd)
+    r.last_node = 'CA2' if name.startswith('CA2') else 'CA3'
     ev = run(r, io, [(0, C(1, mc.MOVE, nodes))])
-    expect(f'{ca} → {nodes}: {ctrls}', short(ev)[-1] == ('ARRIVED', 1, nodes[-1]) and (io.max_ang == 0) == (len(ctrls) == 1) and
-           [x[2] for x in io.sends] == ctrls and all(FIT.fits_path(x[1]) for x in io.sends), (short(ev), io.max_ang, [x[2] for x in io.sends]))
+    expect_exit_stopped(name, ev, io, start)
 
-print('16) 후진 호는 충전 칸 앞에서 출발할 때만 (R5 에서 출발하면 rev_exit 없음)')
+print('   C2 → [N1, O1]: 전진 두 원호로 N1 근처를 거쳐 O1에 합류 (후진·제자리 회전 없음)')
+r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(2.294, 2.329, -92.7)
+r.last_node = 'CA2'
+ev = run(r, io, [(0, C(1, mc.MOVE, ['N1', 'O1']))])
+expect('보고 N1 PASSED → O1 ARRIVED', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N1'), ('ARRIVED', 1, 'O1')], short(ev))
+expect('전진 controller 하나 · 제자리 회전 없음', [x[2] for x in io.sends] == ['FollowPathGraph'] and io.max_ang == 0,
+       ([x[2] for x in io.sends], io.max_ang))
+expect('N1 9cm 이내 · 최초 위치 뒤쪽으로 돌아가지 않음',
+       io.sends and min(math.dist(q[:2], G['N1']) for q in io.sends[0][1]) <= 0.09
+       and all(q[1] <= 2.329 + 1e-9 for q in io.sends[0][1]))
+
+print('16) 출차 guard 는 충전 칸 앞에서만 켜지고 경로 묶음에도 유지 · 후진 출차는 끔')
 raw, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'R5')
 raw2, _ = mc.plan(C(1, mc.MOVE, ['R6', 'R7']), cfg, bays, 'CA4')
-expect('R5 출발 False · CA4 출발 True (묶어도 유지)', raw[0]['rev_exit'] is False and raw2[0]['rev_exit'] is True and len(raw2) == 1,
-       (raw[0]['rev_exit'], raw2[0]['rev_exit'], len(raw2)))
+expect('R5 guard False · CA4 True · rev_exit 둘 다 False (묶어도 유지)',
+       raw[0]['charger_exit'] is False and raw2[0]['charger_exit'] is True
+       and raw[0]['rev_exit'] is False and raw2[0]['rev_exit'] is False and len(raw2) == 1,
+       (raw[0]['charger_exit'], raw2[0]['charger_exit'], raw2[0]['rev_exit'], len(raw2)))
 
-print('17) 관제가 모퉁이 노드를 빼고 보냄 (FM_SKIP_CORNER): CA2 에서 MOVE [R4] (N1 빠짐) → 로봇이 그래프로 N1 을 채움 (12-17 N3 없음)')
+print('17) FM_SKIP_CORNER: CA2 → [R4] 에 N1 을 채우지만 전진 출차가 불가능하면 보내지 않음')
 r, io = mc.MoveRunner(cfg, bays, robot_id=4), FakeIO(*G['CA2'], -90)
 r.last_node = 'CA2'
 ev = run(r, io, [(0, C(1, mc.MOVE, ['R4']))])
-expect('보고 (채운 N1 도 PASSED)', short(ev) == [('ACCEPTED', 1, ''), ('PASSED', 1, 'N1'), ('ARRIVED', 1, 'R4')], short(ev))
-p0 = [q for x in io.sends for q in x[1]]
-expect('경로가 N1 을 지남 (대각선 아님) · 몸이 지도에 들어감', min(math.dist(q[:2], G['N1']) for q in p0) < 0.10 and all(FIT.fits_path(x[1]) for x in io.sends),
-       round(min(math.dist(q[:2], G['N1']) for q in p0), 3))
+expect_exit_stopped('CA2 N1 보완 경로', ev, io, G['CA2'])
+raw, _ = mc.plan(C(1, mc.MOVE, ['R4']), cfg, bays, 'CA2')
+expect('경로 명세에 빠진 N1 을 보완 (대각선 아님)', [v['name'] for v in raw[0]['via']] == ['N1'], raw[0]['via'])
 expect('로그에 관제 설정 안내', any('FM_SKIP_CORNER=0' in l for l in io.logs))
 raw, _ = mc.plan(C(1, mc.MOVE, ['R4']), cfg_n, bays, 'CA2')
 expect('nav 모드는 채우지 않음 (예전 그대로)', [s_['name'] for s_ in raw] == ['R4'], [s_['name'] for s_ in raw])
@@ -872,9 +893,8 @@ for ca, yd, nodes in (('CA2', -90, ['N1', 'R4']), ('CA3', 90, ['R5', 'R4'])):
     r, io = mc.MoveRunner(cfg_nb, bays_nb, robot_id=4), FakeIO(*G[ca], yd)
     r.last_node = ca
     ev = run(r, io, [(0, C(1, mc.MOVE, nodes))])
-    expect(f'{ca} → {nodes}: FollowPathReverse 안 씀 (nav2_no_basket 에 없음) · 도착',
-           short(ev)[-1] == ('ARRIVED', 1, nodes[-1]) and 'FollowPathReverse' not in [x[2] for x in io.sends],
-           (short(ev), [x[2] for x in io.sends], io.max_ang))
+    # 작은 차체라도 출발 방향을 제자리 회전으로 뒤집는 옛 경로는 허용하지 않는다.
+    expect_exit_stopped(f'{ca} 바구니 없음', ev, io, G[ca])
 
 print('\n결과:', '모두 통과' if not fails else f'{fails}개 실패')
 sys.exit(1 if fails else 0)

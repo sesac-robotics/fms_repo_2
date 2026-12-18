@@ -66,7 +66,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy, qos_profile_sensor_data
 from rclpy.signals import SignalHandlerOptions
 from sensor_msgs.msg import LaserScan
 
-from dock_ctrl import CtrlParams, approach_cmd, final_cmd, steer, wrap
+from dock_ctrl import CtrlParams, approach_cmd, final_cmd, steer, wrap, aligned_only_guard
 import lane_plan
 
 
@@ -552,6 +552,10 @@ class Dock(Node):
         if self.state in ('IDLE', 'DONE', 'FAIL', 'WAIT'):
             self.cmd = (0.0, 0.0)
             return
+        if getattr(self.args, 'aligned_only', False):
+            why = aligned_only_guard(self.state)
+            if why:
+                return self.finish('FAIL', why)
         if now - self.run_info['t0'] > self.args.max_time:
             return self.finish('FAIL', '시간 초과')
         lost = now - self.t_seen > 0.6
@@ -654,6 +658,11 @@ class Dock(Node):
             else:
                 v, w = approach_cmd(d, l, y, c)
 
+        if getattr(self.args, 'aligned_only', False):
+            why = aligned_only_guard(self.state)
+            if why:
+                return self.finish('FAIL', why)
+
         if self.state == 'ROTATE':
             self.plan_rotation()
         if self.state == 'ROTATE' and self.corr:
@@ -728,6 +737,10 @@ class Dock(Node):
 
         lin = max(-V_CAP, min(V_CAP, -v))      # 가상 전진 = 실제 후진
         ang = max(-W_CAP, min(W_CAP, w))
+        if getattr(self.args, 'aligned_only', False):
+            why = aligned_only_guard(self.state, lin, ang)
+            if why:
+                return self.finish('FAIL', why)
         why = self.rot_stall(now, lin, ang, y)
         if why:
             return self.finish('FAIL', why)
@@ -1174,6 +1187,8 @@ def build_args(argv=None, default_target=None):
     ap.add_argument('--start-wait', type=float, default=1.0, help='원격 모드: 요청 뒤 대상을 찾을 최대 시간 (s)')
     ap.add_argument('--idle-skip', action='store_true',
                     help='원격 모드: 대기 중엔 인식 계산 안 함 (요청 받으면 스캔 겹침을 비우고 새로 찾음)')
+    ap.add_argument('--aligned-only', action='store_true',
+                    help='정렬된 충전소 인계: 후진 접근·최종 도킹만 허용, 제자리 회전·전진 재시도는 실패 정지')
     ap.add_argument('--pick-lat', type=float, default=0.0,
                     help='park: 빈 V 중 옆 오차가 가장 작은 V, 이 거리(cm) 넘게 옆인 V 는 버림 (충전 칸 지정, 0 = 예전 가장 가까운 V)')
     ap.add_argument('--pick-yaw', type=float, default=30.0, help='park --pick-lat: V 가 이 각도(도) 넘게 틀어져 있으면 버림')

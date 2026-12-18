@@ -346,6 +346,7 @@ table.t .c-id { font-weight: 700; } table.t .c-turn { color: var(--warn); font-w
 .map { background: var(--panel); }
 .map .floor .outer { fill: #fafaf9; stroke: var(--rule2); stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map .floor .wall { stroke: var(--ink); stroke-width: 3.5; stroke-linecap: square; vector-effect: non-scaling-stroke; }
+.map .floor .charger-station { fill: none; stroke: var(--ink2); stroke-width: 30; stroke-linecap: square; stroke-linejoin: miter; }
 .map .floor .bed { fill: #e6e6e3; stroke: #9a9a97; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map .floor .rack { fill: #eeeeec; stroke: #a9a9a6; stroke-width: 1; vector-effect: non-scaling-stroke; }
 .map .floor .post { fill: #5a5a58; }

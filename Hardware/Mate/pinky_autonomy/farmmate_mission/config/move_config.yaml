@@ -125,14 +125,18 @@ vision_edges: []
 # 주행 방식 (12-16, PLAN_followpath_2026-12-16.md). nav = Nav2 NavigateToPose/ThroughPoses (예전)
 #   path = FM 노드들을 이은 경로(모퉁이 호, 지도로 반지름 고름)를 Nav2 FollowPath 로 — won5 041 실주행 방식.
 #          첫 방향이 path_turn_deg 넘게 다르면 먼저 제자리 회전. 실물 미시험 → 처음엔 한 대만 path 로
-drive_mode: path        # 12-17 jiu: 기본을 path 로 (mate4 실주행 12-16). 바구니 없는 로봇은 path_footprint · path_rev_exit: false 를 따로
+drive_mode: path        # 바구니 유무에 맞는 차체 설정은 별도 지정 (body 또는 path_footprint · footprint)
 # path_turn_deg: 30.0
 # path_turn_w: 0.2
-# 충전 칸에서 나와 그래프로 (12-16): C1 · C2 (· C3 → N3) 는 CA 에서 다음 노드가 정면 → 그대로 앞으로.
-#   C3 → R5 · C4 → R6 은 90° 꺾임 → 몸(path_footprint)으로 CA 에서 제자리 회전이 되는지 지도로 봐서 되면 돌고,
-#   안 되면 (바구니형 mate2 · mate4) 조금 돌고 후진 호로 다음 노드까지 (Nav2 FollowPathReverse, nav2_basket.yaml)
+# path 모드에서 충전 칸·CA 출발은 현재 앞 방향에 이어지는 전진 경로만 사용한다.
+#   경로 전체를 path_footprint와 라이다 감시 footprint 두 모양으로 검사한다.
+#   전진 경로가 지도에 맞지 않으면 FAILED로 정지하며 제자리 회전·후진 우회하지 않는다.
+#   이 출차 구간은 비전 회피로 우회하지 않고 라이다 감시로 정지·재검사한다.
+#   N1 등 첫 모퉁이는 9cm 이내로 둥글게 지나 다음 노드에 전진 두 원호로 합류할 수 있다.
+#   다른 충전소의 접근·주차 영역을 보호하고, 명령이 바뀌어도 회전 범위가 벗어날 때까지 유지한다.
+#   전진 경로 최소 지도 여유 = charger_room_margin (기본 1cm). 지도·차체 치수는 줄이지 않는다.
 # path_footprint: [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]   # 바구니 없는 로봇 (기본 = 바구니형)
-#   바구니 없는 로봇은 충전 칸 앞에서 제자리 회전이 되고 nav2_no_basket.yaml 에 FollowPathReverse 가 없음 → path_rev_exit: false
+# path_rev_exit 는 이전 설정 호환용이며 충전소 출차에는 사용하지 않는다.
 # path_turn_guard: true   # 12-16 jiu: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄. 물체가 있으면 서서 기다리고 0.8초 비면 마저 돎,
 #                         #   obstacle_timeout 넘게 막히면 FAILED. 끄면 예전처럼 지도(벽)만 봄
 # body: [[x, y], …]       # 12-16 jiu: 몸 꼭짓점 하나로 (base 기준, 바구니 · 라이다 포함 실측) — 주면 footprint(라이다 정지 감시)와
