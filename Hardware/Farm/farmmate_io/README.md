@@ -1,10 +1,10 @@
 # Farmmate IO — 재배지 온습도·조도 센서와 LCD (micro-ROS)
 
 재배지(딸기 비닐하우스)에 다는 IO 장치 폴더다. ESP32 두 대가 Wi-Fi로 PC의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
-최종 목표는 **FMS PC에서 `fms.sh`만 켜면 IO도 같이 동작**하는 것이다. ESP는 전원만 넣어 두면 된다.
+FMS PC에서 `fms.sh`를 켜면 micro-ROS Agent와 IO 브리지도 시작한다. ESP는 전원이 켜진 상태에서 설정한 Agent 주소로 자동 접속한다.
 
 - 됨: 온습도(DHT11) · 조도(CdS) 측정, 1602 LCD 표시, FMS 메시지(`FarmStatus` 발행, `FarmDisplayState` 수신), ESP 자동 재접속, 실행 스크립트 `start_farm_io.sh`
-- 아직: FM 서버의 재배지 기능(판단 · 웹 표시), `fms.sh`에서 같이 켜기, 지붕 서보 2개(코드에 자리만 있고 잠금 상태) → 맨 아래 [FMS 연동: 할 일 나누기](#fms-연동-할-일-나누기)
+- 아직: FM 서버의 재배지 기능(판단 · 웹 표시), 지붕 서보 2개(코드에 자리만 있고 잠금 상태) → 맨 아래 [FMS 연동: 할 일 나누기](#fms-연동-할-일-나누기)
 - 확인: 2026-12-17 ESP1·ESP2 실물, ROS 도메인 10. `start_farm_io.sh`로 켜서 ESP가 스스로 붙고, `/farm1/status`가 나가고, 가짜 `display_state`로 LCD 아랫줄이 바뀌는 것까지 확인했다(FM 서버의 재배지 기능은 아직 없음)
 
 ## 구성
@@ -141,7 +141,7 @@ ROS 도메인은 main의 FMS(`fms.sh`) · 로봇과 같은 **10**을 쓴다. ESP
    arduino-cli upload  --fqbn esp32:esp32:esp32 -p /dev/ttyUSB0 firmware/sensor_esp
    ```
    ESP2는 `firmware/lcd_esp`로 같은 방법. LCD에 `CONNECTING WIFI` → `WAITING FOR PC`가 뜬다.
-2. **[PC] IO 켜기** — 저장소 맨 위에서
+2. **[PC] IO 켜기** — FMS를 `Servers/FM/fms.sh 1`처럼 실행하면 IO도 함께 시작한다. Agent가 없으면 `MICRO_ROS_WS` 또는 Docker를 준비한다. IO 없이 실행할 때는 `FARM_IO_ENABLED=0`을 쓴다. IO만 따로 시험할 때는 저장소 맨 위에서
    ```bash
    Hardware/Farm/farmmate_io/start_farm_io.sh
    ```
@@ -238,14 +238,7 @@ DHT11 읽기에 실패한 주기에는 조도만 발행한다.
 
 ### FMS 쪽 할 일 (FMS 담당)
 
-1. **`fms.sh`에서 IO 같이 켜기** — Jazzy가 깔린 PC(Docker 없이 바로 켜는 경우) 기준 제안. 서버들이 읽는 값을 `export`한 다음, 마지막 실행 부분(`if [ "${RUN_MODE:-auto}" != docker ] …`) 앞에 넣는다.
-   ```bash
-   # 재배지 IO (micro-ROS agent + 브리지). FARM_IO=0 이면 안 켬
-   if [ "${FARM_IO:-1}" = 1 ] && [ -x Hardware/Farm/farmmate_io/start_farm_io.sh ]; then
-     Hardware/Farm/farmmate_io/start_farm_io.sh & CLEAN+="kill $! 2>/dev/null; "
-   fi
-   ```
-   FMS PC에 micro-ROS agent(빌드한 것이면 `MICRO_ROS_WS`, 아니면 Docker)가 있어야 한다. Jazzy 없이 Docker로 FMS를 켜는 PC는 브리지도 컨테이너 안에서 돌려야 해서 따로 정한다.
+1. **시작 환경 확인**: `fms.sh`가 Agent와 브리지를 함께 시작한다. Agent는 호스트, 브리지는 FM과 같은 환경에서 동작한다. 두 ESP에 설정된 Agent IP와 PC IP가 같은지 확인한다. 이미 UDP 8888을 사용 중이면 기존 Agent로 간주한다.
 2. **FM이 센서값 받기**: `ros_driver.py`에서 `/farm{N}/status`(`FarmStatus`, Best Effort)를 구독한다. 3초 넘게 없으면 그 재배지는 끊김.
 3. **웹에 보이기**: `/api/config`의 `farms`(예: `[{"id": 1, "name": "재배지 1"}]`)와 `/api/state`의 `farm`을 채운다. 관리자 화면(`admin.js`)이 쓰는 이름: `id`, `temp_c`, `humidity`, `illuminance`, `light_on`, `servo1_deg`, `servo2_deg`, `online`. `illuminance`는 보정 전 추정 lux다.
 4. **판단해서 보내기**: 온도로 지붕 열림 · 에어컨 · 히터를 정해 `/farm{N}/display_state`(`FarmDisplayState`, Reliable)로 **1초마다** 보낸다. 에어컨과 히터는 동시에 ON이 아니다. 딸기 기준 온도(지붕 열고 닫는 온도, 에어컨 · 히터 켜고 끄는 온도)는 같이 정한다. 실제 에어컨 · 히터 장치는 없고 표시만 한다.
@@ -257,12 +250,11 @@ DHT11 읽기에 실패한 주기에는 조도만 발행한다.
 |---|---|---|
 | **FMS PC IP 고정** | ESP는 agent가 도는 PC의 IP로 접속한다. IP가 바뀌면 ESP가 못 붙는다 | 공유기에서 FMS PC에 IP 예약 → IO 담당이 두 ESP의 `FARM_AGENT_IP`를 바꿔 업로드 |
 | **딸기 기준 온도** | FM이 지붕 열림 · 에어컨 · 히터를 판단할 기준. 열고 닫는(켜고 끄는) 온도를 따로 두어 기준값 근처에서 계속 바뀌지 않게 한다 | 지붕 열기 / 닫기, 에어컨 켜기 / 끄기, 히터 켜기 / 끄기 온도 6개 → FMS 담당이 FM 판단에 넣음 |
-| **Docker로 FMS를 켜는 PC의 브리지 위치** | Jazzy가 없는 PC는 FMS가 컨테이너 안에서 돈다. 브리지는 ROS 2(rclpy)가 필요해서 `start_farm_io.sh`를 PC에서 그대로 못 돌린다 | 브리지를 FMS 컨테이너 안에서 같이 돌릴지, agent · 브리지만 Jazzy 깔린 다른 PC(예: IO 담당 노트북)에서 돌릴지 결정 |
 
 ### 붙여 보는 순서
 
 1. FMS PC IP 고정 → ESP 두 대 `FARM_AGENT_IP` 변경 · 업로드 (IO)
-2. `fms.sh`에 IO 켜기 추가 (FMS) → `fms.sh` 실행만으로 LCD에 센서값, `ros2 topic echo /farm1/status` 확인
+2. `fms.sh`로 IO 자동 시작 확인 → `fms.sh` 실행만으로 LCD에 센서값, `ros2 topic echo /farm1/status` 확인
 3. FM 센서 수신 · 웹 표시 (FMS) → 관리자 화면에 온습도 · 조도
 4. FM 판단 · `display_state` 발행 (FMS) → LCD 아랫줄 `ROOF:… AC/HT:…`
 5. 지붕 서보 (IO + FMS)
