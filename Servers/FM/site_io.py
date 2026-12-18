@@ -2,6 +2,7 @@
 
 - 재배지: 브리지(Hardware/Farm/farmmate_io)가 /farm{N}/status (FarmStatus) 를 1초마다 보냄
   → FM 이 온도로 지붕 · 에어컨 · 히터를 정해 /farm{N}/display_state (FarmDisplayState) 로 1초마다 돌려줌 (LCD 아랫줄)
+  → 관리자가 수동으로 정한 것은 '자동'을 누를 때까지 그대로 (관제를 다시 켜면 모두 자동)
 - CCTV: cctv_events.py (HTTP 8201) 가 FM.db 의 CctvEvent 표에 넣은 탐지를 1초마다 읽어
   → 관리자 화면 알림 + 기록(trace) 한 줄 + CctvEvent.alerted_at
   → CCTV 가 보낸 사진이 아직 없으면 관제가 받은 영상의 그 순간 장면(탐지 상자 그림)을 CctvEvent.image 에 (image_source='fm')
@@ -20,6 +21,7 @@ OFFLINE_S = 3.0                       # 재배지 센서가 이만큼 안 오면
 CLIMATE = [float(x) for x in os.environ.get("FM_CLIMATE", "26,24,30,28,10,12").split(",")]
 OBJ = {"wild pig": "멧돼지", "person": "사람"}
 UNKNOWN, OFF, ON = 0, 1, 2
+DEVICES = {"roof": ("지붕", "열림", "닫힘"), "ac": ("에어컨", "켜짐", "꺼짐"), "heater": ("히터", "켜짐", "꺼짐")}   # 이름 · 켬 · 끔
 PHOTO_MAX_AGE = 5.0                   # CCTV 마지막 사진이 이보다 오래됐으면 (영상이 끊김) 사진 없이 저장
 
 
@@ -30,7 +32,8 @@ def _ids(env, default):
 class Site:
     def __init__(self, db_path: str, cams=None):
         self.farms = {i: {"id": i, "seen": None, "temp_c": None, "humidity": None, "illuminance": None, "light_on": False,
-                          "servo1_deg": 0, "servo2_deg": 0, "roof": UNKNOWN, "ac": UNKNOWN, "heater": UNKNOWN}
+                          "servo1_deg": 0, "servo2_deg": 0, "roof": UNKNOWN, "ac": UNKNOWN, "heater": UNKNOWN,
+                          "manual": {}}              # 수동으로 정한 것: {장치: ON · OFF}, 없으면 자동
                       for i in _ids("FM_FARMS", "1")}
         self.cctvs = _ids("FM_CCTVS", "1")
         self.db_path, self.lock, self.m = db_path, threading.Lock(), None
@@ -49,7 +52,8 @@ class Site:
     def farm_list(self):
         now = time.monotonic()
         with self.lock:
-            return [{k: v for k, v in f.items() if k != "seen"} | {"online": f["seen"] is not None and now - f["seen"] <= OFFLINE_S}
+            return [{k: v for k, v in f.items() if k not in ("seen", "manual")}
+                    | {"manual": list(f["manual"]), "online": f["seen"] is not None and now - f["seen"] <= OFFLINE_S}
                     for f in self.farms.values() if f["seen"] is not None]
 
     # ---------- 재배지 ----------
@@ -69,27 +73,49 @@ class Site:
             self._say("STATUS", f"재배지 {fid} {text} ({temp:.1f}°C)", {"reason": "climate", "farm_id": fid})
 
     def _decide(self, f):
-        """온도로 지붕 · 에어컨 · 히터. 바뀐 것을 글로 돌려줌"""
-        t, (r_on, r_off, a_on, a_off, h_on, h_off) = f["temp_c"], CLIMATE
-        old = (f["roof"], f["ac"], f["heater"])
-        f["roof"] = ON if t >= r_on else OFF if t <= r_off else (f["roof"] if f["roof"] != UNKNOWN else OFF)
-        f["ac"] = ON if t >= a_on else OFF if t <= a_off else (f["ac"] if f["ac"] != UNKNOWN else OFF)
-        f["heater"] = ON if t <= h_on else OFF if t >= h_off else (f["heater"] if f["heater"] != UNKNOWN else OFF)
-        if f["ac"] == ON:
-            f["heater"] = OFF             # 에어컨 · 히터는 같이 켜지 않음
-        out = []
-        for (name, on, off), a, b in zip((("지붕", "열림", "닫힘"), ("에어컨", "켜짐", "꺼짐"), ("히터", "켜짐", "꺼짐")), old,
-                                          (f["roof"], f["ac"], f["heater"])):
-            if a != UNKNOWN and a != b:
-                out.append(f"{name} {on if b == ON else off}")
-        return out
+        """지붕 · 에어컨 · 히터: 수동이면 그 값, 아니면 온도로. 바뀐 것을 글로 돌려줌"""
+        t, man = f["temp_c"], f["manual"]
+        r_on, r_off, a_on, a_off, h_on, h_off = CLIMATE
+        old = {k: f[k] for k in DEVICES}
+        if t is not None:
+            f["roof"] = ON if t >= r_on else OFF if t <= r_off else (f["roof"] if f["roof"] != UNKNOWN else OFF)
+            f["ac"] = ON if t >= a_on else OFF if t <= a_off else (f["ac"] if f["ac"] != UNKNOWN else OFF)
+            f["heater"] = ON if t <= h_on else OFF if t >= h_off else (f["heater"] if f["heater"] != UNKNOWN else OFF)
+        f.update(man)
+        if f["ac"] == ON and f["heater"] == ON:            # 에어컨 · 히터는 같이 켜지 않음 (수동으로 켠 쪽이 먼저)
+            f["ac" if man.get("heater") == ON else "heater"] = OFF
+        return [f"{name} {on if f[k] == ON else off}" for k, (name, on, off) in DEVICES.items() if old[k] != UNKNOWN and old[k] != f[k]]
+
+    def control(self, fid, device, value, who):
+        """관리자 수동 조작: value = auto · on · off"""
+        f = self.farms[fid]
+        with self.lock:
+            man = f["manual"]
+            if value == "auto":
+                man.pop(device, None)
+                if f["temp_c"] is None:
+                    f[device] = UNKNOWN                    # 센서값이 온 적 없으면 자동으로 정할 수 없음
+            else:
+                man[device] = ON if value == "on" else OFF
+                other = {"ac": "heater", "heater": "ac"}.get(device)
+                if value == "on" and man.get(other) == ON:
+                    del man[other]                         # 반대쪽을 수동으로 켜 둔 것은 풀림 (자동으로)
+            self._decide(f)
+            state = {k: f[k] for k in DEVICES}
+        name, on, off = DEVICES[device]
+        text = f"재배지 {fid} {name} " + ("자동으로" if value == "auto" else f"{on if value == 'on' else off} (수동)") + f" · {who}"
+        self._trace("FA", farm=fid, device=device, value=value, user=who, state=state)
+        self._say("STATUS", text, {"reason": "farm_manual", "farm_id": fid, "device": device, "value": value})
 
     def display(self):
-        """FD 로 보낼 것: [(farm_id, roof, ac, heater)] — 센서가 끊긴 재배지는 모름(?)"""
+        """FD 로 보낼 것: [(farm_id, roof, ac, heater)] — 센서가 끊기면 자동인 것은 모름(?), 수동은 그대로"""
         now = time.monotonic()
         with self.lock:
-            return [(i, f["roof"], f["ac"], f["heater"]) if f["seen"] is not None and now - f["seen"] <= OFFLINE_S
-                    else (i, UNKNOWN, UNKNOWN, UNKNOWN) for i, f in self.farms.items()]
+            out = []
+            for i, f in self.farms.items():
+                on = f["seen"] is not None and now - f["seen"] <= OFFLINE_S
+                out.append((i, *(f[k] if on or k in f["manual"] else UNKNOWN for k in DEVICES)))
+            return out
 
     def check_offline(self):
         """1초마다: 끊긴 재배지를 한 번 알림"""
