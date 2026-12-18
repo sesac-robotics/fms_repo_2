@@ -27,6 +27,8 @@ def load(name, path):
 ingress = load('cctv_events', Path('Servers/FM/cctv_events.py'))
 bridge_module = load('cctv_fms_bridge', Path('Hardware/CCTV/micro_ros/cctv_fms_bridge.py'))
 camera = load('fm_camera', Path('Servers/FM/camera.py'))
+sys.modules['camera'] = camera
+preview_module = load('cctv_preview', Path('Servers/FM/cctv_preview.py'))
 TOKEN = 'test-only-token-not-a-real-credential'
 
 def event(eid='event-one'):
@@ -164,6 +166,40 @@ class IntegrationTests(unittest.TestCase):
         wait_until(lambda:resumed.stats['events_saved']==2)
         self.assertEqual(resumed.pending_count(),0)
         self.assertEqual(len(ingress.EventStore(self.db).list()),1)
+
+    def test_laptop_preview_video_event_db_and_browser_session(self):
+        import http.cookiejar
+        import numpy as np
+        from urllib.request import build_opener, HTTPCookieProcessor
+        preview = preview_module.LaptopPreview(self.db, TOKEN, http_port=0, video_port=0)
+        self.addCleanup(preview.close)
+        preview.thread.start()
+        threading.Thread(target=preview.http.serve_forever, daemon=True).start()
+        self.servers.append(preview.http)
+        base = 'http://127.0.0.1:'+str(preview.http.server_port)
+        browser = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+        with browser.open(base) as response:
+            page = response.read().decode()
+            self.assertIn('CCTV 노트북 수신 확인', page)
+            self.assertNotIn(TOKEN, page)
+        self.assertEqual(self.request(base, token='wrong', path='/preview/state')[0], 401)
+        b = self.bridge(base, preview.cams.port)
+        self.queue(b)
+        b.submit_frame(np.zeros((240,320,3),dtype=np.uint8))
+        wait_until(lambda:preview.cams.get('cctv',1) is not None and b.stats['events_saved']==1)
+        with browser.open(base+'/preview/state') as response:
+            state = json.load(response)
+        self.assertEqual(state['total'],1)
+        self.assertEqual(state['events'][0]['event_id'],'event-one')
+        self.assertGreater(state['camera']['frames'],0)
+        with browser.open(base+'/preview/frame') as response:
+            self.assertEqual(response.headers['Content-Type'],'image/jpeg')
+            self.assertTrue(response.read().startswith(bytes.fromhex('ffd8')))
+        request = Request(base+'/preview/state', headers={'Host':'untrusted.example'})
+        with self.assertRaises(HTTPError) as error:
+            browser.open(request)
+        self.assertEqual(error.exception.code,403)
+        error.exception.close()
 
     def test_auth_failure_keeps_event_on_disk(self):
         b=self.bridge(self.server(),token='wrong-but-at-least-24-characters')
