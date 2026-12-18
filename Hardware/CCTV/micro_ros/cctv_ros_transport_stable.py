@@ -31,7 +31,7 @@ class RosPanTilt:
             self.received = time.monotonic()
 
     def send(self, cmd):
-        if cmd not in 'adwschx' or len(cmd) != 1:
+        if cmd not in 'adwschxADWS' or len(cmd) != 1:
             raise ValueError(cmd)
 
         self.seq = (self.seq + 1) & 0xffffff

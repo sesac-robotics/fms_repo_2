@@ -61,7 +61,7 @@ void receive(const void *msg) {
   uint32_t now=millis();
   if (key=='x') { disablePWM(1); publishStatus(); return; }
   if (key=='h') { if(enabled) lastCommand=now; publishStatus(); return; }
-  if (key!='c' && key!='a' && key!='d' && key!='w' && key!='s') {
+  if (key!='c' && key!='a' && key!='d' && key!='w' && key!='s' && key!='A' && key!='D' && key!='W' && key!='S') {
     reason=5; publishStatus(); return;
   }
   if (key=='c') {
@@ -69,6 +69,10 @@ void receive(const void *msg) {
   } else {
     if (!enabled) { reason=3; publishStatus(); return; }
     if ((uint32_t)(now-lastMove)<MOVE_MS) { reason=4; publishStatus(); return; }
+    if(key=='A') pan-=3;
+    if(key=='D') pan+=3;
+    if(key=='W') tilt-=3;
+    if(key=='S') tilt+=3;
     if(key=='a') pan-=STEP; // verified physical right
     if(key=='d') pan+=STEP; // verified physical left
     if(key=='w') tilt-=STEP;
