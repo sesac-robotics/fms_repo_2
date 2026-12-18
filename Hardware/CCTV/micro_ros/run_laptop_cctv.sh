@@ -13,5 +13,8 @@ if config.get('FMS_HOST') != '127.0.0.1':
     raise SystemExit('노트북 시험 설정의 주소를 확인하세요.')
 allowed = {'FMS_HOST','FMS_VIDEO_PORT','CCTV_CAMERA_ID','CCTV_INGEST_URL','CCTV_INGEST_TOKEN','CCTV_OUTBOX'}
 env = dict(os.environ, **{k:str(v) for k,v in config.items() if k in allowed})
+stop_request = settings.with_name('laptop_stop.request')
+stop_request.unlink(missing_ok=True)
+env['CCTV_STOP_REQUEST'] = str(stop_request)
 os.execvpe('bash', ['bash', str(root/'run_sector_stable.sh')], env)
 PY

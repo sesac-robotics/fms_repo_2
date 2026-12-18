@@ -6,6 +6,7 @@ import json
 import signal
 import math
 import logging
+import os
 import uuid
 from cctv_fms_bridge import FmsBridge
 from cctv_live_overlay import LiveOverlay
@@ -179,6 +180,9 @@ def stop_motor_control(exc):
             ser = None
 
 bridge = None
+stop_request = os.environ.get('CCTV_STOP_REQUEST')
+stop_path = Path(stop_request) if stop_request else None
+ready_path = stop_path.with_suffix('.ready') if stop_path else None
 
 try:
     logging.basicConfig(level=logging.INFO)
@@ -209,7 +213,12 @@ try:
     print("AUTO CCTV START")
     print("Q: Exit")
 
+    if ready_path is not None:
+        ready_path.touch()
     while True:
+        if stop_path is not None and stop_path.exists():
+            stop_path.unlink(missing_ok=True)
+            break
         if ser is not None:
             try:
                 ser.check_health()
@@ -385,6 +394,8 @@ except KeyboardInterrupt:
     print("CCTV stopped")
 
 finally:
+    if ready_path is not None:
+        ready_path.unlink(missing_ok=True)
     cap.release()
     cv2.destroyAllWindows()
 

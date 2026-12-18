@@ -24,16 +24,25 @@ PAGE = '''<!doctype html><html lang="ko"><meta charset="utf-8">
 <h1>CCTV 노트북 수신 확인</h1><small>로컬 시험 · 실제 관제와 분리된 DB · 지도 위치 미설정</small>
 <div class="alertControls"><button id="audioToggle" aria-pressed="false">소리 알림 켜기</button><button id="alertTest">경고 멘트 시험</button><small id="audioStatus">화면 알림만 사용 중 · 소리를 사용하려면 버튼을 누르세요</small></div>
 <div id="alertBox" role="alert" aria-live="assertive" hidden><strong id="alertTitle"></strong><p id="alertMessage"></p><small id="alertTime"></small> <button id="alertDismiss">알림 닫기</button></div>
-<section><label>CCTV 번호 <input id="cid" type="number" min="1" max="255" value="1" style="width:60px"></label>
+<section><button id="stopCctv" disabled>CCTV 끄기</button> <span id="stopStatus" role="status"></span><p><label>CCTV 번호 <input id="cid" type="number" min="1" max="255" value="1" style="width:60px"></label></p>
 <p id="status">영상 수신 대기 중</p><img id="video" alt="CCTV 영상 수신 대기" hidden><p id="error"></p></section>
 <section><h2>최근 DB 저장 기록</h2><p id="db">확인 중</p><table><thead><tr><th>탐지 시각</th><th>객체</th><th>신뢰도</th><th>PAN / TILT</th><th>탐지 캡처</th></tr></thead><tbody id="rows"></tbody></table><small>3프레임 확인 후 새 추적을 시작할 때 1건 저장합니다. 영상만 보이고 기록이 없으면 새 탐지 대상을 보여주세요.</small></section>
 <script>
 const $=id=>document.getElementById(id);let busy=false,seq=0;const cursors=new Map();
+let stopPending=false;
+$('stopCctv').onclick=async()=>{
+if(!confirm('CCTV 영상, 탐지, 자동 순찰을 종료할까요?'))return;
+stopPending=true;$('stopCctv').disabled=true;
+try{const r=await fetch('/preview/stop',{method:'POST',headers:{'X-CCTV-Action':'stop'}});if(!r.ok)throw Error('종료 요청 실패');$('stopStatus').textContent='종료 요청을 보냈습니다';}
+catch(e){stopPending=false;$('stopStatus').textContent=e.message;}};
 async function tick(){if(busy)return;busy=true;try{
 const cid=Number($('cid').value);if(!Number.isInteger(cid)||cid<1||cid>255)return;
 const after=cursors.has(cid)?'&after='+cursors.get(cid):'';
 const r=await fetch('/preview/state?camera_id='+cid+after,{cache:'no-store'});if(!r.ok)throw Error('수신기 응답 '+r.status);
 const d=await r.json();const c=d.camera;
+const live=d.can_stop && c && c.age_s<2;
+if(stopPending && !live){stopPending=false;$('stopStatus').textContent='영상 수신이 중단됐습니다';}
+$('stopCctv').disabled=!live||stopPending;
 cursors.set(cid,d.cursor);if(window.cctvAlerts)window.cctvAlerts.accept(d.alert_events);
 $('status').textContent=c&&c.age_s<2?'영상 수신 중 · '+c.frames+' 프레임 · '+c.age_s+'초 전':'영상 수신 대기/중단 · CCTV 송신 실행을 확인하세요';
 if(c&&c.age_s<2){const v=await fetch('/preview/frame?camera_id='+cid+'&n='+(++seq),{cache:'no-store'});if(v.ok){const blob=await v.blob();const old=$('video').src;$('video').src=URL.createObjectURL(blob);$('video').hidden=false;if(old.startsWith('blob:'))URL.revokeObjectURL(old);}}else{$('video').hidden=true;}
@@ -44,8 +53,9 @@ for(const e of d.events){const tr=document.createElement('tr');for(const value o
 
 
 class PreviewHandler(Handler):
-    def __init__(self, *args, cams, session, **kwargs):
+    def __init__(self, *args, cams, session, stop_request=None, **kwargs):
         self.cams, self.session = cams, session
+        self.stop_request = stop_request
         super().__init__(*args, **kwargs)
 
     def local_host(self):
@@ -134,15 +144,31 @@ class PreviewHandler(Handler):
             alert_events.append(e)
         cursor = alerts[-1][0] if alerts else max(latest, after or 0)
         cam = next((c for c in self.cams.status() if c['kind']=='cctv' and c['id']==cid), None)
-        self.reply(200, {'camera': cam, 'total': total, 'events': [dict(json.loads(r[0]),snapshot_available=bool(r[1])) for r in rows], 'cursor': cursor, 'alert_events': alert_events})
+        self.reply(200, {'camera': cam, 'can_stop': self.stop_request is not None and self.stop_request.with_suffix('.ready').is_file() and cid == 1, 'total': total, 'events': [dict(json.loads(r[0]),snapshot_available=bool(r[1])) for r in rows], 'cursor': cursor, 'alert_events': alert_events})
 
     def do_POST(self):
-        if self.local_host():
-            super().do_POST()
+        if not self.local_host():
+            return
+        if urlsplit(self.path).path != '/preview/stop':
+            return super().do_POST()
+        origin = 'http://' + self.headers.get('Host', '')
+        cookie = SimpleCookie()
+        cookie.load(self.headers.get('Cookie', ''))
+        session = cookie['preview'].value if 'preview' in cookie else ''
+        if (self.headers.get('Origin') != origin or self.headers.get('X-CCTV-Action') != 'stop'
+                or not hmac.compare_digest(session.encode(), self.session.encode())):
+            return self.reply(403, {'detail': 'local browser session required'})
+        if self.stop_request is None or not self.stop_request.with_suffix('.ready').is_file():
+            return self.reply(409, {'detail': 'stop unavailable'})
+        try:
+            self.stop_request.touch()
+        except OSError:
+            return self.reply(503, {'detail': 'could not request stop'})
+        self.reply(202, {'requested': True})
 
 
 class LaptopPreview:
-    def __init__(self, db, token, http_port=18201, video_port=15000):
+    def __init__(self, db, token, http_port=18201, video_port=15000, stop_request=None):
         self.cams = Cameras(video_port)
         self.stop = threading.Event()
         self.udp = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -152,7 +178,7 @@ class LaptopPreview:
             self.udp.settimeout(.2)
             self.cams.port = self.udp.getsockname()[1]
             self.http = ThreadingHTTPServer(('127.0.0.1', http_port), partial(PreviewHandler,
-                store=EventStore(db), token=token, cams=self.cams, session=secrets.token_urlsafe(32)))
+                store=EventStore(db), token=token, cams=self.cams, session=secrets.token_urlsafe(32), stop_request=stop_request))
         except Exception:
             self.udp.close()
             raise
@@ -187,7 +213,8 @@ def main():
         token = json.loads(args.settings.read_text())['CCTV_INGEST_TOKEN']
     else:
         token = secrets.token_urlsafe(32)
-    server = LaptopPreview(args.db, token, args.port, args.video_port)
+    stop_request = args.settings.resolve().with_name('laptop_stop.request')
+    server = LaptopPreview(args.db, token, args.port, args.video_port, stop_request)
     try:
         settings = dict(FMS_HOST='127.0.0.1', FMS_VIDEO_PORT=str(server.cams.port), CCTV_CAMERA_ID='1',
                         CCTV_INGEST_URL=f'http://127.0.0.1:{server.http.server_port}', CCTV_INGEST_TOKEN=token,
