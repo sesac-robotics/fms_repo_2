@@ -17,10 +17,10 @@ var API = (function () {
   var send;
   if (SERVER) {
     send = function (req) {
-      return fetch(req.path, { method: req.method, credentials: "same-origin",
+      return fetch(req.path, { method: req.method, credentials: "same-origin", signal: req.signal,
         headers: req.body ? { "Content-Type": "application/json" } : {}, body: req.body ? JSON.stringify(req.body) : undefined })
         .then(function (r) { return r.status === 204 ? { status: 204, body: null } : r.json().then(function (b) { return { status: r.status, body: b }; }, function () { return { status: r.status, body: {} }; }); })
-        .catch(function () { return { status: 503, body: { detail: "Web Service 에 연결할 수 없습니다" } }; });
+        .catch(function (err) { if (err.name === "AbortError") throw err; return { status: 503, body: { detail: "Web Service 에 연결할 수 없습니다" } }; });
     };
   } else {
     var port = null, wait = {}, nid = 0, local = null;
@@ -46,8 +46,8 @@ var API = (function () {
     };
   }
 
-  function call(method, path, body) {
-    return send({ method: method, path: path, body: body }).then(function (r) {
+  function call(method, path, body, signal) {
+    return send({ method: method, path: path, body: body, signal: signal }).then(function (r) {
       if (r.status >= 200 && r.status < 300) return r.body;
       if (r.status === 401 && SERVER && !/\/login/.test(path)) { me = null; store.set("fm_me", null); }      // 서버 로그인이 끝났으면 기억도 지운다 (안 그러면 두 화면을 끝없이 오감)
       if (r.status === 401 && !/\/login/.test(path) && !/index\.html$|\/$/.test(location.pathname))
@@ -67,7 +67,7 @@ var API = (function () {
       return call("POST", "/login/admin", { nick_name: name, key: key }).then(function (u) { me = u; store.set("fm_me", u); return u; });
     },
     logout: function () { return call("POST", "/logout").catch(function () {}).then(function () { me = null; store.set("fm_me", null); }); },
-    get: function (p) { return call("GET", p); },
+    get: function (p, signal) { return call("GET", p, undefined, signal); },
     post: function (p, b) { return call("POST", p, b || {}); },
     patch: function (p, b) { return call("PATCH", p, b); },
     del: function (p) { return call("DELETE", p); },

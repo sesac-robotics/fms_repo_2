@@ -163,6 +163,35 @@ class RosDriver(Node):
     def bind(self, manager):
         self.m = manager
 
+    # ---------- 재배지 IO (12-18): FS 받기 · FD 1초마다 · FC 서보 · 조명 ----------
+    def attach_site(self, site):
+        from farmmate_msgs.msg import FarmCommand, FarmDisplayState, FarmStatus
+        self.site, self.fd_pub, self.fc_pub = site, {}, {}
+        self._FD, self._FC = FarmDisplayState, FarmCommand
+        for fid in site.farms:
+            ns = f"/farm{fid}"
+            self.create_subscription(FarmStatus, f"{ns}/status", lambda m, fid=fid: self.site.on_status(
+                fid, m.temperature, m.humidity, m.illuminance, m.light_on, m.servo1_deg, m.servo2_deg), BEST)
+            self.fd_pub[fid] = self.create_publisher(FarmDisplayState, f"{ns}/display_state", RELIABLE)
+            self.fc_pub[fid] = self.create_publisher(FarmCommand, f"{ns}/command", RELIABLE)
+        self.create_timer(1.0, self._farm_tick)
+        self.get_logger().info("재배지 IO: " + ", ".join(f"/farm{i}/status" for i in site.farms))
+
+    def _farm_tick(self):
+        try:
+            for fid, roof, ac, heater in self.site.display():
+                m = self._FD(farm_id=fid, roof_state=roof, ac_state=ac, heater_state=heater)
+                m.stamp = self.get_clock().now().to_msg()
+                self.fd_pub[fid].publish(m)
+            self.site.check_offline()
+        except Exception as e:                          # 재배지 때문에 관제가 멈추면 안 됨
+            self.get_logger().warn(f"재배지 상태 못 보냄: {e}", throttle_duration_sec=30)
+
+    def farm_command(self, fid, target, value):
+        """FC: target = light · servo1 · servo2"""
+        t = {"light": self._FC.TARGET_LIGHT, "servo1": self._FC.TARGET_SERVO1, "servo2": self._FC.TARGET_SERVO2}[target]
+        self.fc_pub[fid].publish(self._FC(farm_id=fid, target=t, value=int(value)))
+
     def _show_reserve(self):
         """RViz /fm/reserve: 로봇이 잡은 노드 (로봇 색 원판) · 남은 경로 (선) · 기다리는 노드 (빨간 고리 + 'wait')"""
         import mapf_viz
