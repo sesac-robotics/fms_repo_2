@@ -323,7 +323,7 @@ try:
                 ey = target["cy"] - h // 2
 
                 cmd, last_track_axis = tracking_command(ex, ey, pan, tilt, last_track_axis)
-                # Coarse 3° steps when far from the centre, fine 1° near it.
+                # Coarse 5° steps when far from the centre, fine 1° near it.
                 if cmd and abs(ex if last_track_axis == "pan" else ey) > 80:
                     cmd = cmd.upper()
 

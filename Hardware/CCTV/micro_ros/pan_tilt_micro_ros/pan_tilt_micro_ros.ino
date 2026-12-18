@@ -69,10 +69,10 @@ void receive(const void *msg) {
   } else {
     if (!enabled) { reason=3; publishStatus(); return; }
     if ((uint32_t)(now-lastMove)<MOVE_MS) { reason=4; publishStatus(); return; }
-    if(key=='A') pan-=3;
-    if(key=='D') pan+=3;
-    if(key=='W') tilt-=3;
-    if(key=='S') tilt+=3;
+    if(key=='A') pan-=5;
+    if(key=='D') pan+=5;
+    if(key=='W') tilt-=5;
+    if(key=='S') tilt+=5;
     if(key=='a') pan-=STEP; // verified physical right
     if(key=='d') pan+=STEP; // verified physical left
     if(key=='w') tilt-=STEP;
