@@ -8,6 +8,7 @@ import math
 import logging
 import uuid
 from cctv_fms_bridge import FmsBridge
+from cctv_live_overlay import LiveOverlay
 from pathlib import Path
 from datetime import datetime
 from ultralytics import YOLOE
@@ -89,6 +90,36 @@ def associate(target, candidates):
     )
 
 # ===== Detection event =====
+def evidence_frame(frame, target, pan, tilt, fps, zone, motor_fault):
+    """Keep the original diagnostic overlay on the stored evidence JPEG."""
+    output = frame.copy()
+    h, w = frame.shape[:2]
+    x1, y1, x2, y2 = target["box"]
+    cx, cy = target["cx"], target["cy"]
+    cv2.rectangle(output, (x1, y1), (x2, y2), (0, 0, 255), 2)
+    cv2.putText(output, f'{target["label"]} {target["conf"]:.2f}',
+                (x1, max(20, y1 - 8)), cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 0, 255), 2)
+    cv2.circle(output, (cx, cy), 5, (0, 0, 255), -1)
+    cv2.line(output, (w // 2, h // 2), (cx, cy), (0, 255, 255), 2)
+    cv2.drawMarker(output, (w // 2, h // 2), (0, 255, 0), cv2.MARKER_CROSS, 20, 2)
+    ex, ey = cx - w // 2, cy - h // 2
+    alignment = "ALIGNED" if abs(ex) <= DEAD_X and abs(ey) <= DEAD_Y else "ALIGNING"
+    lines = [
+        "MODE: MOTOR FAULT" if motor_fault else "MODE: TRACK",
+        f"CMD PAN: {pan}  TILT: {tilt}",
+        f"FPS: {fps:.1f}",
+        f"ZONE: {zone} deg",
+        "ZONE PAUSED",
+        f"{alignment}  DX:{ex} DY:{ey}",
+    ]
+    if motor_fault:
+        lines.append("VIDEO ONLY - RESTART REQUIRED")
+    for i, text in enumerate(lines):
+        cv2.putText(output, text, (10, 25 + i * 28),
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.65, (0, 0, 255), 2)
+    return output
+
+
 def save_event(target, image, pan, tilt):
     now = datetime.now().astimezone()
     stamp = now.strftime("%Y%m%d_%H%M%S_%f")
@@ -157,6 +188,7 @@ try:
     if not cap.isOpened():
         raise RuntimeError("Camera open failed")
 
+    live_overlay = LiveOverlay()
     ser = RosPanTilt()
 
     pan, tilt = send("c")
@@ -200,7 +232,6 @@ try:
             verbose=False
         )[0]
 
-        output = frame.copy()
         candidates = []
 
         for row in result.boxes.data.cpu().tolist():
@@ -267,34 +298,6 @@ try:
                 pending = None
                 count = 0
 
-        # ===== Draw only selected target =====
-        shown = target if target else pending if mode == "CONFIRM" else None
-
-        if shown is not None:
-            x1, y1, x2, y2 = shown["box"]
-            cx, cy = shown["cx"], shown["cy"]
-
-            cv2.rectangle(
-                output, (x1,y1), (x2,y2),
-                (0,0,255), 2
-            )
-
-            cv2.putText(
-                output,
-                f'{shown["label"]} {shown["conf"]:.2f}',
-                (x1, max(20,y1-8)),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.6, (0,0,255), 2
-            )
-
-            cv2.circle(output, (cx,cy), 5,
-                       (0,0,255), -1)
-
-            cv2.line(
-                output, (w//2,h//2), (cx,cy),
-                (0,255,255), 2
-            )
-
         if mode != "SCAN":
             scan_since = None
             remaining = 10.0
@@ -358,49 +361,22 @@ try:
 
             last_move = time.monotonic()
 
-        # ===== CCTV display =====
-        fps = 1 / max(time.monotonic()-start, 0.001)
-
-        cv2.drawMarker(
-            output, (w//2,h//2),
-            (0,255,0), cv2.MARKER_CROSS, 20, 2
-        )
-
-        color = (0,0,255) if mode == "TRACK" else (0,255,0)
-
-        lines = [
-            f"MODE: {mode}",
-            f"CMD PAN: {pan}  TILT: {tilt}",
-            f"FPS: {fps:.1f}",
-            f"ZONE: {scan_angles[scan_index]} deg",
-            f"SCAN: {scan_phase} {remaining:.1f}s" if mode == "SCAN" else f"ZONE PAUSED"
-        ]
-        if mode == "TRACK":
-            ex = target["cx"] - w // 2
-            ey = target["cy"] - h // 2
-            alignment = "ALIGNED" if abs(ex) <= DEAD_X and abs(ey) <= DEAD_Y else "ALIGNING"
-            lines.append(f"{alignment}  DX:{ex} DY:{ey}")
-
-        if motor_fault is not None:
-            lines[0] = "MODE: MOTOR FAULT"
-            lines.append("VIDEO ONLY - RESTART REQUIRED")
-            color = (0, 0, 255)
-
-        for i, text in enumerate(lines):
-            cv2.putText(
-                output, text, (10,25+i*28),
-                cv2.FONT_HERSHEY_SIMPLEX,
-                0.65, color, 2
-            )
-
-        # Save the same annotated frame shown in the CCTV monitor.
         if new_event:
-            save_event(target, output, pan, tilt)
+            # Keep the detailed overlays on the archived evidence frame.
+            fps = 1 / max(time.monotonic() - start, 0.001)
+            evidence = evidence_frame(frame, target, pan, tilt, fps,
+                                      scan_angles[scan_index], motor_fault)
+            save_event(target, evidence, pan, tilt)
+
+        live_overlay.draw(frame, mode=mode, pan=pan, tilt=tilt,
+                          zone=scan_angles[scan_index], remaining=remaining,
+                          moving=scan_phase == "MOVE_TO_ZONE" or tilt != TILT_DEFAULT,
+                          target=target, motor_fault=motor_fault)
 
         if bridge is not None:
-            bridge.submit_frame(output)
+            bridge.submit_frame(frame)
 
-        cv2.imshow("YOLOE AUTO CCTV", output)
+        cv2.imshow("YOLOE AUTO CCTV", frame)
 
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
