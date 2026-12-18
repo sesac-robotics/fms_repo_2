@@ -12,7 +12,7 @@ from cctv_ros_transport import RosPanTilt
 controller=RosPanTilt()
 try:
     print('Enter c=home/enable, a=right, d=left, w=up, s=down, x=disable, q=quit')
-    print('c moves to 15/130. No motion until c is entered.')
+    print('c moves to 10/130. No motion until c is entered.')
     while True:
         if select.select([sys.stdin],[],[],0.1)[0]:
             line=sys.stdin.readline()

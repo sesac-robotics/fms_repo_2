@@ -18,11 +18,11 @@ signal.signal(signal.SIGTERM, stop_on_signal)
 PORT = "/dev/ttyUSB0"
 BAUD = 115200
 
-PAN_MIN = 15
-PAN_MAX = 130
+PAN_MIN = 10
+PAN_MAX = 140
 TILT_MIN = 60
 TILT_DEFAULT = 130
-TILT_MAX = 160
+TILT_MAX = 165
 
 MOVE_INTERVAL = 0.15
 LOST_TIME = 3.0
@@ -131,7 +131,7 @@ try:
 
     pan, tilt = send("c")
 
-    scan_angles = [15, 65, 130]
+    scan_angles = [10, 65, 140]
     scan_index = 0
     scan_since = None
     tilt_down = True

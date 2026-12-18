@@ -13,9 +13,9 @@
 constexpr int PAN_PIN=19, TILT_PIN=18, STEP=1;
 constexpr int PIR_PIN = 26;
 constexpr uint32_t PIR_WARMUP_MS = 60000, PIR_PUBLISH_MS = 200;
-constexpr int PAN_MIN=15, PAN_MAX=130, TILT_MIN=60, TILT_MAX=160;
+constexpr int PAN_MIN=10, PAN_MAX=140, TILT_MIN=60, TILT_MAX=165;
 constexpr uint32_t WATCHDOG_MS=2000, MOVE_MS=100;
-constexpr int PAN_DEFAULT=15, TILT_DEFAULT=130;
+constexpr int PAN_DEFAULT=10, TILT_DEFAULT=130;
 int pan=PAN_DEFAULT, tilt=TILT_DEFAULT, reason=0;
 bool enabled=false, ready=false;
 uint32_t lastCommand=0, lastMove=0, ack=0;
@@ -32,7 +32,7 @@ int32_t statusData[5];
 uint32_t pirStartedAt;
 
 void pwm(int pin, int angle) {
-  int pulse=map(constrain(angle,pin==PAN_PIN ? 15 : 30,pin==PAN_PIN ? 150 : 160),0,180,1000,2000);
+  int pulse=map(constrain(angle,pin==PAN_PIN ? 10 : 30,pin==PAN_PIN ? 150 : 165),0,180,1000,2000);
   uint32_t duty=(uint32_t)pulse*65536UL/20000UL;
 #if ESP_ARDUINO_VERSION_MAJOR >= 3
   ledcWrite(pin,duty);
