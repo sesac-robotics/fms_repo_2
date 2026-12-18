@@ -6,6 +6,8 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import partial
 import hmac
+import io
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -15,6 +17,7 @@ import sqlite3
 from urllib.parse import parse_qs, urlsplit
 
 MAX_BODY = 16384
+MAX_SNAPSHOT = 2 * 1024 * 1024
 LABELS = {"wild pig": "WILD_BOAR_DETECTED", "person": "PERSON_DETECTED"}
 
 
@@ -69,11 +72,17 @@ class EventStore:
                 object_class TEXT NOT NULL, confidence REAL NOT NULL,
                 zone_id TEXT, payload TEXT NOT NULL,
                 UNIQUE(camera_id, event_id))''')
+            db.execute('''CREATE TABLE IF NOT EXISTS CctvSnapshot (
+                camera_id INTEGER NOT NULL, event_id TEXT NOT NULL,
+                jpeg BLOB NOT NULL, saved_at TEXT NOT NULL,
+                PRIMARY KEY(camera_id,event_id),
+                FOREIGN KEY(camera_id,event_id) REFERENCES CctvEvent(camera_id,event_id))''')
 
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
         try:
+            db.execute("PRAGMA foreign_keys=ON")
             with db:
                 yield db
         finally:
@@ -100,6 +109,28 @@ class EventStore:
                 WHERE id>? AND (? IS NULL OR camera_id=?) ORDER BY id LIMIT ?''',
                 (after, camera_id, camera_id, limit)).fetchall()
         return [dict(json.loads(p), id=i, received_at=t) for i, p, t in rows]
+
+
+    def put_snapshot(self, camera_id, event_id, jpeg):
+        if not 4 <= len(jpeg) <= MAX_SNAPSHOT or not jpeg.startswith(b'\xff\xd8') or not jpeg.endswith(b'\xff\xd9'):
+            raise ValueError('JPEG required')
+        with self.connect() as db:
+            if db.execute('SELECT id FROM CctvEvent WHERE camera_id=? AND event_id=?', (camera_id,event_id)).fetchone() is None:
+                raise LookupError('event not stored yet')
+            row = db.execute('SELECT jpeg FROM CctvSnapshot WHERE camera_id=? AND event_id=?', (camera_id,event_id)).fetchone()
+            if row:
+                if row[0] != jpeg:
+                    raise ValueError('snapshot already exists with different data')
+                return False
+            db.execute('INSERT INTO CctvSnapshot VALUES (?,?,?,?)',
+                       (camera_id,event_id,jpeg,datetime.now(timezone.utc).isoformat()))
+        return True
+
+    def snapshot(self, camera_id, event_id):
+        with self.connect() as db:
+            return db.execute('''SELECT e.id,s.jpeg FROM CctvSnapshot s JOIN CctvEvent e
+                ON e.camera_id=s.camera_id AND e.event_id=s.event_id WHERE s.camera_id=? AND s.event_id=?''',
+                (camera_id,event_id)).fetchone()
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -139,6 +170,10 @@ class Handler(BaseHTTPRequestHandler):
             except sqlite3.Error:
                 self.reply(503, {'detail': 'database unavailable'})
             return
+        if parts.path == '/cctv/snapshot':
+            return self.snapshot_get(parts.query)
+        if parts.path == '/cctv/evidence':
+            return self.evidence_get(parts.query)
         if parts.path != '/cctv/events':
             self.reply(404, {'detail': 'not found'})
             return
@@ -158,7 +193,10 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {'detail': 'database unavailable'})
 
     def do_POST(self):
-        if urlsplit(self.path).path != '/cctv/events':
+        parts = urlsplit(self.path)
+        if parts.path == '/cctv/snapshot':
+            return self.snapshot_post(parts.query)
+        if parts.path != '/cctv/events':
             self.reply(404, {'detail': 'not found'})
             return
         if not self.authorized():
@@ -184,6 +222,85 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(409, {'detail': str(e)})
         except sqlite3.Error:
             self.reply(503, {'detail': 'database unavailable'})
+
+
+    def snapshot_key(self, query):
+        q = parse_qs(query)
+        cid = int(q.get('camera_id', ['0'])[0])
+        eid = q.get('event_id', [''])[0]
+        if not 1 <= cid <= 255 or not 1 <= len(eid) <= 128:
+            raise ValueError('invalid snapshot key')
+        return cid, eid, q.get('download', ['0'])[0] == '1'
+
+    def snapshot_get(self, query):
+        if not self.authorized(): return
+        try:
+            cid, eid, download = self.snapshot_key(query)
+            row = self.store.snapshot(cid,eid)
+            if row is None:
+                self.reply(404, {'detail':'snapshot not found'}); return
+            self.send_response(200)
+            self.send_header('Content-Type','image/jpeg')
+            self.send_header('Content-Length',str(len(row[1])))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('X-Content-Type-Options','nosniff')
+            if download:
+                self.send_header('Content-Disposition',f'attachment; filename="cctv-{cid}-{row[0]}.jpg"')
+            self.end_headers()
+            self.wfile.write(row[1])
+        except ValueError:
+            self.reply(400, {'detail':'invalid snapshot key'})
+        except sqlite3.Error:
+            self.reply(503, {'detail':'database unavailable'})
+
+    def evidence_get(self, query):
+        if not self.authorized(): return
+        try:
+            cid, eid, _ = self.snapshot_key(query)
+            with self.store.connect() as db:
+                row = db.execute('''SELECT e.id,e.payload,e.received_at,s.jpeg FROM CctvEvent e
+                    JOIN CctvSnapshot s ON e.camera_id=s.camera_id AND e.event_id=s.event_id
+                    WHERE e.camera_id=? AND e.event_id=?''', (cid,eid)).fetchone()
+            if row is None:
+                self.reply(404, {'detail':'capture/log bundle not found'}); return
+            output = io.BytesIO()
+            log = dict(json.loads(row[1]), received_at=row[2], snapshot='capture.jpg')
+            with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:
+                archive.writestr('event.json',json.dumps(log,ensure_ascii=False,indent=2))
+                archive.writestr('capture.jpg',row[3])
+            raw = output.getvalue()
+            self.send_response(200)
+            self.send_header('Content-Type','application/zip')
+            self.send_header('Content-Length',str(len(raw)))
+            self.send_header('Content-Disposition',f'attachment; filename="cctv-{cid}-event-{row[0]}.zip"')
+            self.send_header('Cache-Control','no-store')
+            self.end_headers()
+            self.wfile.write(raw)
+        except ValueError:
+            self.reply(400,{'detail':'invalid evidence key'})
+        except sqlite3.Error:
+            self.reply(503,{'detail':'database unavailable'})
+
+    def snapshot_post(self, query):
+        if not self.authorized(): return
+        try:
+            cid, eid, _ = self.snapshot_key(query)
+            size = int(self.headers.get('Content-Length','0'))
+            if not 4 <= size <= MAX_SNAPSHOT or self.headers.get('Transfer-Encoding'):
+                self.reply(413, {'detail':'invalid snapshot size'}); return
+            if self.headers.get_content_type() != 'image/jpeg':
+                self.reply(415, {'detail':'image/jpeg required'}); return
+            jpeg = self.rfile.read(size)
+            if len(jpeg) != size:
+                raise ValueError('incomplete snapshot')
+            added = self.store.put_snapshot(cid,eid,jpeg)
+            self.reply(201 if added else 200, {'snapshot_saved':True,'camera_id':cid,'event_id':eid,'duplicate':not added})
+        except LookupError:
+            self.reply(404, {'detail':'event not stored yet'})
+        except ValueError:
+            self.reply(409, {'detail':'invalid or conflicting snapshot'})
+        except sqlite3.Error:
+            self.reply(503, {'detail':'database unavailable'})
 
 
 def make_server(host, port, db_path, token):

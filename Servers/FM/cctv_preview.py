@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 from functools import partial
 import hmac
 from http.cookies import SimpleCookie
@@ -19,24 +20,27 @@ from cctv_events import EventStore, Handler
 PAGE = '''<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>CCTV 노트북 수신 확인</title>
-<style>body{font:16px system-ui;background:#f3f5f7;color:#182532;max-width:1040px;margin:32px auto;padding:0 20px}h1{font-size:26px}section{background:white;padding:22px;border-radius:12px;margin:18px 0}img{max-width:100%;max-height:480px;background:#e5e9ed}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px;border-bottom:1px solid #dde3e8}small{color:#516171}#status{font-weight:600}button,input{padding:8px}#error{color:#a32222}</style>
+<style>body{font:16px system-ui;background:#f3f5f7;color:#182532;max-width:1040px;margin:32px auto;padding:0 20px}h1{font-size:26px}section{background:white;padding:22px;border-radius:12px;margin:18px 0}img{max-width:100%;max-height:480px;background:#e5e9ed}table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:10px;border-bottom:1px solid #dde3e8}small{color:#516171}#status{font-weight:600}button,input{padding:8px}#error{color:#a32222}#alertBox{position:sticky;top:12px;z-index:2;background:#fff0ee;border:2px solid #bd3226;padding:18px;border-radius:12px;margin:18px 0}#alertBox[hidden]{display:none}#alertTitle{color:#9c241b;font-size:22px}#alertMessage{font-size:19px;font-weight:600}.alertControls{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin:16px 0}</style>
 <h1>CCTV 노트북 수신 확인</h1><small>로컬 시험 · 실제 관제와 분리된 DB · 지도 위치 미설정</small>
+<div class="alertControls"><button id="audioToggle" aria-pressed="false">소리 알림 켜기</button><button id="alertTest">경고 멘트 시험</button><small id="audioStatus">화면 알림만 사용 중 · 소리를 사용하려면 버튼을 누르세요</small></div>
+<div id="alertBox" role="alert" aria-live="assertive" hidden><strong id="alertTitle"></strong><p id="alertMessage"></p><small id="alertTime"></small> <button id="alertDismiss">알림 닫기</button></div>
 <section><label>CCTV 번호 <input id="cid" type="number" min="1" max="255" value="1" style="width:60px"></label>
 <p id="status">영상 수신 대기 중</p><img id="video" alt="CCTV 영상 수신 대기" hidden><p id="error"></p></section>
-<section><h2>최근 DB 저장 기록</h2><p id="db">확인 중</p><table><thead><tr><th>탐지 시각</th><th>객체</th><th>신뢰도</th><th>PAN / TILT</th></tr></thead><tbody id="rows"></tbody></table><small>3프레임 확인 후 새 추적을 시작할 때 1건 저장합니다. 영상만 보이고 기록이 없으면 새 탐지 대상을 보여주세요.</small></section>
+<section><h2>최근 DB 저장 기록</h2><p id="db">확인 중</p><table><thead><tr><th>탐지 시각</th><th>객체</th><th>신뢰도</th><th>PAN / TILT</th><th>탐지 캡처</th></tr></thead><tbody id="rows"></tbody></table><small>3프레임 확인 후 새 추적을 시작할 때 1건 저장합니다. 영상만 보이고 기록이 없으면 새 탐지 대상을 보여주세요.</small></section>
 <script>
-const $=id=>document.getElementById(id);let busy=false,seq=0;
+const $=id=>document.getElementById(id);let busy=false,seq=0;const cursors=new Map();
 async function tick(){if(busy)return;busy=true;try{
 const cid=Number($('cid').value);if(!Number.isInteger(cid)||cid<1||cid>255)return;
-const r=await fetch('/preview/state?camera_id='+cid,{cache:'no-store'});if(!r.ok)throw Error('수신기 응답 '+r.status);
+const after=cursors.has(cid)?'&after='+cursors.get(cid):'';
+const r=await fetch('/preview/state?camera_id='+cid+after,{cache:'no-store'});if(!r.ok)throw Error('수신기 응답 '+r.status);
 const d=await r.json();const c=d.camera;
+cursors.set(cid,d.cursor);if(window.cctvAlerts)window.cctvAlerts.accept(d.alert_events);
 $('status').textContent=c&&c.age_s<2?'영상 수신 중 · '+c.frames+' 프레임 · '+c.age_s+'초 전':'영상 수신 대기/중단 · CCTV 송신 실행을 확인하세요';
 if(c&&c.age_s<2){const v=await fetch('/preview/frame?camera_id='+cid+'&n='+(++seq),{cache:'no-store'});if(v.ok){const blob=await v.blob();const old=$('video').src;$('video').src=URL.createObjectURL(blob);$('video').hidden=false;if(old.startsWith('blob:'))URL.revokeObjectURL(old);}}else{$('video').hidden=true;}
 $('db').textContent='CCTV '+cid+' 저장 합계 '+d.total+'건 · 최근 '+d.events.length+'건';$('rows').replaceChildren();
-for(const e of d.events){const tr=document.createElement('tr');for(const value of [e.timestamp,e.object==='wild pig'?'멧돼지':'사람',Math.round(e.confidence*100)+'%',e.pan+'° / '+e.tilt+'°']){const td=document.createElement('td');td.textContent=value;tr.appendChild(td);}$('rows').appendChild(tr);} $('error').textContent='';
+for(const e of d.events){const tr=document.createElement('tr');for(const value of [e.timestamp,e.object==='wild pig'?'멧돼지':'사람',Math.round(e.confidence*100)+'%',e.pan+'° / '+e.tilt+'°']){const td=document.createElement('td');td.textContent=value;tr.appendChild(td);}const cell=document.createElement('td');if(e.snapshot_available){const query=new URLSearchParams({camera_id:e.camera_id,event_id:e.event_id});const open=document.createElement('a');open.href='/cctv/snapshot?'+query;open.target='_blank';open.rel='noopener';open.textContent='캡처 보기';const save=document.createElement('a');save.href='/cctv/evidence?'+query;save.textContent='로그+캡처 저장';cell.append(open,document.createTextNode(' · '),save);}else{cell.textContent='캡처 대기/없음';}tr.appendChild(cell);$('rows').appendChild(tr);} $('error').textContent='';
 }catch(e){$('error').textContent='연결 확인 필요: '+e.message;$('video').hidden=true;}finally{busy=false;}}
-setInterval(tick,500);tick();
-</script></html>'''
+</script><script src="/preview/alerts.js"></script><script>setInterval(tick,500);tick();</script></html>'''
 
 
 class PreviewHandler(Handler):
@@ -89,12 +93,20 @@ class PreviewHandler(Handler):
             self.end_headers()
             self.wfile.write(raw)
             return
+        if path.path == '/preview/alerts.js':
+            if self.authorized():
+                self.binary(200, Path(__file__).with_name('cctv_alerts.js').read_bytes(), 'text/javascript; charset=utf-8')
+            return
         if path.path not in ('/preview/state', '/preview/frame'):
             return super().do_GET()
         if not self.authorized():
             return
         try:
-            cid = int(parse_qs(path.query).get('camera_id', ['1'])[0])
+            query = parse_qs(path.query)
+            cid = int(query.get('camera_id', ['1'])[0])
+            after = int(query['after'][0]) if 'after' in query else None
+            if after is not None and after < 0:
+                raise ValueError()
             if not 1 <= cid <= 255:
                 raise ValueError()
         except ValueError:
@@ -109,9 +121,20 @@ class PreviewHandler(Handler):
             return
         with self.store.connect() as db:
             total = db.execute('SELECT count(*) FROM CctvEvent WHERE camera_id=?', (cid,)).fetchone()[0]
-            rows = db.execute('SELECT payload FROM CctvEvent WHERE camera_id=? ORDER BY id DESC LIMIT 20', (cid,)).fetchall()
+            rows = db.execute('''SELECT e.payload,EXISTS(SELECT 1 FROM CctvSnapshot s WHERE s.camera_id=e.camera_id AND s.event_id=e.event_id) FROM CctvEvent e WHERE e.camera_id=? ORDER BY e.id DESC LIMIT 20''', (cid,)).fetchall()
+            latest = db.execute('SELECT COALESCE(MAX(id),0) FROM CctvEvent WHERE camera_id=?', (cid,)).fetchone()[0]
+            alerts = [] if after is None else db.execute('SELECT id,payload,received_at FROM CctvEvent WHERE camera_id=? AND id>? ORDER BY id LIMIT 100', (cid,after)).fetchall()
+        now = datetime.now(timezone.utc)
+        alert_events = []
+        for eid, payload, received in alerts:
+            e = json.loads(payload)
+            # Old outbox deliveries are records, not a new live intrusion warning.
+            e['alert_age_s'] = max((now-datetime.fromisoformat(received)).total_seconds(),
+                                     (now-datetime.fromisoformat(e['timestamp'])).total_seconds(), 0)
+            alert_events.append(e)
+        cursor = alerts[-1][0] if alerts else max(latest, after or 0)
         cam = next((c for c in self.cams.status() if c['kind']=='cctv' and c['id']==cid), None)
-        self.reply(200, {'camera': cam, 'total': total, 'events': [json.loads(r[0]) for r in rows]})
+        self.reply(200, {'camera': cam, 'total': total, 'events': [dict(json.loads(r[0]),snapshot_available=bool(r[1])) for r in rows], 'cursor': cursor, 'alert_events': alert_events})
 
     def do_POST(self):
         if self.local_host():

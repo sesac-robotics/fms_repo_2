@@ -104,3 +104,8 @@ ros2 run micro_ros_agent micro_ros_agent serial --dev /dev/ttyUSB0 -b 115200 -v4
 ## 같은 노트북에서 임시 FMS 확인 (2026-12-18)
 
 [노트북 시험 안내](LAPTOP_TEST.md)에 따라 `run_laptop_fms.sh`로 수신 화면을 열고, `run_laptop_cctv.sh`로 송신을 켠다. HTTP 18201/UDP 15000과 별도 시험 DB를 사용하며 운영 설정/DB와 구분한다.
+
+
+## 탐지 화면 경고·로그+캡처 저장 (2026-12-18)
+
+새 사람/멧돼지 탐지 경고와 선택형 경고음, 탐지 프레임·로그 연결 저장을 추가했다. 음성 안내는 사용하지 않는다. 노트북 화면에서 캡처 보기/로그+캡처 ZIP 저장을 제공한다. [노트북 안내](LAPTOP_TEST.md)를 따른다.

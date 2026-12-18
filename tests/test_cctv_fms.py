@@ -126,6 +126,11 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(rows[0]['pan'],91)
         self.assertIsNone(rows[0]['zone_id'])
         self.assertTrue((Path(self.tmp.name)/'events.jsonl').exists())
+        snapshot = ingress.EventStore(self.db).snapshot(1, rows[0]['event_id'])
+        self.assertIsNotNone(snapshot)
+        self.assertTrue(snapshot[1].startswith(bytes.fromhex('ffd8')))
+        decoded = cv2.imdecode(np.frombuffer(snapshot[1],dtype=np.uint8), cv2.IMREAD_COLOR)
+        self.assertEqual(decoded.shape,frame.shape)
 
     def test_video_matches_existing_fm_receiver(self):
         import numpy as np
@@ -192,6 +197,18 @@ class IntegrationTests(unittest.TestCase):
         self.assertEqual(state['total'],1)
         self.assertEqual(state['events'][0]['event_id'],'event-one')
         self.assertGreater(state['camera']['frames'],0)
+        self.assertEqual(state['alert_events'], [])  # Baseline does not replay old records.
+        cursor = state['cursor']
+        fresh = dict(event('fresh-alert'),timestamp=datetime.now().astimezone().isoformat())
+        self.assertEqual(self.request(base,fresh)[0],201)
+        with browser.open(base+'/preview/state?after='+str(cursor)) as response:
+            alerts = json.load(response)
+        self.assertEqual([a['event_id'] for a in alerts['alert_events']],['fresh-alert'])
+        self.assertLess(alerts['alert_events'][0]['alert_age_s'],15)
+        with browser.open(base+'/preview/state?after='+str(alerts['cursor'])) as response:
+            self.assertEqual(json.load(response)['alert_events'],[])
+        with browser.open(base+'/preview/alerts.js') as response:
+            self.assertIn('멧돼지가 감지되었습니다',response.read().decode())
         with browser.open(base+'/preview/frame') as response:
             self.assertEqual(response.headers['Content-Type'],'image/jpeg')
             self.assertTrue(response.read().startswith(bytes.fromhex('ffd8')))
@@ -200,6 +217,39 @@ class IntegrationTests(unittest.TestCase):
             browser.open(request)
         self.assertEqual(error.exception.code,403)
         error.exception.close()
+
+    def test_snapshot_retry_keeps_outbox_and_does_not_duplicate_log(self):
+        import cv2
+        import numpy as np
+        from unittest.mock import patch
+        url = self.server()
+        b = self.bridge(url)
+        image = Path(self.tmp.name)/'capture.jpg'
+        cv2.imwrite(str(image),np.zeros((480,640,3),dtype=np.uint8))
+        with patch.object(ingress.Handler,'snapshot_post',lambda self,query:self.reply(503,{'detail':'test unavailable'})):
+            b.record_detection(event(), {'box':(10,20,100,120)}, (640,480),snapshot_path=image)
+            wait_until(lambda:b.stats['event_errors']>0)
+            self.assertEqual(b.pending_count(),1)
+            self.assertEqual(len(ingress.EventStore(self.db).list()),1)
+            self.assertIsNone(ingress.EventStore(self.db).snapshot(1,'event-one'))
+        wait_until(lambda:b.pending_count()==0)
+        self.assertEqual(len(ingress.EventStore(self.db).list()),1)
+        with urlopen(Request(url+'/cctv/snapshot?camera_id=1&event_id=event-one&download=1',
+                headers={'Authorization':'Bearer '+TOKEN})) as response:
+            self.assertEqual(response.read(),image.read_bytes())
+            self.assertIn('attachment;',response.headers['Content-Disposition'])
+        import io,zipfile
+        with urlopen(Request(url+'/cctv/evidence?camera_id=1&event_id=event-one',
+                headers={'Authorization':'Bearer '+TOKEN})) as response:
+            self.assertEqual(response.headers['Content-Type'],'application/zip')
+            with zipfile.ZipFile(io.BytesIO(response.read())) as archive:
+                self.assertEqual(archive.read('capture.jpg'),image.read_bytes())
+                self.assertEqual(json.loads(archive.read('event.json'))['event_id'],'event-one')
+        # A duplicate snapshot must return success without replacing data.
+
+        req=Request(url+'/cctv/snapshot?camera_id=1&event_id=event-one',data=image.read_bytes(),
+                    headers={'Authorization':'Bearer '+TOKEN,'Content-Type':'image/jpeg'})
+        with urlopen(req) as response:self.assertEqual(response.code,200)
 
     def test_auth_failure_keeps_event_on_disk(self):
         b=self.bridge(self.server(),token='wrong-but-at-least-24-characters')

@@ -14,7 +14,7 @@ import struct
 import threading
 import time
 from urllib.error import HTTPError
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlencode
 from urllib.request import Request, build_opener, ProxyHandler, HTTPRedirectHandler
 
 LOG = logging.getLogger('cctv.fms')
@@ -47,6 +47,8 @@ class FmsBridge:
             db.execute('''CREATE TABLE IF NOT EXISTS pending (
                 event_id TEXT PRIMARY KEY, payload TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
                 next_at REAL NOT NULL DEFAULT 0, last_error TEXT)''')
+            if 'snapshot' not in {r[1] for r in db.execute('PRAGMA table_info(pending)')}:
+                db.execute('ALTER TABLE pending ADD COLUMN snapshot BLOB')
         self.frames = queue.Queue(maxsize=1)
         self.stop = threading.Event()
         self.wake = threading.Event()
@@ -78,7 +80,7 @@ class FmsBridge:
         finally:
             db.close()
 
-    def record_detection(self, event, target, frame_size):
+    def record_detection(self, event, target, frame_size, snapshot_path=None):
         width, height = frame_size
         x1, y1, x2, y2 = target['box']
         box = [max(0, min(width, int(x1))), max(0, min(height, int(y1))),
@@ -87,9 +89,10 @@ class FmsBridge:
             raise ValueError('empty detection box')
         payload = {k: event[k] for k in ('event_id', 'event', 'object', 'confidence', 'timestamp', 'pan', 'tilt')}
         payload.update(camera_id=self.camera_id, bbox=box, frame_size=[width, height], zone_id=None)
+        snapshot = Path(snapshot_path).read_bytes() if snapshot_path is not None else None
         with self.db() as db:
-            db.execute('INSERT INTO pending(event_id,payload) VALUES (?,?)',
-                       (payload['event_id'], json.dumps(payload, allow_nan=False)))
+            db.execute('INSERT INTO pending(event_id,payload,snapshot) VALUES (?,?,?)',
+                       (payload['event_id'], json.dumps(payload, allow_nan=False), snapshot))
         self.wake.set()
         return payload['event_id']
 
@@ -143,12 +146,12 @@ class FmsBridge:
             self.wake.clear()
             try:
                 with self.db() as db:
-                    row = db.execute('SELECT event_id,payload,attempts FROM pending WHERE next_at<=? ORDER BY rowid LIMIT 1',
+                    row = db.execute('SELECT event_id,payload,attempts,snapshot FROM pending WHERE next_at<=? ORDER BY rowid LIMIT 1',
                                      (time.time(),)).fetchone()
                 if row is None:
                     self.wake.wait(0.25)
                     continue
-                eid, payload, attempts = row
+                eid, payload, attempts, snapshot = row
                 try:
                     req = Request(self.url, data=payload.encode(), method='POST', headers={
                         'Content-Type': 'application/json', 'Authorization': 'Bearer '+self.token})
@@ -156,6 +159,15 @@ class FmsBridge:
                         reply = json.loads(response.read(8192))
                         if response.status not in (200, 201) or reply.get('saved') is not True or reply.get('event_id') != eid or reply.get('camera_id') != self.camera_id:
                             raise ValueError('invalid database acknowledgement')
+                    if snapshot is not None:
+                        query = urlencode({'camera_id':self.camera_id,'event_id':eid})
+                        url = self.url.rsplit('/events',1)[0] + '/snapshot?' + query
+                        req = Request(url, data=snapshot, method='POST', headers={
+                            'Content-Type':'image/jpeg','Authorization':'Bearer '+self.token})
+                        with opener.open(req,timeout=2) as response:
+                            saved = json.loads(response.read(8192))
+                            if response.status not in (200,201) or saved.get('snapshot_saved') is not True or saved.get('event_id') != eid or saved.get('camera_id') != self.camera_id:
+                                raise ValueError('invalid snapshot acknowledgement')
                     with self.db() as db:
                         db.execute('DELETE FROM pending WHERE event_id=?', (eid,))
                     self.stats['events_saved'] += 1

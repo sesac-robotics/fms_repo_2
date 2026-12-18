@@ -114,7 +114,7 @@ def save_event(target, image, pan, tilt):
 
     if bridge is not None:
         try:
-            bridge.record_detection(event, target, (image.shape[1], image.shape[0]))
+            bridge.record_detection(event, target, (image.shape[1], image.shape[0]), snapshot_path=path if saved else None)
         except Exception:
             logging.exception("FMS outbox save failed; local event retained, operator check required")
 
@@ -295,10 +295,6 @@ try:
                 (0,255,255), 2
             )
 
-        # ===== Save alert once per acquisition =====
-        if new_event:
-            save_event(target, output, pan, tilt)
-
         if mode != "SCAN":
             scan_since = None
             remaining = 10.0
@@ -396,6 +392,10 @@ try:
                 cv2.FONT_HERSHEY_SIMPLEX,
                 0.65, color, 2
             )
+
+        # Save the same annotated frame shown in the CCTV monitor.
+        if new_event:
+            save_event(target, output, pan, tilt)
 
         if bridge is not None:
             bridge.submit_frame(output)
