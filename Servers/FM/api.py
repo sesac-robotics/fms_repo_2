@@ -63,15 +63,20 @@ def make_app(m: Manager, data: dict, cams=None, ai=None, site=None, strawberry=N
             s["farm"] = site.farm_list()                 # 재배지 온습도 · 지붕 · 에어컨 · 히터 (12-18)
         return s
 
-    @app.post("/farm/{fid}/control")                     # FA → FC: 조명 · 서보 (관리자)
+    @app.post("/farm/{fid}/control")                     # FA: 지붕 · 에어컨 · 히터 수동/자동, 조명 · 서보는 → FC (관리자)
     def farm_control(fid: int, b: dict = Body(...)):
         if b.get("role") != "admin":
             raise FmError(403, "관리자만 할 수 있습니다")
         if not site or fid not in site.farms:
             raise FmError(404, "그런 재배지가 없습니다")
         target, value = b.get("target"), b.get("value")
+        if target in ("roof", "ac", "heater"):
+            if value not in ("auto", "on", "off"):
+                raise FmError(400, "value 는 auto · on · off")
+            site.control(fid, target, value, b.get("user_name") or "관리자")
+            return {"ok": True}
         if target not in ("light", "servo1", "servo2") or type(value) is not int or not (0 <= value <= (1 if target == "light" else 180)):
-            raise FmError(400, "target 은 light (0 · 1) · servo1 · servo2 (0 ~ 180)")
+            raise FmError(400, "target 은 roof · ac · heater (auto · on · off) · light (0 · 1) · servo1 · servo2 (0 ~ 180)")
         m.driver.farm_command(fid, target, value)
         return {"ok": True}
 

@@ -293,6 +293,16 @@
 
   // ---------- 모니터링: 온습도 장치 [FA] ----------
   var farmEls = {};
+  // 한 줄: 이름 · 지금 상태 · [자동][켜기][끄기]. 수동은 '자동'을 누를 때까지 그대로
+  function farmLine(fid, e, key, name, on, off) {
+    var d = e.dev[key] = { text: h("span", { class: "num" }), btn: {} };
+    [["auto", "자동"], ["on", on], ["off", off]].forEach(function (b) {
+      d.btn[b[0]] = h("button", { type: "button", onclick: function () {
+        act("/api/farm/" + fid + "/control", { target: key, value: b[0] }, name + " " + b[1] + (b[0] === "auto" ? "" : " (수동)"));
+      } }, b[1]);
+    });
+    return h("div", { class: "line" }, [h("label", null, name), d.text, h("div", { class: "seg", role: "group", "aria-label": name + " 조작" }, [d.btn.auto, d.btn.on, d.btn.off])]);
+  }
   function paintFarm() {
     var box = $("#farms");
     if (!S.farm.length) { if (!box.firstChild) box.appendChild(h("div", { class: "panel empty" }, "온습도 장치 연결 전")); return; }
@@ -303,17 +313,22 @@
       if (!e) {
         e = farmEls[f.id] = {};
         e.temp = h("b"); e.hum = h("b"); e.lux = h("b"); e.dot = h("span", { class: "dot" });
-        e.roof = h("span", { class: "num" }); e.ac = h("span", { class: "num" }); e.ht = h("span", { class: "num" });
+        e.dev = {};
         box.appendChild(e.el = h("div", { class: "panel farm" }, [h("div", { class: "ph" }, [h("span", null, name), h("span", { class: "sp" }), e.dot]),
           h("div", { class: "body" }, [h("div", { class: "big" }, [h("div", null, [e.temp, h("span", null, "온도")]), h("div", null, [e.hum, h("span", null, "습도")]), h("div", null, [e.lux, h("span", null, "조도 lx")])]),
-            h("div", { class: "line" }, [h("label", null, "지붕"), e.roof]),
-            h("div", { class: "line" }, [h("label", null, "에어컨"), e.ac]),
-            h("div", { class: "line" }, [h("label", null, "히터"), e.ht])])]));
+            farmLine(f.id, e, "roof", "지붕", "열기", "닫기"),
+            farmLine(f.id, e, "ac", "에어컨", "켜기", "끄기"),
+            farmLine(f.id, e, "heater", "히터", "켜기", "끄기")])]));
       }
       var ON = ["?", "꺼짐", "켜짐", "움직이는 중"], ROOF = ["?", "닫힘", "열림", "움직이는 중"];
       e.temp.textContent = f.temp_c == null ? "--" : f.temp_c.toFixed(1) + "°C"; e.hum.textContent = f.humidity == null ? "--" : f.humidity + "%";
       e.lux.textContent = f.illuminance == null ? "--" : f.illuminance;
-      e.roof.textContent = ROOF[f.roof || 0]; e.ac.textContent = ON[f.ac || 0]; e.ht.textContent = ON[f.heater || 0];
+      ["roof", "ac", "heater"].forEach(function (k) {
+        var d = e.dev[k], man = (f.manual || []).indexOf(k) >= 0, v = f[k] || 0;
+        d.text.textContent = (k === "roof" ? ROOF : ON)[v];
+        var now = !man ? "auto" : v === 2 ? "on" : "off";
+        Object.keys(d.btn).forEach(function (x) { d.btn[x].classList.toggle("on", x === now); d.btn[x].setAttribute("aria-pressed", x === now); });
+      });
       e.dot.className = "dot" + (f.online ? "" : " off");
     });
   }

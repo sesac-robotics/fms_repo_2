@@ -234,7 +234,7 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
     async def fl(tid: int, req: Request):
         return await send(req, f"/tasks/{tid}/follow")
 
-    @app.post("/api/farm/{fid}/control")                 # FA 재배지 조명 · 서보 (관리자, 12-18)
+    @app.post("/api/farm/{fid}/control")                 # FA 재배지 지붕 · 에어컨 · 히터 수동/자동 · 조명 · 서보 (관리자)
     async def fa(fid: int, req: Request):
         me = need(req, admin=True)
         return await relay("POST", f"/farm/{fid}/control", data={**await body(req), **person(me)})
