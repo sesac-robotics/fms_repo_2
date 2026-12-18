@@ -1,4 +1,4 @@
-"""LiDAR points (robot-frame angle rad left +, range m) and odom pose; safety checks (SPEC_common.md B)."""
+"""LiDAR points (robot-frame angle rad left +, range m) and odom pose; safety checks."""
 import math
 import time
 

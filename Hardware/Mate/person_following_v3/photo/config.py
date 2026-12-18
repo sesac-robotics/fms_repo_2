@@ -1,5 +1,5 @@
 """Photo mode options: base values (OPTIONS) with the photo values on top (PHOTO), speed caps. Always moves with Nav2.
-Meaning of each: SPEC_common.md H.
+
 Units m, s, rad; box sizes are fractions of the frame. Any option can be set on the command line (--max-lin 0.06)."""
 import argparse
 import math
@@ -41,7 +41,7 @@ OPTIONS = dict(
 
 # photo mode (farmer card, person 9.1 cm, on the saved 2.4 x 2.65 m map, moving with Nav2): only what differs.
 # stop_height 0.55 = stop 0.22 m from the camera (12-15, was 0.48 = 0.25 m)  [Claude 임시값, 사용자 확인 필요]
-# measured (SPEC_photo.md): whole card in view down to 20 cm, cut below; +2 cm for camera tilt / Nav2 tolerance.
+# measured: whole card in view down to 20 cm, cut below; +2 cm for camera tilt / Nav2 tolerance.
 # (theory 17.9 cm: camera 6.5 cm high, pitch 0, 2 % edge.) Candidates 0.55 = 22 cm / 0.48 = 25 cm.
 PHOTO = dict(
     person_height=0.091, distance_mode='camera', max_goal=1.0, max_aspect=0.8, relock_min_h=0.15,
