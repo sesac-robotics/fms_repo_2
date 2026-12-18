@@ -2,7 +2,7 @@
 --fms: no camera; each AI-server sighting (follow_cmd) comes in as one box (vision.box_from), frame None.
 Photo mode: every move goes through Nav2 (FOLLOW goal toward the card, PURSUE goal, SEARCH spin);
 only the close-range turn toward the card is our own command. Our own safety (guard) on every command.
-Rules: SPEC_photo.md A. Every log text: SPEC_common.md G (keep it in step with this file)."""
+"""
 import math
 import time
 

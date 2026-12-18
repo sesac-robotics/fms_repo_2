@@ -5,7 +5,6 @@
 - `photo/`: 카메라 송신, 추종 제어, FM·Nav2 연동 및 설정.
 - `Servers/AI/follow/`: 추종 AI 서버는 저장소 루트의 `Servers/AI/follow/`에 있다.
 - 미션 노드와 실행 스크립트: `Hardware/Mate/pinky_autonomy/farmmate_mission/`, `Hardware/Mate/farmmate/start_all.sh`.
-- FM 연동 설명: `Docs/FMS_follow_proposal.md`.
 
 팀 실행 시 `mate.env`의 `FOLLOW=true`로 추종을 활성화하고, 추종 카메라와 같은 카메라를 쓰는 비전 노드는 `VISION=0`으로 실행한다. FM 호스트는 환경에 맞게 `FM_HOST`로 지정한다. 비전 장애물 회피를 켠 설정에서는 비전 노드 가동 여부를 별도로 확인해야 한다. 설치 및 상세 옵션은 [photo/README.md](photo/README.md)를 참조한다.
 
