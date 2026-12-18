@@ -17,6 +17,8 @@
   <exec_depend>launch_ros</exec_depend>
   <exec_depend>ament_index_python</exec_depend>
   <exec_depend>farmmate_msgs</exec_depend>
+  <exec_depend>pinky_interfaces</exec_depend>  <!-- 12-18 상태별 LED: SetLed -->
+  <exec_depend>pinky_led</exec_depend>
   <exec_depend>python3-yaml</exec_depend>
   <exec_depend>python3-numpy</exec_depend>
   <exec_depend>rcl_interfaces</exec_depend>  <!-- 12-16 추종 상태: Nav2 get/set_parameters -->

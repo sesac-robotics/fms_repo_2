@@ -486,7 +486,7 @@ class PathSeg(NavSeg):
     DEFAULTS = dict(NavSeg.DEFAULTS, map=None, controller='FollowPathGraph', checker='general_goal_checker', arc_fit=True,
                     turn_deg=30.0, turn_w=0.2, turn_tol=3.0, turn_timeout=30.0, end_tol=0.14,
                     turn_check=True, turn_checks=2, track_giveup=8.0, foot=None,
-                    rev_exit=False, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
+                    rev_exit=False, fwd_exit=False, fwd_exit_deg=75.0, fwd_exit_clear=0.007, rev_controller='FollowPathReverse', rev_checker='general_goal_checker',
                     moving=False, near_node=0.10, turn_guard=True, back_out=True, back_deg=120.0,
                     reroute=True, graph_nodes=None, graph_adj=None, here_r=0.15, creep_max=0.12, creep_v=0.03)
     # turn_guard (12-16 jiu): 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄 (io.sweep_check). 지도에 없는 점이 있으면 서서 기다리고,
@@ -495,6 +495,8 @@ class PathSeg(NavSeg):
     # reroute (12-16 사용자): 가야 할 방향으로 지도상 돌 수 없을 때 지금 노드(here_r 안)에서 앞으로 갈 수 있는 이웃이 있으면
     #   움직이지 않고 FAILED 'REROUTE at=<노드> fwd=<이웃,…>' → 관제가 그 이웃으로 시작하는 길을 다시 줌 (README_followpath 7절).
     #   앞으로 갈 이웃이 없을 때만 back_out (곧은 줄 안 후진). 둘 다 안 되면 'REROUTE … fwd=' (사람 확인)
+    # fwd_exit (12-18, rev_exit 일 때만): 제자리 회전이 안 되면 후진 호 전에 '조금 돌고 앞으로 휘어 나가기' 를 먼저 찾음 (path_plan.plan_exit_fwd).
+    #   바구니형 C2 → CA2 → N1 (46°) 이 후진 호로 C1 자리를 돌아 나오던 것. 첫 방향이 fwd_exit_deg 넘으면 (CA3 · CA4 90°) 예전처럼 후진 호
     # back_out (12-16 mate4 F1W): 가야 할 방향이 back_deg 넘게 뒤쪽이고 지도상 돌 자리가 없으면 (좁은 줄 막다른 곳)
     #   경로를 뒤로 따라가다 돌 수 있는 첫 노드에서 섬 (rev_controller) → 거기서 돌아 앞으로. 끝 노드까지 못 돌면 끝까지 후진
     # moving: 앞 명령의 경로를 달리는 중에 이어받음 (MoveRunner keep_nav) → 제자리 회전하지 않음 (가는 중이라 RPP 가 호로 이어 감).
@@ -512,7 +514,7 @@ class PathSeg(NavSeg):
         self.poses, self.prog, self.kind_note = [], 0, ''
         self.via_base, self.via_idx = 0, []
         self.checks, self.expect_yaw = 0, None
-        self.rev, self.rev_note = None, ''
+        self.rev, self.rev_note, self.fwd = None, '', None
         self.creep = None
         self.turn_block_t = self.turn_clear_t = None
         self.fit = None
@@ -581,7 +583,7 @@ class PathSeg(NavSeg):
         """지금 자리 → 남은 노드. 반환: 먼저 돌 방향(rad) 또는 None"""
         import path_plan
         pose = io.pose()
-        self.rev = None
+        self.rev = self.fwd = None
         left = list(range(self.passed, len(self.via) + 1))          # 남은 노드 번호 (len(via) = 목표)
         pts = self._nodes_left()
         full_pts, full_left, skipped_past = list(pts), list(left), False
@@ -636,11 +638,28 @@ class PathSeg(NavSeg):
         names = [v.get('name', '?') for v in self.via[self.passed:]] + [self.name]
         cn = ' '.join(f'{names[i - 1] if 0 < i <= len(names) else "?"}:{r}cm/{m}' for i, r, m in corners)
         self.kind_note = f'경로 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m ({kind}{" " + cn if cn else ""})'
+        if (pose is not None and self.p['moving'] and self.passed == 0 and self.p['rev_exit'] and self.p['fwd_exit'] and self.fit is not None
+                and self.fit.clearance(self.poses) < 0.025):
+            # 휘어 나가는 중에 다음 MOVE (관제가 다음 노드를 잡음): 지금 자리 → 노드로 곧게 이으면 꼬리가 벽에 닿음 → 지금 방향에서 휘는 길로 (더 돌지 않음)
+            ex = self._plan_fwd(pose, pts[1:], max_turn_deg=0)
+            if ex is not None and ex['clear'] > self.fit.clearance(self.poses):
+                self._use_fwd(ex)
+                self.fwd = None
+                return None
         if pose is None or len(self.poses) < 2 or float(self.p['turn_deg']) <= 0 or self.p['moving']:
             return None
         target = path_plan.start_heading(self.poses)
         err = wrap(target - pose[2])
-        if abs(math.degrees(err)) <= float(self.p['turn_deg']):
+        small = abs(math.degrees(err)) <= float(self.p['turn_deg'])
+        if (self.p['rev_exit'] and self.p['fwd_exit'] and self.fit is not None and abs(math.degrees(err)) <= float(self.p['fwd_exit_deg'])
+                and (kind == 'old' if small else not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target))):
+            ex = self._plan_fwd(pose, pts[1:])
+            if ex is not None:
+                self._use_fwd(ex)
+                io.log(f'{self.label()} 첫 방향 {math.degrees(err):+.0f}° 인데 지도상 돌 자리 없음 → {self.kind_note}')
+                return ex['turn_to'] if abs(math.degrees(wrap(ex['turn_to'] - pose[2]))) > float(self.p['turn_tol']) else None
+            io.log(f'{self.label()} 앞으로 휘어 나갈 길 없음 (벽 여유 {float(self.p["fwd_exit_clear"]) * 100:.1f}cm 기준)')
+        if small:
             return None
         if not path_plan.sweep_ok(self.fit, pose[0], pose[1], pose[2], target):
             d = path_plan.creep_spot(self.fit, pose, target, float(self.p['creep_max'])) if float(self.p['creep_max']) > 0 else None
@@ -726,6 +745,7 @@ class PathSeg(NavSeg):
                 return RUNNING
             if p['obstacle'] and hasattr(io, 'sweep_check') and pose is not None:
                 why = io.sweep_check(pose[2], pose[2], p['foot'])
+                self.creep_block = why               # LED 표시용 (led_status)
                 if why:
                     io.cmd(0.0, 0.0)
                     if now - self.t_phase > float(p['obstacle_timeout']):
@@ -864,12 +884,16 @@ class PathSeg(NavSeg):
                 self._skip_passed_via(io)
                 if self._past_end(pose):
                     io.nav_cancel()
+                    if self.fwd is not None and self.fwd.get('stop'):
+                        return self._fwd_stopped(io, now)
                     if p['obstacle']:
                         io.obstacle_watch(None)
                     self.passed = len(self.via)
                     self.note = f'경로 끝을 살짝 지나 도착으로 봄 ({math.dist(pose[:2], self.goal[:2]) * 100:.1f}cm)'
                     return DONE
         r = NavSeg.tick(self, io, now)
+        if r == DONE and self.fwd is not None and self.fwd.get('stop'):
+            return self._fwd_stopped(io, now)
         if r == DONE and not self.note.startswith('경로'):
             pose = io.pose()
             if pose:
@@ -902,7 +926,52 @@ class PathSeg(NavSeg):
         self.turn_block_t = self.turn_clear_t = None
         return None
 
+    def _plan_fwd(self, pose, pts, **kw):
+        """앞으로 휘어 나가는 길. 노드가 하나만 남았으면 그 노드의 이웃(출발한 쪽 · 충전 칸 앞 노드 빼고)으로 이어질 길로 만들어 노드 옆에서 섬"""
+        import path_plan
+        kw['min_clear'] = float(self.p['fwd_exit_clear'])
+        if len(pts) > 1:
+            if path_plan.corner_fits(self.fit, pts):
+                return path_plan.plan_exit_fwd(pose, pts, self.fit, **kw)
+            # 다음 모퉁이의 호가 들어갈 자리가 없음 (N1 → O1 → H1: 19cm 안에 두 번 휨 → 추종이 못 따라가 벽에 닿음)
+            # → 다음 노드 옆까지만 가서 서고, 거기서 평소처럼 남은 길
+            st = path_plan.plan_exit_fwd_stop(pose, pts[0], [pts[1]], self.fit, **kw)
+            return dict(st, stop=True) if st is not None else None
+        nodes, adj = self.p.get('graph_nodes') or {}, self.p.get('graph_adj') or {}
+        beyond = [tuple(nodes[n]) for n in adj.get(self.name, ()) if n in nodes
+                  and math.dist(nodes[n], pose[:2]) > math.dist(pts[0], pose[:2]) and abs(wrap(
+                      math.atan2(nodes[n][1] - pts[0][1], nodes[n][0] - pts[0][0]) - pose[2])) < math.radians(120)]
+        return path_plan.plan_exit_fwd_stop(pose, pts[0], beyond, self.fit, **kw)
+
+    def _use_fwd(self, ex):
+        """앞으로 휘어 나가는 경로를 보낼 경로로. 경유 노드 번호도 이 경로로 다시"""
+        import path_plan
+        self.fwd, self.poses, self.prog = ex, ex['path'], 0
+        self.via_base, self.via_idx, k = self.passed, [], 0
+        for v in self.via[self.passed:][:1 if ex.get('stop') else None]:
+            k = min(range(k, len(self.poses)), key=lambda j: math.dist(self.poses[j][:2], (float(v['x']), float(v['y']))))
+            self.via_idx.append(k)
+        self.kind_note = (f'앞으로 휘어 나감 {len(self.poses)}점 {path_plan.length(self.poses):.2f}m (먼저 {ex["turn_deg"]:+.0f}°, '
+                          f'벽 여유 {ex["clear"] * 100:.1f}cm)')
+
+    def _fwd_stopped(self, io, now):
+        """앞으로 나가 다음 노드 옆에 섬 → 그 노드는 지난 것으로 하고 남은 경로를 평소처럼 (필요하면 제자리 회전)"""
+        if self.p['obstacle']:
+            io.obstacle_watch(None)
+        self.passed = self.via_base + 1              # NavSeg 는 끝나면 경유 노드를 모두 지난 것으로 셈 → 다음 노드까지만
+        self.fwd, self.note, self.p['moving'] = None, '', False
+        io.log(f'{self.label()} 앞으로 나가 {self.via[self.passed - 1].get("name", "?")} 옆에 섬 → 남은 경로')
+        self.phase, self.t_phase = 'connect', now
+        return RUNNING
+
     def _after_turn(self, io, now):
+        if self.fwd is not None:                     # 앞으로 나가기 전 작은 회전을 마침 → 또 돌지 않고 지금 자리에서 경로만 다시 (없으면 처음 경로)
+            pose = io.pose()
+            ex = self._plan_fwd(pose, self._nodes_left(), max_turn_deg=0) if pose is not None else None
+            if ex is not None:
+                self._use_fwd(ex)
+            self.turn_to, self.phase, self.t_phase = None, 'send', now
+            return RUNNING
         if self.rev is not None:                     # 후진 호 앞 작은 회전을 마침 → 다시 찾지 않고 (반대쪽으로 또 돌게 됨) 지금 자리에서 호만 다시
             import path_plan
             pose = io.pose()

@@ -92,6 +92,9 @@ DEFAULT_CFG = dict(
     path_footprint=None,          # path: 몸 꼭짓점 [[x, y], …] base 기준 (지도 검사 · 제자리 회전 가능 판단). 없으면 바구니형
                                   #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
     path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
+    path_fwd_exit=True,           # path: 위 후진 호 전에 '조금(≤20°) 돌고 앞으로 휘어 나가기' 를 먼저 찾음 (12-18, 바구니형 C2 → CA2 → N1).
+                                  #   첫 방향이 75° 넘는 CA3 → R5 · CA4 → R6 은 그대로 후진 호. path_rev_exit 가 켜진 로봇만
+    path_fwd_exit_clear=0.007,    # path: 앞으로 나가는 길의 벽 여유 최소 (m). 모자라면 후진 호. 시뮬(fwd_exit_sim): 이 값에서 실제 여유 최소 1.1cm
     path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
     path_back_out=True,           # path: 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽(120° 넘게)이고 돌 자리가 없으면 줄을 따라 후진해
                                   #   돌 수 있는 첫 노드까지 → 거기서 돌아 앞으로 (12-16 mate4 F1W → F1E, 2.5초마다 FAILED 반복)
@@ -364,6 +367,7 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              controller=str(cfg['path_controller']),
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
              rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
+             fwd_exit=bool(cfg['path_fwd_exit']), fwd_exit_clear=float(cfg['path_fwd_exit_clear']),
              turn_guard=bool(cfg['path_turn_guard']),
              back_out=bool(cfg['path_back_out']), reroute=bool(cfg['path_reroute']),
              graph_nodes=cfg.get('graph_nodes') or None,
@@ -829,10 +833,12 @@ class MoveRunner:
         self.now = 0.0
         self.events = []
         self.history = []          # (cmd_no, 결과) — 기록용
+        self.failed = False        # 마지막 명령이 FAILED 로 끝났고 새 명령이 아직 없음 (LED 표시용)
         self.follow = FollowMode(cfg)
         self.pending = None           # 추종 값 되돌리는 동안 미뤄 둔 move_cmd (12-16)
 
     def _emit(self, state, node='', message=''):
+        self.failed = state == FAILED
         self.events.append((state, self.cmd.cmd_no, node, message))
 
     def busy(self):
@@ -944,6 +950,7 @@ class MoveRunner:
             self.history.append((self.cmd.cmd_no, '바뀜'))
         self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
         self.obst = self.obst_clear_t = None
+        self.failed = False
         if cmd.type == STOP:
             io.cmd(0.0, 0.0)
             io.log(f'move_cmd {cmd.describe()}: 정지')

@@ -479,6 +479,89 @@ def _rev_arc(fit, x, y, h, goal, r, sgn, step=0.01, max_len=1.5):
     return pts
 
 
+def plan_exit_fwd(pose, pts, fit, near=0.10, min_clear=0.007, enough=0.025, max_turn_deg=20, step_deg=5):
+    """(조금 돌고) 앞으로 휘어 나가 그래프 선에 타기 (12-18, 바구니형 CA2 → N1: 46° 를 제자리로 못 돌아 후진 호로 C1 쪽을 돌던 것).
+    pts = 남은 노드 [(x, y), …] (첫 점 = 바로 다음 노드). 경로 = 지금 자리 → 보는 쪽으로 s → 다음 노드 뒤 선분 위 j → 나머지 노드, 꺾이는 곳은 호.
+    다음 노드에서 near 안을 지나야 하고, 회전 · 경로 모두 몸이 벽에서 min_clear 넘게 떨어져야 함.
+    고르는 순서: 여유 (enough 까지만 셈) 큰 것 → 덜 도는 것 → 노드에 가까운 것. → plan_exit 과 같은 dict + clear, 또는 None"""
+    if fit is None or not pts:
+        return None
+    x, y, yaw = pose
+    n1 = pts[0]
+    want = wrap(math.atan2(n1[1] - y, n1[0] - x) - yaw)
+    if len(pts) > 1:
+        L = math.dist(n1, pts[1])
+        joins = [(n1[0] + (pts[1][0] - n1[0]) * j / L, n1[1] + (pts[1][1] - n1[1]) * j / L)
+                 for j in (0.0, 0.05, 0.10, 0.15, 0.20, 0.30) if j < L - 0.02] if L > 0.02 else [n1]
+    else:
+        joins = [n1]
+    # 뒤쪽 모퉁이 (O1 → H1 등) 는 평소 경로 (plan) 처럼 모퉁이마다 맞는 반지름 (18cm 고정이면 O1 → H1 에서 벽에 닿음)
+    later = [best_radius(fit, pts[i - 1], pts[i], pts[i + 1])[0] or OLD_RADIUS for i in range(1, len(pts) - 1)] + [OLD_RADIUS]
+    best = None
+    for k in range(0, max_turn_deg + 1, step_deg):
+        h = wrap(yaw + math.copysign(math.radians(k), want))
+        turn_clear = fit.clearance([(x, y, yaw + math.copysign(math.radians(a), want)) for a in range(0, k + 1, 2)] + [(x, y, h)])
+        if turn_clear < min_clear or not sweep_ok(fit, x, y, yaw, h):
+            break                                    # 이만큼도 못 돎 → 더 큰 각도 안 됨
+        for s in (0.04, 0.07, 0.10, 0.13, 0.16, 0.19, 0.22, 0.25, 0.28):
+            p1 = (x + s * math.cos(h), y + s * math.sin(h))
+            for q in joins:
+                for r1 in (0.08, 0.12, 0.16, 0.20, 0.35):
+                    for r2 in ((0.12, 0.35) if len(pts) > 1 else (0.12,)):
+                        d = dense_path([(x, y), p1, q] + list(pts[1:]), radii=[0.1, r1, r2] + later[:len(pts) - 1], long_arc=True)
+                        miss = min(math.dist(a, n1) for a in d)
+                        if miss > near or (len(pts) == 1 and miss > 0.03):
+                            continue
+                        poses = with_yaw(d)
+                        # 경로의 첫 방향은 보는 쪽 (s 가 짧아 호가 바로 시작해도)
+                        if abs(wrap(poses[0][2] - h)) > math.radians(12) or not fit.fits_path(poses):
+                            continue
+                        c = min(turn_clear, fit.clearance(poses))
+                        if c < min_clear:
+                            continue
+                        key = (round(min(c, enough), 3), -k, -round(miss, 2), round(c, 3))
+                        if best is None or key > best[0]:
+                            best = (key, h, poses, k, c, miss)
+        if best is not None and best[0][0] >= enough:
+            break                                    # 여유가 충분 → 더 돌 필요 없음
+    if best is None:
+        return None
+    _, h, poses, k, c, miss = best
+    return dict(turn_to=h, path=poses, turn_deg=round(math.degrees(wrap(h - yaw)), 1), clear=c, miss=miss)
+
+
+def corner_fits(fit, pts, used=0.10):
+    """pts[0] 에서 휘어 들어온 뒤 (선분 앞쪽 used 를 씀) pts[1] 모퉁이의 맞는 호가 남은 선분에 들어가는가"""
+    if len(pts) < 3:
+        return True
+    (ax, ay), (bx, by), (cx, cy) = (p[:2] for p in pts[:3])
+    bend = abs(wrap(math.atan2(cy - by, cx - bx) - math.atan2(by - ay, bx - ax)))
+    if bend < math.radians(20):
+        return True
+    r = best_radius(fit, pts[0], pts[1], pts[2])[0] or OLD_RADIUS
+    return r * math.tan(min(bend, math.radians(150)) / 2) <= math.dist(pts[0][:2], pts[1][:2]) - used
+
+
+def plan_exit_fwd_stop(pose, node, beyond, fit, near=0.08, **kw):
+    """다음 노드 하나만 왔을 때 (관제가 그다음 노드를 아직 못 잡음) 앞으로 나가 그 노드에 (옆 near 안) 서기 (12-18, 16:43 mate2 [N1]).
+    노드에 딱 서려면 벽 여유가 없는 자리가 많음 → 그 노드의 이웃(beyond)으로 이어 가는 길을 만들어 노드와 가장 가까운 점에서 자름.
+    딱 서는 길과 자른 길 중 여유 1cm 이 되는 것 → 노드에 가까운 것 → 덜 도는 것 (노드에서 멀리 서면 다음에 O1 쪽으로 돌 때 좁음)"""
+    found = []
+    ex = plan_exit_fwd(pose, [node], fit, **kw)
+    if ex is not None:
+        found.append(ex)
+    for b in beyond:
+        ex = plan_exit_fwd(pose, [node, b], fit, near=near, **kw)
+        if ex is None:
+            continue
+        k = min(range(len(ex['path'])), key=lambda i: math.dist(ex['path'][i][:2], node))
+        if k >= 2:
+            found.append(dict(ex, path=ex['path'][:k + 1]))
+    if not found:
+        return None
+    return max(found, key=lambda e: (round(min(e['clear'], 0.010), 3), -round(e['miss'], 2), -abs(e['turn_deg'])))
+
+
 def plan_exit(pose, goal, fit, radii=(0.08, 0.12, 0.18, 0.25), max_turn_deg=60, step_deg=5):
     """(조금 돌고) 후진 호로 goal 까지. → dict(turn_to, path, turn_deg) 또는 None. 도는 각이 작은 것 → 경로가 짧은 것.
     path 점 방향 = 로봇이 바라보는 쪽 (FollowPathReverse)"""
