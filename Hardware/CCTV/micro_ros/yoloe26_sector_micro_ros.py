@@ -134,6 +134,7 @@ try:
     scan_angles = [30, 65, 120]
     scan_index = 0
     scan_since = None
+    tilt_down = True
     scan_phase = "MOVE_TO_ZONE"
     remaining = 10.0
     last_move = time.monotonic()
@@ -282,43 +283,33 @@ try:
                 cmd, last_track_axis = tracking_command(ex, ey, pan, tilt, last_track_axis)
 
             elif mode == "SCAN":
-
-                # Return tilt to center
-                if tilt < TILT_DEFAULT:
-                    cmd = "s"
-
-                elif tilt > TILT_DEFAULT:
-                    cmd = "w"
-
+                goal = scan_angles[scan_index]
+                if scan_since is None and tilt != TILT_DEFAULT:
+                    # Reset to the top of the sweep before moving to a new PAN position.
+                    cmd = "s" if tilt < TILT_DEFAULT else "w"
+                    scan_phase = "MOVE_TO_ZONE"
+                elif pan != goal:
+                    cmd = "d" if pan < goal else "a"
+                    scan_since = None
+                    scan_phase = "MOVE_TO_ZONE"
+                    remaining = 10.0
                 else:
-                    goal = scan_angles[scan_index]
-
-                    if pan < goal:
-                        cmd = "d"
+                    if scan_since is None:
+                        scan_since = now
+                        tilt_down = True
+                    remaining = max(0.0, 10.0 - (now - scan_since))
+                    if remaining == 0:
+                        scan_index = (scan_index + 1) % len(scan_angles)
                         scan_since = None
                         scan_phase = "MOVE_TO_ZONE"
                         remaining = 10.0
-
-                    elif pan > goal:
-                        cmd = "a"
-                        scan_since = None
-                        scan_phase = "MOVE_TO_ZONE"
-                        remaining = 10.0
-
                     else:
-                        if scan_since is None:
-                            scan_since = time.monotonic()
-
-                        elapsed = time.monotonic() - scan_since
-
                         scan_phase = "SCAN"
-                        remaining = max(0, 10.0 - elapsed)
-
-                        if remaining <= 0:
-                            scan_index = (scan_index + 1) % len(scan_angles)
-                            scan_since = None
-                            scan_phase = "MOVE_TO_ZONE"
-                            remaining = 10.0
+                        if tilt >= TILT_MAX:
+                            tilt_down = False
+                        elif tilt <= TILT_DEFAULT:
+                            tilt_down = True
+                        cmd = "s" if tilt_down else "w"
 
             if cmd:
                 pan, tilt = send(cmd)
