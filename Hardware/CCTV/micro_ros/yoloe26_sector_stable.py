@@ -29,7 +29,8 @@ TILT_MIN = 60
 TILT_DEFAULT = 130
 TILT_MAX = 165
 
-MOVE_INTERVAL = 0.15
+SCAN_MOVE_INTERVAL = 0.15
+TRACK_MOVE_INTERVAL = 0.12
 LOST_TIME = 3.0
 CONF = 0.15
 CONFIRM_FRAMES = 3
@@ -313,7 +314,8 @@ try:
             remaining = 10.0
 
         # ===== Servo control =====
-        if ser is not None and now - last_move >= MOVE_INTERVAL:
+        move_interval = TRACK_MOVE_INTERVAL if mode == "TRACK" else SCAN_MOVE_INTERVAL
+        if ser is not None and now - last_move >= move_interval:
 
             cmd = None
 
