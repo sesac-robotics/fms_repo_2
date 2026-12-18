@@ -1,3 +1,6 @@
+> **최신 main 연동 안내 (2026-12-18)**
+> 실제 관제는 main의 `Servers/FM/fms.sh`가 기본으로 8201 이벤트 수신기와 UDP 5000 영상 수신을 실행한다. CCTV PC는 `fms.local.sh`에 관제 주소·토큰을 넣고 `bash run_fms_cctv.sh`로 전송한다. 관제 DB는 최신 `FM.sql`의 CctvEvent 한 테이블에 사진까지 저장한다. 아래 노트북 임시 시험 화면은 별도 DB와 수신기를 사용한다.
+
 # CCTV 영상·탐지 이벤트·DB 연결
 
 구현 대상은 최신 `yoloe26_sector_stable.py` / `run_fms_cctv.sh`이다. 구형/시험용 다른 실행 파일에는 전송 기능을 추가하지 않았다. FMS 주소가 없으면 기존 `run_sector_stable.sh`는 로컬 CCTV로 실행된다. 지도 구역은 설치 위치를 받기 전이므로 DB에 `zone_id=null`로 저장한다.
@@ -51,7 +54,7 @@ bash run_fms_cctv.sh
 
 - 기존 선택 대상이 **3프레임 확인되어 새로 추적을 시작할 때** 이벤트 1건을 전송한다. 모든 프레임/모든 객체를 무제한 기록하는 방식은 아니다. 객체를 놓친 뒤 다시 획득하면 새 UUID로 새 이벤트가 생긴다.
 - person / wild pig, 신뢰도, 탐지 시각(시간대 포함), 카메라 ID, 영상 픽셀 bbox/크기, PAN/TILT 명령각을 저장한다. 지도 실측 좌표는 포함하지 않는다.
-- 로컬 JPEG/JSONL 저장은 유지한다. 새 탐지 순간의 모니터 프레임(JPEG)을 이벤트와 함께 업로드해 같은 DB의 CctvSnapshot에 저장한다. DB의 bbox는 영상 좌표다.
+- 로컬 JPEG/JSONL 저장은 유지한다. 새 탐지 순간의 모니터 프레임(JPEG)을 이벤트와 함께 업로드해 관제 DB의 CctvEvent에 저장한다 (노트북 임시 시험은 CctvSnapshot 사용). DB의 bbox는 영상 좌표다.
 - 이벤트를 로컬 outbox(SQLite)에 먼저 보관하고, 서버의 DB 저장 응답을 확인한 뒤에만 대기열에서 지운다. 네트워크/인증/DB 오류는 최대 30초 간격으로 재시도한다. 프로그램 재시작 시 미전송 데이터를 다시 처리한다. 대기열/이벤트 폴더를 삭제하면 미전송 데이터도 사라진다.
 - 서버는 `(camera_id, event_id)`로 중복을 방지한다. 동일 ID/다른 데이터는 409이며 원본 기록을 덮어쓰지 않는다. 잘못된 토큰/이벤트는 대기열에 남고 오류를 출력하므로 설정을 수정해야 한다. 대기열 크기 제한이나 자동 폐기는 없으므로 장기 장애 시 디스크 사용량을 확인한다.
 - JPEG 인코딩/UDP와 HTTP 재시도는 별도 스레드에서 수행한다. 오래된 미전송 영상은 최신 프레임으로 교체한다. 영상은 실시간 UDP이므로 손실될 수 있고 재전송하지 않는다. 기본 2 FPS, JPEG 품질 70이다.
@@ -98,6 +101,6 @@ python3 -m unittest discover -s tests -p test_cctv_fms.py -v
 
 최신 안정화 실행기는 모니터에 표시하는 박스·상태 자막이 포함된 프레임을 새 탐지 시 캡처한다. 기존 로컬 JPEG/JSONL 저장과 함께 해당 JPEG를 outbox BLOB으로 보관하고, 로그 저장 후 인증된 `POST /cctv/snapshot?camera_id=...&event_id=...`로 보낸다. 캡처까지 저장 확인을 받아야 대기열에서 제거한다. 기존 outbox에는 snapshot 컬럼을 추가하고 미전송 기록은 보존한다. 캡처 없는 이전 이벤트도 전송할 수 있다.
 
-서버는 같은 DB에 CctvSnapshot 테이블을 추가하며 기존 기록은 보존한다. 이미지 상한은 JPEG 2MB, `(camera_id,event_id)`가 같은 재전송은 중복 저장하지 않는다. 인증된 `GET /cctv/snapshot`으로 JPEG를 보고 `GET /cctv/evidence`로 `capture.jpg`와 `event.json`을 함께 담은 ZIP을 내려받는다. 조회 키는 camera_id와 event_id다. 로그에는 종류·신뢰도·탐지 시각·수신 시각·PAN/TILT 명령각·bbox가 들어간다. 전체 바탕화면은 캡처하지 않는다. 캡처를 포함한 DB가 커질 수 있으므로 시험 후 필요한 기록을 내려받고 저장 공간을 확인한다.
+노트북 임시 시험 서버는 CctvSnapshot 테이블을 사용한다. 최신 관제 서버는 CctvEvent의 image 컬럼을 사용한다. 이미지 상한은 JPEG 2MB, `(camera_id,event_id)`가 같은 재전송은 중복 저장하지 않는다. 인증된 `GET /cctv/snapshot`으로 JPEG를 보고 `GET /cctv/evidence`로 `capture.jpg`와 `event.json`을 함께 담은 ZIP을 내려받는다. 조회 키는 camera_id와 event_id다. 로그에는 종류·신뢰도·탐지 시각·수신 시각·PAN/TILT 명령각·bbox가 들어간다. 전체 바탕화면은 캡처하지 않는다. 캡처를 포함한 DB가 커질 수 있으므로 시험 후 필요한 기록을 내려받고 저장 공간을 확인한다.
 
 노트북 화면의 새 이벤트 경고는 아래 노트북 안내를 따른다. 음성 합성은 사용하지 않으며 화면 경고와 선택형 경고음을 제공한다.

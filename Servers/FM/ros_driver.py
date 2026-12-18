@@ -19,11 +19,15 @@ import graph_path       # 촘촘한 경로 (FM_NAV=follow)
 
 FM_NAV = os.environ.get("FM_NAV", "poses")   # (FM_LINK=nav2 일 때) poses (기본) | follow
 FM_LINK = os.environ.get("FM_LINK", "cmd")   # cmd (기본) = 노드 순서만 move_cmd 로, 주행 · 도킹은 로봇이 · nav2 = FM 이 Nav2 · Dock 액션을 직접 (옛 방식, 시뮬)
+# TEST-DOCK-SKIP (12-15): 로봇에 도킹 서버가 아직 없을 때 (배포판 시험). FM_LINK=nav2 FM_DOCK=skip 이면
+#   도킹 OUT = 칸 앞 길 노드까지 Nav2 로 · 도킹 IN = 접근 노드까지만 Nav2 로 (칸 안에는 안 들어감) → 도킹 성공으로 처리. 미션 노드가 합쳐지면 지움
+FM_DOCK = os.environ.get("FM_DOCK", "")
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
 from rclpy.signals import SignalHandlerOptions
+from std_msgs.msg import String
 from std_srvs.srv import SetBool
 
 from farmmate_msgs.action import Dock
@@ -144,6 +148,8 @@ class RosDriver(Node):
             if b.A:
                 self.get_logger().info(f"mate{b.id}: 로봇 지도가 달라 좌표를 바꿔 주고받음 (robot_tf.json {(TF.get(str(b.id)) or TF['all']).get('map', '')})")
             self.create_subscription(MoveStatus, f"{ns}/move_status", lambda m, b=b: self._on_move(b, m), RELIABLE)
+            # 추종 상태 (로봇 파트 12-16 제안, 아직 명세 밖): std_msgs/String JSON, 바뀔 때만
+            self.create_subscription(String, f"{ns}/follow_status", lambda m, b=b: self._on_follow_status(b, m), RELIABLE)
         # RViz: 노드 그래프 (/fm/graph) · MAPF 과정 (/fm/mapf). 늦게 켠 RViz 도 받게 transient local
         from rclpy.qos import DurabilityPolicy
         from visualization_msgs.msg import MarkerArray
@@ -156,6 +162,35 @@ class RosDriver(Node):
 
     def bind(self, manager):
         self.m = manager
+
+    # ---------- 재배지 IO (12-18): FS 받기 · FD 1초마다 · FC 서보 · 조명 ----------
+    def attach_site(self, site):
+        from farmmate_msgs.msg import FarmCommand, FarmDisplayState, FarmStatus
+        self.site, self.fd_pub, self.fc_pub = site, {}, {}
+        self._FD, self._FC = FarmDisplayState, FarmCommand
+        for fid in site.farms:
+            ns = f"/farm{fid}"
+            self.create_subscription(FarmStatus, f"{ns}/status", lambda m, fid=fid: self.site.on_status(
+                fid, m.temperature, m.humidity, m.illuminance, m.light_on, m.servo1_deg, m.servo2_deg), BEST)
+            self.fd_pub[fid] = self.create_publisher(FarmDisplayState, f"{ns}/display_state", RELIABLE)
+            self.fc_pub[fid] = self.create_publisher(FarmCommand, f"{ns}/command", RELIABLE)
+        self.create_timer(1.0, self._farm_tick)
+        self.get_logger().info("재배지 IO: " + ", ".join(f"/farm{i}/status" for i in site.farms))
+
+    def _farm_tick(self):
+        try:
+            for fid, roof, ac, heater in self.site.display():
+                m = self._FD(farm_id=fid, roof_state=roof, ac_state=ac, heater_state=heater)
+                m.stamp = self.get_clock().now().to_msg()
+                self.fd_pub[fid].publish(m)
+            self.site.check_offline()
+        except Exception as e:                          # 재배지 때문에 관제가 멈추면 안 됨
+            self.get_logger().warn(f"재배지 상태 못 보냄: {e}", throttle_duration_sec=30)
+
+    def farm_command(self, fid, target, value):
+        """FC: target = light · servo1 · servo2"""
+        t = {"light": self._FC.TARGET_LIGHT, "servo1": self._FC.TARGET_SERVO1, "servo2": self._FC.TARGET_SERVO2}[target]
+        self.fc_pub[fid].publish(self._FC(farm_id=fid, target=t, value=int(value)))
 
     def _show_reserve(self):
         """RViz /fm/reserve: 로봇이 잡은 노드 (로봇 색 원판) · 남은 경로 (선) · 기다리는 노드 (빨간 고리 + 'wait')"""
@@ -266,6 +301,18 @@ class RosDriver(Node):
         self._first(b, "MP", localized=m.localized, x=round(m.x, 3), y=round(m.y, 3))
         self.m.on_pose(b.id, m.localized, x, y, yaw)
 
+    def _on_follow_status(self, b, m):
+        try:
+            d = json.loads(m.data)
+        except ValueError:
+            return self.get_logger().warn(f"/mate{b.id}/follow_status 가 JSON 이 아님: {m.data[:80]}")
+        if not isinstance(d, dict):
+            return
+        if d.get("robot_id") != b.id:
+            return self.get_logger().warn(f"/mate{b.id}/follow_status 의 robot_id 가 {d.get('robot_id')} (무시)", throttle_duration_sec=10)
+        self._first(b, "FS", state=d.get("state"), wait=d.get("wait"))
+        self.m.on_follow_status(b.id, d)
+
     def _on_event(self, b, m):
         if m.robot_id != b.id:
             return self.get_logger().warn(f"/mate{b.id}/robot_event 의 robot_id 가 {m.robot_id} (무시)")
@@ -356,13 +403,13 @@ class RosDriver(Node):
         if kind is None:
             return                                      # 보낸 적 없는 번호 (FM 재시작 전 명령 등)
         if m.state == MoveStatus.ACCEPTED:
-            (self.m.nav_accepted if kind == "nav" else self.m.dock_accepted)(b.id, m.cmd_no)
+            (self.m.nav_accepted if kind == "nav" else self.m.dock_accepted)(b.id, m.cmd_no, m.message)   # 같은 번호 ACCEPTED 다시 = OBSTACLE · RESUME 알림
         elif m.state == MoveStatus.PASSED:
             self.m.node_passed(b.id, m.cmd_no, m.node)
         elif m.state in (MoveStatus.ARRIVED, MoveStatus.DONE):
             self.m.nav_result(b.id, m.cmd_no, True, trust=True) if kind == "nav" else self.m.dock_result(b.id, m.cmd_no, True)
         elif m.state == MoveStatus.FAILED:
-            self.m.nav_result(b.id, m.cmd_no, False) if kind == "nav" else self.m.dock_result(b.id, m.cmd_no, False, m.message)
+            self.m.nav_result(b.id, m.cmd_no, False, message=m.message) if kind == "nav" else self.m.dock_result(b.id, m.cmd_no, False, m.message)   # 실패 이유 (라이다 정지 30s … 등, 12-17)
 
     # ---------- MN 이동 ----------
     def _nav(self, b, no, poses, prev=None):
@@ -424,11 +471,37 @@ class RosDriver(Node):
     def _dock(self, b, no, direction, slot, way=None):
         if FM_LINK == "cmd":
             return self._move_cmd(b, no, MoveCommand.DOCK_IN if direction == "IN" else MoveCommand.DOCK_OUT, way or [], slot)
+        if FM_DOCK == "skip":                                   # TEST-DOCK-SKIP
+            return self._dock_by_nav(b, no, direction, slot, way or [])
         goal = Dock.Goal()
         goal.robot_id, goal.direction, goal.slot_id = b.id, Dock.Goal.IN if direction == "IN" else Dock.Goal.OUT, slot
         if not b.dock.server_is_ready():
             return self.m.dock_result(b.id, no, False, "로봇 도킹 기능이 안 보임")
         b.dock.send_goal_async(goal).add_done_callback(lambda f: self._dock_accepted(b, no, f))
+
+    def _dock_by_nav(self, b, no, direction, slot, way):    # TEST-DOCK-SKIP
+        poses = [w for w in way if w[0] != slot]                # 칸 자체는 빼고 (IN: 접근 노드까지만)
+        self.get_logger().info(f"[TEST 도킹 건너뜀] mate{b.id} {direction} {slot} → Nav2 로 {[w[0] for w in poses] or '이동 없음'}")
+        if not poses:
+            return self.m.dock_result(b.id, no, True)
+        goal = NavigateThroughPoses.Goal()
+        for _, x, y, yaw in poses:
+            x, y, yaw = b.to_robot(x, y, yaw)
+            p = PoseStamped(); p.header.frame_id = "map"
+            p.pose.position.x, p.pose.position.y = float(x), float(y)
+            p.pose.orientation.z, p.pose.orientation.w = math.sin(yaw / 2), math.cos(yaw / 2)
+            goal.poses.append(p)
+        if not b.nav.server_is_ready():
+            return self.m.dock_result(b.id, no, False, "Nav2 가 안 보임")
+
+        def accepted(f):
+            h = f.result()
+            if h is None or not h.accepted:
+                return self.m.dock_result(b.id, no, False, "Nav2 가 거절")
+            self.m.dock_accepted(b.id, no)
+            h.get_result_async().add_done_callback(lambda r: self.m.dock_result(
+                b.id, no, r.result() is not None and r.result().status == GoalStatus.STATUS_SUCCEEDED, "Nav2 실패"))
+        b.nav.send_goal_async(goal).add_done_callback(accepted)
 
     def _dock_accepted(self, b, no, f):
         h = f.result()

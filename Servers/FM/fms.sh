@@ -7,7 +7,7 @@
 #   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 4 5:C2      집 충전소를 바꿀 때 (번호:충전소)
 #   Servers/FM/fms.sh 4 5 fake                     로봇 없이 시험용 로봇과 (개발 폴더에서만, 도메인 77)
 # 집 충전소 기본: 아래 HOME_OF 표, 없으면 로봇 N = CN.  켤 때 집 50 cm 안에 있는 로봇에게 충전소 위치를 알려 줌 (FM_MA_START=0 으로 끔)
-# 바꾸기:  FM_PLANNER=reserve (MAPF 끄기) · MAP_DIR=Shared/Config/다른지도 · AI_URL=http://…:8200 (기본 192.168.15.114) · AI_URL= (AI 없이)
+# 바꾸기:  FM_PLANNER=reserve (MAPF 끄기) · MAP_DIR=Shared/Config/다른지도 · AI_URL=http://…:8200 (기본 farmmate-ai.local) · AI_URL= (AI 없이)
 declare -A HOME_OF=([5]=C1)                         # 12-11: mate5 는 C1
 CLEAN=""; trap 'eval "$CLEAN"' EXIT                # 끌 때 정리할 것 (시험용 로봇 · 이름 주소)
 cd "$(dirname "$(readlink -f "$0")")/../.." || exit 1
@@ -24,7 +24,14 @@ done
 [ "$(printf '%s\n' "${PAIRS[@]#*:}" | sort -u | wc -l)" = ${#IDS[@]} ] || { echo "집 충전소가 겹침: ${PAIRS[*]}"; exit 1; }
 export MAP_DIR="${MAP_DIR:-Servers/FM/map}" ROBOTS="$(IFS=,; echo "${IDS[*]}")" HOMES="$(IFS=,; echo "${PAIRS[*]}")" \
        ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" FM_PLANNER="${FM_PLANNER:-mapf}" FM_HOME_ANY="${FM_HOME_ANY:-1}" FM_MA_START="${FM_MA_START:-1}" \
-       AI_URL="${AI_URL-http://192.168.15.114:8200}"
+       AI_URL="${AI_URL-http://farmmate-ai.local:8200}"
+# AI 서버를 이름(.local)으로 주면 이 PC 에서 IP 로 바꿔 넘긴다 (도커 안에서는 .local 이름을 못 찾음, 12-16 farmmate-ai.local)
+if [[ "$AI_URL" =~ ^(https?://)([^/:]+\.local)(.*)$ ]]; then
+  _n="${BASH_REMATCH[2]}"; _a="${BASH_REMATCH[1]}"; _b="${BASH_REMATCH[3]}"
+  _ip="$(getent hosts "$_n" | awk '{print $1; exit}')"
+  [ -z "$_ip" ] && command -v avahi-resolve >/dev/null && _ip="$(avahi-resolve -4 -n "$_n" 2>/dev/null | cut -f2)"
+  if [ -n "$_ip" ]; then AI_URL="$_a$_ip$_b"; echo "AI 서버 $_n = $_ip"; else echo "!! AI 서버 이름 $_n 을 못 찾음 (AI PC 가 꺼졌거나 다른 와이파이) → AI 없이 동작할 수 있음"; fi
+fi
 if [ $FAKE = 1 ]; then
   [ -x Servers/FM/check/fake_mate.sh ] || { echo "fake: 시험용 로봇 도구(Servers/FM/check/)가 이 폴더에 없습니다 (개발 폴더에만 있음)"; exit 1; }
   export ROS_DOMAIN_ID="${FAKE_DOMAIN:-77}"
@@ -33,11 +40,11 @@ if [ $FAKE = 1 ]; then
 fi
 echo "로봇 mate{$ROBOTS} · 집 $HOMES · 도메인 $ROS_DOMAIN_ID · 지도 $MAP_DIR · 교통 $FM_PLANNER · AI ${AI_URL:-없음}"
 # 그 밖에:  WEB_HOST=127.0.0.1 (이 PC 에서만) · FMS_NAME=farm2 (이름 주소 http://farm2.local:8000) · RUN_MODE=docker (Jazzy 가 있어도 Docker 로)
-#          WEB_PORT · FM_PORT (기본 8000 · 8100) · 시험 스위치 FM_SKIP_CORNER=0 · FM_DOCK_SIDE=0 · FM_LOOKAHEAD=3
+#          WEB_PORT · FM_PORT (기본 8000 · 8100) · 시험 스위치 FM_DOCK_SIDE=0 · FM_LOOKAHEAD=3
 # 화면  작업자 http://<이 PC IP>:8000   관리자 http://<이 PC IP>:8000/index.html?server=1#admin   (이 PC 에서는 localhost 도 됨)
 # 처음 켤 때 파이썬 환경(.venv)을 저장소 맨 위에 알아서 만든다 (약 30초).  Jazzy 가 없는 PC 는 먼저 한 번: docker build -t fms-jazzy Deploy/docker
 WS="$(cd "$(dirname "$(readlink -f "$0")")/../.." && pwd)"     # 저장소 맨 위
-RUN="$WS/Servers/FM/run"                                          # 계정 DB · 기록 (git 에 안 올림)
+RUN="$WS/Servers/FM/run"                                          # 관제 DB FM.db (계정 · 작업 · 기록) · 로그인 web.db · 기록 (git 에 안 올림)
 VENV="${VENV:-$WS/.venv}"
 # 처음 한 번: 파이썬 환경 (.venv) — FM · Web 서버가 쓰는 4개 (fastapi · uvicorn · httpx · scipy)
 if [ ! -x "$VENV/bin/python" ]; then
@@ -57,7 +64,7 @@ mkdir -p "$RUN"
 
 # 서버들이 읽는 값
 export ROBOTS HOMES FM_MA_START FM_PORT="${FM_PORT:-8100}" WEB_PORT="${WEB_PORT:-8000}" WEB_HOST="${WEB_HOST:-0.0.0.0}" ADMIN_KEY="${ADMIN_KEY:-farm-2026}" \
-       WEB_DB="$RUN/web.db" FM_TASK_FILE="${FM_TASK_FILE:-$RUN/last_task_id}" TRACE="$RUN/trace_$(date +%m%d_%H%M%S).jsonl" VENV PYTHONDONTWRITEBYTECODE=1 \
+       WEB_DB="$RUN/web.db" FM_DB="${FM_DB:-$RUN/FM.db}" FM_TASK_FILE="${FM_TASK_FILE:-$RUN/last_task_id}" TRACE="$RUN/trace_$(date +%m%d_%H%M%S).jsonl" VENV PYTHONDONTWRITEBYTECODE=1 \
        ROS_DOMAIN_ID="${ROS_DOMAIN_ID:-10}" ROS_AUTOMATIC_DISCOVERY_RANGE="${ROS_AUTOMATIC_DISCOVERY_RANGE:-SUBNET}"
 MAPS=()
 MAP_DIR="${MAP_DIR:-$WS/Servers/FM/map}"                       # 기본 = 관제 지도 (확정 맵 map_farm_1cm · C1 ~ C4 · 선반 1-1 ~ 4-4)
@@ -79,6 +86,25 @@ if [ "$WEB_HOST" = 0.0.0.0 ] && command -v avahi-publish >/dev/null 2>&1; then
   fi
 fi
 
+# 재배지 IO · CCTV (12-18). FARM_IO=0 · CCTV=0 이면 안 켬
+#   재배지: ESP 두 대가 붙는 micro-ROS agent (UDP 8888, Docker 이미지) + 브리지 (아래 INNER 에서) → /farm1/status
+#   CCTV: 탐지 수신기 cctv_events.py (HTTP 8201, 토큰 = run/cctv_token 을 CCTV PC 에도 같게) · 영상은 원래대로 UDP 5000
+export FARM_IO="${FARM_IO:-1}" CCTV="${CCTV:-1}" CCTV_TOKEN_FILE="$RUN/cctv_token" CCTV_PORT="${CCTV_PORT:-8201}" FM_FARMS FM_CCTVS FM_CLIMATE
+[ -d "$WS/Hardware/Farm/farmmate_io" ] || FARM_IO=0
+if [ "$FARM_IO" = 1 ]; then
+  if ss -uln 2>/dev/null | grep -q ":8888 "; then echo "재배지 IO: UDP 8888 agent 가 이미 켜져 있어 그대로 씀"
+  elif command -v docker >/dev/null 2>&1; then
+    AG="farmmate_io_agent"; docker rm -f "$AG" >/dev/null 2>&1
+    echo "재배지 IO: micro-ROS agent 켜기 (UDP 8888, 처음이면 이미지 내려받기)"
+    (docker run --rm --net=host --name "$AG" microros/micro-ros-agent:jazzy udp4 --port 8888 >"$RUN/farm_io_agent.log" 2>&1 &)
+    CLEAN+="docker rm -f $AG >/dev/null 2>&1; "
+  else echo "!! 재배지 IO: docker 가 없어 agent 를 못 켬"; fi
+fi
+if [ "$CCTV" = 1 ] && [ ! -s "$CCTV_TOKEN_FILE" ]; then
+  python3 -c 'import secrets; print(secrets.token_urlsafe(32))' > "$CCTV_TOKEN_FILE" && chmod 600 "$CCTV_TOKEN_FILE"
+  echo "CCTV: 토큰을 새로 만듦 → $CCTV_TOKEN_FILE (CCTV PC 의 CCTV_INGEST_TOKEN 에 같은 값)"
+fi
+
 # 실제로 켜는 부분 (바로 켤 때도, Docker 안에서도 같은 것)
 INNER='
   PY="$VENV/bin/python"; B="${BUILD_DIR:-/tmp/farmmate_msgs_ws_$(id -u)}"
@@ -88,6 +114,8 @@ INNER='
   source "$B/install/setup.bash"
   echo "[2/3] 실제 로봇 mate{$ROBOTS} 와 통신 (도메인 $ROS_DOMAIN_ID). 로봇이 보내면 \"MB 처음 받음\" 이 나옵니다"
   (cd Servers/FM && exec $PY -u main.py) & (cd Servers/Web && exec $PY -u server.py) &
+  [ "$FARM_IO" = 1 ] && { echo "      재배지 IO 브리지: /farm1/status → FM → /farm1/display_state (LCD)"; $PY -u Hardware/Farm/farmmate_io/host/farmmate_bridge.py --farm-id 1 --enable-fms >"$(dirname "$FM_DB")/farm_io_bridge.log" 2>&1 & }
+  [ "$CCTV" = 1 ] && [ -s "$CCTV_TOKEN_FILE" ] && { echo "      CCTV 탐지 수신: http://<이 PC>:$CCTV_PORT/cctv/events (영상 UDP ${CAM_PORT:-5000})"; (cd Servers/FM && CCTV_INGEST_TOKEN="$(cat "$CCTV_TOKEN_FILE")" exec $PY -u cctv_events.py --host 0.0.0.0 --port "$CCTV_PORT" --db "$FM_DB") & }
   if [ "$WEB_HOST" = 0.0.0.0 ]; then H="$(hostname -I 2>/dev/null | cut -d" " -f1)"; H="${H:-localhost}"; else H=localhost; fi
   echo "[3/3] 작업자 http://$H:$WEB_PORT   관리자 http://$H:$WEB_PORT/index.html?server=1#admin   끄기 Ctrl+C"
   [ -n "$MDNS" ] && echo "      이름으로도: 작업자 http://$MDNS:$WEB_PORT   관리자 http://$MDNS:$WEB_PORT/index.html?server=1#admin"
@@ -102,6 +130,7 @@ fi
 echo "(ROS 2 Jazzy 가 없는 PC → Docker 이미지 ${SF_IMAGE:-fms-jazzy} 로)"
 TTY=(); [ -t 0 ] && TTY=(-it)
 docker run --rm --init "${TTY[@]}" --net=host --ipc=host --user "$(id -u):$(id -g)" -e HOME=/tmp -e PYTHONDONTWRITEBYTECODE \
-  -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_SKIP_CORNER -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_HOME_ANY -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_TASK_FILE -e TRACE -e VENV \
+  -e ROBOTS -e HOMES -e FM_MA_START -e FM_ROBOT_TF -e FM_LOOKAHEAD -e FM_SLOW_NEAR_DOCK -e FM_DOCK_SIDE -e FM_DOCK -e FM_ROLL -e FM_BATTERY_OK -e FM_HOME_ANY -e FM_FOLLOW_YIELD -e FM_RETRY_MAX -e FM_UTURN_BAN -e FM_PLANNER -e FM_NAV -e FM_LINK -e FM_STOP_AT -e FM_PORT -e CAM_PORT -e AI_URL -e AI_TIMEOUT -e WEB_PORT -e WEB_HOST -e MDNS -e ADMIN_KEY -e WEB_DB -e FM_DB -e FM_TASK_FILE -e TRACE -e VENV \
   -e ROS_DOMAIN_ID -e ROS_AUTOMATIC_DISCOVERY_RANGE -e ROS_LOG_DIR=/tmp/roslog \
+  -e FARM_IO -e CCTV -e CCTV_TOKEN_FILE -e CCTV_PORT -e FM_FARMS -e FM_CCTVS -e FM_CLIMATE \
   -v "$WS:$WS:ro" -v "$RUN:$RUN" -v "$VENV:$VENV:ro" "${MAPS[@]}" -w "$WS" --name "${NAME:-farmmate}" --entrypoint bash "${SF_IMAGE:-fms-jazzy}" -c "$INNER"

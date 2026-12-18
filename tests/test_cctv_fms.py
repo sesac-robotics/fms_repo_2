@@ -24,10 +24,11 @@ def load(name, path):
     spec.loader.exec_module(module)
     return module
 
-ingress = load('cctv_events', Path('Servers/FM/cctv_events.py'))
+ingress = load('cctv_events', Path('Servers/FM/cctv_laptop_events.py'))
 bridge_module = load('cctv_fms_bridge', Path('Hardware/CCTV/micro_ros/cctv_fms_bridge.py'))
 camera = load('fm_camera', Path('Servers/FM/camera.py'))
 sys.modules['camera'] = camera
+sys.modules['cctv_laptop_events'] = ingress
 preview_module = load('cctv_preview', Path('Servers/FM/cctv_preview.py'))
 TOKEN = 'test-only-token-not-a-real-credential'
 

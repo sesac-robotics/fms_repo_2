@@ -18,12 +18,17 @@
 | `ros_driver.py` | 로봇과 ROS 2 통신 |
 | `camera.py` | 카메라 · CCTV 영상 받기 (UDP) |
 | `ai_client.py` | AI 서버에 사진 보내기 (순찰 · 추종, `AI_URL`) |
+| `site_io.py` | 재배지 IO: `/farm{N}/status` 받아 지붕 · 에어컨 · 히터 판단 → `/farm{N}/display_state` (1초) · CCTV 탐지 → 관리자 알림 (`FM_FARMS` · `FM_CCTVS` · `FM_CLIMATE`) |
+| `cctv_events.py` | CCTV 탐지 받기 (HTTP 8201, 토큰 `run/cctv_token`) → FM.db `CctvEvent`. `fms.sh` 가 같이 켬 (`CCTV=0` 이면 안 켬) |
+| `db.py` | 관제 DB (SQLite `run/FM.db`, 표 9개: 원래 5 · 딸기 검사 3 · CCTV 1) |
+| `strawberry_archive.py` · `strawberry_report.py` | 딸기 검사 결과 DB 저장 · 조회 · 보고서 집계 (feature/strawberry_edit) |
+| `FM.sql` | 표 9개 만드는 명령 (`db.py` 가 켤 때 실행 → `run/FM.db`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
-| `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일). `Tools/final_map_web.py` 가 만듦 |
+| `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일) · `graph_final.png` (발표용 지도 + 그래프 그림, `Tools/draw_graph_final.py`). `Tools/final_map_web.py` 가 만듦 |
 | `fms.sh` | 관제 켜기 (FM + Web): `ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2` (로봇 번호, 집 = CN, `5:C2` 로 바꿈). Jazzy 없는 PC 는 먼저 `docker build -t fms-jazzy Deploy/docker` |
 | `rviz.sh` · `fleet_rviz.py` | RViz 로 보기: `ROS_DOMAIN_ID=10 Servers/FM/rviz.sh 1 2` |
-| `run/` | 기록 · 계정 DB (git 제외) |
+| `run/` | `FM.db` (관제 DB) · `web.db` (로그인) · 기록 (git 제외) |
 
 ## 실행
 
@@ -40,6 +45,9 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 | `FM_PLANNER` | `mapf` | 교통 방식: `mapf` CBS 로 미리 계획 (기본) · `reserve` 노드 예약만 |
 | `CAM_PORT` | `5000` | 카메라 영상 받는 UDP 포트 |
 | `FM_NAV` | `poses` | 로봇에 보내는 방식: `poses` 노드 순서 (navigate_through_poses) · `follow` 촘촘한 경로 (FollowPath) |
+| `FM_RETRY_MAX` | `5` | 이동 · 도킹이 연달아 이만큼 실패하면 멈추고 관리자 알림 ([충전소로 복귀] 로 풂). `0` = 제한 없음 |
+| `FM_UTURN_BAN` | `1` | 좁은 곳(고랑 등)에서 로봇 뒤쪽으로 출발하는 길을 주지 않음 (지도상 제자리로 못 돌 때). `0` = 끔 |
+| `FM_PATROL_FLOW` | `1` | 순찰: 지점에서 서지 않고 이어서 감 (지난 지점은 '점검 완료'). `0` = 지점마다 서서 AI 점검 |
 
 ## 구현
 
@@ -47,7 +55,8 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 ```
 요청(TK) → 배정 → 이동 → 도킹 → 사람 기다림(SD) → 다음 지점 → … → 완료 → 충전소
 ```
-- 작업 · 로그는 지금 메모리에만 둔다 (FM 을 끄면 사라짐, 로그는 최근 1000줄). DB 는 FM 서버에 만들 예정 (MySQL `UserInfo` · `RobotInfo` · `TaskInfo` · `RequestStop` · `RobotLog`)
+- 계정 · 작업 · 들를 곳 · 로봇 기록 · 로봇 현황은 `run/FM.db` (SQLite, `FM_DB` 로 바꿈)에 저장. 처음 켤 때 예전 `web.db` 계정을 번호 그대로 옮김
+- 작업 진행은 메모리에서 돈다: 관제를 다시 켜면 끝나지 않은 작업은 DB 에서 `CANCELED`, 작업 번호는 DB 마지막 번호 뒤로
 - 0.1초마다: 할당 → 지난 노드 반납 → 다음 노드 예약(2개씩) → 교착 확인
 - 로봇은 작업을 모른다. FM 이 '일어난 일'(배터리 · 위치 · 주행 결과)을 받아 상태를 바꾸고 다음 명령을 보낸다
 - 배터리 · 위치가 3초 넘게 안 오면 끊김. 켤 때 충전소에서 위치가 잡혀야 대기(IDLE). 충전은 80 % 까지
@@ -65,6 +74,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 
 ### MAPF (`mapf.py`, `FM_PLANNER=mapf`)
 - CBS: 로봇마다 시공간 A* → 충돌(같은 시각 같은 노드 · 자리바꿈 · 정원 1 구역)을 찾으면 둘로 나눠 다시 계획 → 충돌이 없을 때까지
+- 같은 칸 수면 거리(m)가 짧은 길
 - 실행은 '통과 순서'만 지킨다: 노드 · 구역마다 계획상 먼저 갈 로봇이 지나가기 전까지 기다림 (ADG)
 - 노드 예약은 그대로 안전장치. 교착이 나면 그 상황은 예약 방식으로 풀고 다시 계획
 
@@ -96,7 +106,7 @@ cd Servers/FM && ROBOTS=1,2 ROS_DOMAIN_ID=10 python3 main.py
 - 받은 것 확인: `curl localhost:8100/cameras` (받은 장수 · 버린 장수 · 마지막 사진 나이)
 
 ### HTTP (`api.py`)
-`GET /config` · `POST /tasks` · `DELETE /tasks/{id}` · `POST /tasks/{id}/stop_done` · `POST /tasks/{id}/follow` · `GET /state` · `GET /logs` · `GET /camera/{robot|cctv}/{id}` (MJPEG) · `GET /camera/{robot|cctv}/{id}/latest.jpg` · `GET /cameras`
+`GET /config` · `POST /tasks` · `DELETE /tasks/{id}` · `POST /tasks/{id}/stop_done` · `POST /tasks/{id}/follow` · `GET /state` · `GET /logs` · `GET /camera/{robot|cctv}/{id}` (MJPEG) · `GET /camera/{robot|cctv}/{id}/latest.jpg` · `GET /cameras` · `GET /history` · `POST /users/login` · `GET|POST /users` · `PATCH|DELETE /users/{id}`
 (형식은 `Shared/API/interface_spec_v5.md`)
 
 ## 문제 해결

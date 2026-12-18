@@ -15,7 +15,7 @@ import threading
 from urllib.parse import urlsplit
 
 from camera import Cameras
-from cctv_events import EventStore, Handler
+from cctv_laptop_events import EventStore, Handler
 
 PAGE = '''<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">

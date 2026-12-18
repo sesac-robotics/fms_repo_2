@@ -1,4 +1,4 @@
-"""CCTV event ingress. Runs beside FM; writes its own table in the FM SQLite DB."""
+"""CCTV event ingress. Runs beside FM; writes the CctvEvent table of the FM SQLite DB (FM.sql, 12-18)."""
 from __future__ import annotations
 
 import argparse
@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from functools import partial
 import hmac
 import io
+import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -61,76 +62,103 @@ def validate_event(body):
 
 
 class EventStore:
+    """CctvEvent 표 하나 (FM.sql, 12-18). 탐지 1건 = 1줄, 사진은 같은 줄의 image (JPEG)."""
+    SCHEMA = Path(__file__).with_name('FM.sql')
+    MAX_WIDTH = 960                                     # 사진 가로를 이만큼으로 줄여 저장 (DB 가 무거워지지 않게)
+
     def __init__(self, path):
         self.path = str(path)
         Path(path).parent.mkdir(parents=True, exist_ok=True)
-        with self.connect() as db:
-            db.execute('''CREATE TABLE IF NOT EXISTS CctvEvent (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                camera_id INTEGER NOT NULL, event_id TEXT NOT NULL,
-                detected_at TEXT NOT NULL, received_at TEXT NOT NULL,
-                object_class TEXT NOT NULL, confidence REAL NOT NULL,
-                zone_id TEXT, payload TEXT NOT NULL,
-                UNIQUE(camera_id, event_id))''')
-            db.execute('''CREATE TABLE IF NOT EXISTS CctvSnapshot (
-                camera_id INTEGER NOT NULL, event_id TEXT NOT NULL,
-                jpeg BLOB NOT NULL, saved_at TEXT NOT NULL,
-                PRIMARY KEY(camera_id,event_id),
-                FOREIGN KEY(camera_id,event_id) REFERENCES CctvEvent(camera_id,event_id))''')
+        with self.connect() as db:                      # 표는 관제 DB 설계(FM.sql) 그대로 — 관제보다 먼저 켜져도 같은 모양
+            db.executescript(self.SCHEMA.read_text(encoding='utf-8'))
 
     @contextmanager
     def connect(self):
         db = sqlite3.connect(self.path, timeout=5)
         try:
-            db.execute("PRAGMA foreign_keys=ON")
             with db:
                 yield db
         finally:
             db.close()
 
+    @staticmethod
+    def _now():
+        t = time.time()
+        return time.strftime('%Y-%m-%dT%H:%M:%S', time.gmtime(t + 9 * 3600)) + f'.{int(t * 1000) % 1000:03d}'
+
+    @staticmethod
+    def _event(cid, eid, obj, conf, zone, at, detail):
+        d = json.loads(detail or '{}')
+        return {'event_id': eid, 'camera_id': cid, 'event': d.get('event'), 'object': obj, 'confidence': conf,
+                'timestamp': at, 'pan': d.get('pan'), 'tilt': d.get('tilt'), 'bbox': d.get('bbox'),
+                'frame_size': d.get('frame_size'), 'zone_id': zone}
+
     def put(self, event):
-        payload = json.dumps(event, sort_keys=True, separators=(',', ':'), allow_nan=False)
+        detail = json.dumps({k: event[k] for k in ('event', 'bbox', 'frame_size', 'pan', 'tilt')},
+                            sort_keys=True, separators=(',', ':'), allow_nan=False)
         with self.connect() as db:
             cur = db.execute('''INSERT INTO CctvEvent
-                (camera_id,event_id,detected_at,received_at,object_class,confidence,zone_id,payload)
+                (camera_id,event_id,object_class,confidence,zone_id,detected_at,received_at,detail)
                 VALUES (?,?,?,?,?,?,?,?) ON CONFLICT(camera_id,event_id) DO NOTHING''',
-                (event['camera_id'], event['event_id'], event['timestamp'], datetime.now(timezone.utc).isoformat(),
-                 event['object'], event['confidence'], event['zone_id'], payload))
+                (event['camera_id'], event['event_id'], event['object'], event['confidence'], event['zone_id'],
+                 event['timestamp'], self._now(), detail))
             inserted = cur.rowcount == 1
-            row = db.execute('SELECT id,payload FROM CctvEvent WHERE camera_id=? AND event_id=?',
-                             (event['camera_id'], event['event_id'])).fetchone()
-            if row[1] != payload:
+            row = db.execute('SELECT event_no,camera_id,event_id,object_class,confidence,zone_id,detected_at,detail '
+                             'FROM CctvEvent WHERE camera_id=? AND event_id=?', (event['camera_id'], event['event_id'])).fetchone()
+            if self._event(*row[1:]) != event:
                 raise ValueError('event_id already exists with different data')
         return row[0], inserted
 
     def list(self, after=0, limit=100, camera_id=None):
         with self.connect() as db:
-            rows = db.execute('''SELECT id,payload,received_at FROM CctvEvent
-                WHERE id>? AND (? IS NULL OR camera_id=?) ORDER BY id LIMIT ?''',
+            rows = db.execute('''SELECT event_no,camera_id,event_id,object_class,confidence,zone_id,detected_at,detail,received_at
+                FROM CctvEvent WHERE event_no>? AND (? IS NULL OR camera_id=?) ORDER BY event_no LIMIT ?''',
                 (after, camera_id, camera_id, limit)).fetchall()
-        return [dict(json.loads(p), id=i, received_at=t) for i, p, t in rows]
+        return [dict(self._event(*r[1:8]), id=r[0], received_at=r[8]) for r in rows]
 
+    @classmethod
+    def shrink(cls, jpeg):
+        """가로 MAX_WIDTH 넘으면 줄임 (PIL 이 없거나 못 읽으면 그대로)"""
+        try:
+            from PIL import Image
+            im = Image.open(io.BytesIO(jpeg))
+            if im.width <= cls.MAX_WIDTH:
+                return jpeg
+            im = im.convert('RGB').resize((cls.MAX_WIDTH, round(im.height * cls.MAX_WIDTH / im.width)))
+            out = io.BytesIO(); im.save(out, 'JPEG', quality=85)
+            return out.getvalue()
+        except Exception:
+            return jpeg
 
     def put_snapshot(self, camera_id, event_id, jpeg):
+        """CCTV 가 보낸 사진. 관제가 넣어 둔 영상 장면(fm)이 있으면 바꿈. 이미 CCTV 사진이 있으면 False (다시 보낸 것)"""
         if not 4 <= len(jpeg) <= MAX_SNAPSHOT or not jpeg.startswith(b'\xff\xd8') or not jpeg.endswith(b'\xff\xd9'):
             raise ValueError('JPEG required')
         with self.connect() as db:
-            if db.execute('SELECT id FROM CctvEvent WHERE camera_id=? AND event_id=?', (camera_id,event_id)).fetchone() is None:
+            row = db.execute('SELECT image_source FROM CctvEvent WHERE camera_id=? AND event_id=?', (camera_id, event_id)).fetchone()
+            if row is None:
                 raise LookupError('event not stored yet')
-            row = db.execute('SELECT jpeg FROM CctvSnapshot WHERE camera_id=? AND event_id=?', (camera_id,event_id)).fetchone()
-            if row:
-                if row[0] != jpeg:
-                    raise ValueError('snapshot already exists with different data')
+            if row[0] == 'cctv':
                 return False
-            db.execute('INSERT INTO CctvSnapshot VALUES (?,?,?,?)',
-                       (camera_id,event_id,jpeg,datetime.now(timezone.utc).isoformat()))
+            db.execute("UPDATE CctvEvent SET image=?, image_source='cctv' WHERE camera_id=? AND event_id=?",
+                       (sqlite3.Binary(self.shrink(jpeg)), camera_id, event_id))
         return True
 
     def snapshot(self, camera_id, event_id):
+        """(event_no, jpeg) 또는 None"""
         with self.connect() as db:
-            return db.execute('''SELECT e.id,s.jpeg FROM CctvSnapshot s JOIN CctvEvent e
-                ON e.camera_id=s.camera_id AND e.event_id=s.event_id WHERE s.camera_id=? AND s.event_id=?''',
-                (camera_id,event_id)).fetchone()
+            row = db.execute('SELECT event_no,image FROM CctvEvent WHERE camera_id=? AND event_id=? AND image IS NOT NULL',
+                             (camera_id, event_id)).fetchone()
+        return (row[0], bytes(row[1])) if row else None
+
+    def evidence(self, camera_id, event_id):
+        """(event_no, 기록 dict, jpeg) 또는 None — 내려받기용"""
+        with self.connect() as db:
+            row = db.execute('SELECT event_no,camera_id,event_id,object_class,confidence,zone_id,detected_at,detail,received_at,image '
+                             'FROM CctvEvent WHERE camera_id=? AND event_id=? AND image IS NOT NULL', (camera_id, event_id)).fetchone()
+        if row is None:
+            return None
+        return row[0], dict(self._event(*row[1:8]), received_at=row[8]), bytes(row[9])
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -257,17 +285,14 @@ class Handler(BaseHTTPRequestHandler):
         if not self.authorized(): return
         try:
             cid, eid, _ = self.snapshot_key(query)
-            with self.store.connect() as db:
-                row = db.execute('''SELECT e.id,e.payload,e.received_at,s.jpeg FROM CctvEvent e
-                    JOIN CctvSnapshot s ON e.camera_id=s.camera_id AND e.event_id=s.event_id
-                    WHERE e.camera_id=? AND e.event_id=?''', (cid,eid)).fetchone()
+            row = self.store.evidence(cid, eid)
             if row is None:
                 self.reply(404, {'detail':'capture/log bundle not found'}); return
             output = io.BytesIO()
-            log = dict(json.loads(row[1]), received_at=row[2], snapshot='capture.jpg')
+            log = dict(row[1], snapshot='capture.jpg')
             with zipfile.ZipFile(output,'w',compression=zipfile.ZIP_DEFLATED) as archive:
                 archive.writestr('event.json',json.dumps(log,ensure_ascii=False,indent=2))
-                archive.writestr('capture.jpg',row[3])
+                archive.writestr('capture.jpg',row[2])
             raw = output.getvalue()
             self.send_response(200)
             self.send_header('Content-Type','application/zip')

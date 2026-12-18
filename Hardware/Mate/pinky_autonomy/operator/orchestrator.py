@@ -20,9 +20,9 @@
   python3 orchestrator.py route_bay.yaml --ns mate4 # mate4 (토픽·액션·서비스·TF 모두 /mate4/…, 12-09)
 
 토픽:
-  발행  /path_follow/enable (Bool, 비전 구간에서만 10Hz), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
+  발행  [/<ns>]/path_follow/enable (Bool, 비전 구간에서만 10Hz, 12-17 이름표 아래로), [/<ns>]/path_follow/warm (Bool, 라이다로 서서 비켜 가기를 기다리는 동안 — 12-17), /dock/enable (Bool, 도킹 구간에서만), /cmd_vel (align·drive·정지용),
         /orch/status (String)
-  구독  /path_follow/status, /dock/status (String)
+  구독  [/<ns>]/path_follow/status, /dock/status (String)
   액션  navigate_to_pose (Nav2)   서비스  /global_costmap/clear_entirely_global_costmap, /local_costmap/...
 기록:
   orch_trace/run_XX.csv (0.1초마다 위치·구간·비전 상태), orch_runs.csv (회차 요약)
@@ -40,7 +40,7 @@ import rclpy
 import rclpy.time
 from action_msgs.msg import GoalStatus
 from geometry_msgs.msg import Twist
-from nav2_msgs.action import NavigateToPose
+from nav2_msgs.action import FollowPath, NavigateToPose
 from nav2_msgs.srv import ClearEntireCostmap
 from rclpy.action import ActionClient
 from rclpy.executors import SingleThreadedExecutor
@@ -48,6 +48,7 @@ from rclpy.node import Node
 from rclpy.parameter import Parameter
 from std_msgs.msg import Bool, String
 from rclpy.qos import DurabilityPolicy, QoSProfile, ReliabilityPolicy
+from nav_msgs.msg import Path as NavPath
 from tf2_msgs.msg import TFMessage
 from tf2_ros import Buffer, TransformListener
 
@@ -77,13 +78,20 @@ class RosIO(Node):
         else:
             self.tf_listener = TransformListener(self.tf_buf, self)
         self.nav = ActionClient(self, NavigateToPose, f'{pre}/navigate_to_pose' if ns else 'navigate_to_pose')
+        # 12-16: path 구간 — controller_server 의 FollowPath 를 직접 (그래프 경로, bt_navigator 안 거침)
+        self.fp = ActionClient(self, FollowPath, f'{pre}/follow_path' if ns else 'follow_path')
+        self.path_pub = self.create_publisher(NavPath, f'{pre}/orch/path', 1)     # RViz 확인용 (보낸 경로)
         self.goal_handle = None
         self.nav_state = None          # None / 'PENDING' / 'ACTIVE' / 결과 문자열
         self.cmd_pub = self.create_publisher(Twist, cmd_topic, 10)
-        self.en_pub = self.create_publisher(Bool, '/path_follow/enable', 10)
+        # 12-17 jiu: 비전 토픽을 로봇 이름표 아래로 (/mate1/path_follow/…). 예전엔 /path_follow/… 하나라 같은 도메인에서
+        #   두 대가 비켜 가기를 켜면 한 대의 허가(enable)로 다른 로봇 비전도 움직이고, 상태도 섞였음. 이름표 없이 켜면 예전 그대로
+        vt = f'{pre}/path_follow' if ns else '/path_follow'
+        self.en_pub = self.create_publisher(Bool, f'{vt}/enable', 10)
+        self.warm_pub = self.create_publisher(Bool, f'{vt}/warm', 10)   # 12-17 jiu: 비전 --idle 준비 신호
         self.st_pub = self.create_publisher(String, f'{pre}/orch/status', 10)
         self.v_text, self.v_t = None, 0.0
-        self.create_subscription(String, '/path_follow/status', self.on_vstatus, 10)
+        self.create_subscription(String, f'{vt}/status', self.on_vstatus, 10)
         self.dock_en_pub = self.create_publisher(Bool, f'{pre}/dock/enable', 10)
         self.dock_bay_pub = self.create_publisher(String, f'{pre}/dock/bay', 10)
         self.d_text, self.d_t = None, 0.0
@@ -147,6 +155,32 @@ class RosIO(Node):
             self.nav_state, self.goal_handle = 'PENDING', None
         self.nav.send_goal_async(g).add_done_callback(self._on_goal)
 
+    def path_ready(self):
+        return self.fp.server_is_ready()
+
+    def _path_goal(self, poses, controller, checker='general_goal_checker'):
+        from geometry_msgs.msg import PoseStamped
+        g = FollowPath.Goal()
+        g.path.header.frame_id = self.map_frame
+        g.path.header.stamp = self.get_clock().now().to_msg()
+        for x, y, yaw in poses:
+            ps = PoseStamped()
+            ps.header = g.path.header
+            ps.pose.position.x, ps.pose.position.y = float(x), float(y)
+            ps.pose.orientation.z, ps.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+            g.path.poses.append(ps)
+        g.controller_id = controller
+        g.goal_checker_id = checker
+        self.path_pub.publish(g.path)
+        return g
+
+    def path_send(self, poses, controller='FollowPathGraph', checker='general_goal_checker'):
+        """poses = [(x, y, yaw_rad), …] 2cm 경로 (방향 = 로봇이 바라보는 쪽, 후진도). 결과 · 취소는 nav_result / nav_cancel"""
+        g = self._path_goal(poses, controller, checker)
+        with self.lock:
+            self.nav_state, self.goal_handle = 'PENDING', None
+        self.fp.send_goal_async(g).add_done_callback(self._on_goal)
+
     def _on_goal(self, fut):
         gh = fut.result()
         with self.lock:
@@ -193,6 +227,10 @@ class RosIO(Node):
     def vision_enable(self, on):
         self.en_pub.publish(Bool(data=bool(on)))
 
+    def vision_warm(self, on):
+        """비전 노드(--idle)에 준비 하트비트: 추론만 돌려 영상 · 판단을 채워 둠, 주행은 안 함 (12-17 jiu, 라이다로 선 동안)"""
+        self.warm_pub.publish(Bool(data=bool(on)))
+
     # ---- 도킹 ----
     def on_dstatus(self, msg):
         with self.lock:
@@ -225,6 +263,173 @@ class RosIO(Node):
 
     def publish_status(self, text):
         self.st_pub.publish(String(data=text))
+
+    # ---- 라이다 정지 감시 (12-16, won5 scan_monitor 그대로) ----
+    def setup_obstacle(self, map_yaml, footprint=(0.055, -0.177, 0.055), lookahead=0.25, fixtures=(),
+                       sensor=(-0.017, 0.0, math.pi)):
+        """nav 구간 obstacle: true 를 쓰기 전에 한 번. map_yaml = 지도 (예: map_farm_1cm.yaml),
+        footprint = (앞, 뒤(음수), 반폭) m base 기준 (바구니 포함 기본) 또는 꼭짓점 [[x, y], …] (12-16 move_config body), fixtures = [(x, y, r)] 지도에 없는 고정 설비
+        (충전 스테이션 V 팔 — 이 원 안 차체 뒤쪽 점은 무시), sensor = base 에서 라이다 (x, y, yaw), 뒤 보고 달림 = π"""
+        from nav_msgs.msg import Path as NavPath
+        from rclpy.qos import qos_profile_sensor_data
+        from sensor_msgs.msg import LaserScan
+        import yaml as _yaml
+        from rpp_replay import OccupancyMap1cm
+        from scan_monitor import ScanPathMonitor
+        with open(map_yaml, encoding='utf-8') as f:
+            image = _yaml.safe_load(f)['image']
+        occ = OccupancyMap1cm(os.path.join(os.path.dirname(os.path.abspath(map_yaml)), image), map_yaml)
+        from path_plan import body_corners
+        corners = body_corners(footprint)
+        self.mon = ScanPathMonitor(0, corners, occ_map=occ, lookahead=lookahead, fixtures=list(fixtures))
+        self.mon_sensor, self.mon_watch, self.mon_goal, self.mon_plan_t = sensor, False, None, None
+        self.create_subscription(LaserScan, f'{self.pre}/scan', self._on_mon_scan, qos_profile_sensor_data)
+        self.create_subscription(NavPath, f'{self.pre}/plan', self._on_mon_plan, 10)
+        xs, ys = [c[0] for c in corners], [c[1] for c in corners]
+        self.log(f'라이다 정지 감시 준비: 지도 {os.path.basename(map_yaml)}, 몸 앞 {max(xs) * 100:.1f} 뒤 {min(xs) * 100:.1f} '
+                 f'반폭 {max(ys) * 100:.1f}cm ({len(corners)}점), 앞 {lookahead * 100:.0f}cm, 고정 설비 {len(fixtures)}개')
+
+    def _on_mon_scan(self, msg):
+        pose = self.pose()
+        if pose is None:
+            return
+        with self.lock:
+            self.mon.receive_scan(stamp_ns=msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec,
+                                  rx_mono=time.monotonic(), angle_min=msg.angle_min,
+                                  angle_increment=msg.angle_increment, range_min=msg.range_min,
+                                  range_max=msg.range_max, ranges=msg.ranges, capture_map_pose=pose,
+                                  sensor_offset_xy_yaw=self.mon_sensor)
+
+    def _on_mon_plan(self, msg):
+        if not self.mon_watch or getattr(self, 'mon_fixed', False) or len(msg.poses) < 2:
+            return
+        poses = []
+        for ps in msg.poses:
+            q = ps.pose.orientation
+            poses.append((ps.pose.position.x, ps.pose.position.y,
+                          math.atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z))))
+        with self.lock:
+            self.mon.track_path(poses)
+            self.mon_plan_t = time.monotonic()
+
+    def _mon_pose(self):
+        from scan_monitor import PoseSample
+        pose = self.pose()
+        if pose is not None:
+            with self.lock:
+                self.mon.update_pose(PoseSample(self.get_clock().now().nanoseconds, (pose[0], pose[1]), pose[2]))
+        return pose
+
+    def obstacle_watch(self, goal, path=None, reverse=False):
+        """path (12-16, path 구간) = [(x, y, yaw)] 감시할 경로 — 주면 Nav2 /plan 대신 이것만 (FollowPath 는 /plan 이 안 나옴)"""
+        if not hasattr(self, 'mon'):
+            raise RuntimeError('obstacle: true 구간인데 setup_obstacle() 을 안 함 (--obstacle-map / move_config obstacle_stop)')
+        with self.lock:
+            self.mon.clear_tracking()
+            self.mon_watch, self.mon_goal, self.mon_plan_t = goal is not None, goal, None
+            self.mon_fixed = bool(path) and goal is not None
+        self._mon_pose()   # 감시를 쉬는 동안(도킹 등) 멈춰 있던 마지막 위치로 새 경로를 맞추면 '지도 위치 급변'
+                           #   (12-16 mate4: 38.8초 전 위치와 21.5cm 차이로 FAIL) → 지금 위치부터 (추적 없음 = 위치만 갱신)
+        if self.mon_fixed:
+            with self.lock:
+                self.mon.track_path(list(path), reverse=bool(reverse))
+            self._mon_pose()
+        elif goal is not None:
+            pose = self.pose()
+            if pose is not None:   # Nav2 경로(/plan)가 오기 전까지는 지금 자리 → 목표 직선
+                n = max(2, int(math.hypot(goal[0] - pose[0], goal[1] - pose[1]) / 0.02) + 1)
+                yaw = math.atan2(goal[1] - pose[1], goal[0] - pose[0])
+                line = [(pose[0] + (goal[0] - pose[0]) * i / (n - 1), pose[1] + (goal[1] - pose[1]) * i / (n - 1), yaw)
+                        for i in range(n)]
+                with self.lock:
+                    self.mon.track_path(line)
+            self._mon_pose()
+
+    def obstacle_check(self, now):
+        if not self.mon_watch:
+            return None
+        self._mon_pose()
+        with self.lock:
+            self.mon_last = self.mon.evaluate(time.monotonic(), self.get_clock().now().nanoseconds)
+            if self.mon_last and self.mon.last_hit:
+                return f'{self.mon_last} ({self.mon.last_hit})'
+            return self.mon_last
+
+    def obstacle_clear(self, now):
+        if not self.mon_watch:
+            return False
+        self._mon_pose()
+        with self.lock:
+            t_ns = self.get_clock().now().nanoseconds
+            self.mon_last = self.mon.evaluate(time.monotonic(), t_ns)
+            return self.mon.ready_to_resume(time.monotonic(), t_ns)
+
+    def heading_check(self, since):
+        """돈 뒤 라이다로 방향 확인 (12-16 R4, turn_check). since = 멈춘 시각(monotonic).
+        반환: None = 못 함(감시 준비 안 됨) / 'wait' = 멈춘 뒤 새 스캔 아직 / (고칠 각 rad 또는 None, 정보 문자열)"""
+        if not hasattr(self, 'mon') or self.mon.known is None:
+            return None
+        with self.lock:
+            sd, rx = self.mon.scan_data, self.mon.scan_rx_mono
+            if sd is None or rx < since + 0.6:
+                return 'wait'
+            sd = dict(sd)
+        from turn_check import heading_error
+        fix, now_s, best_s, best_d = heading_error(sd, self.mon.bounds, self.mon.known)
+        return fix, f'점수 {now_s} → {best_d:+d}° 에서 {best_s}' if now_s is not None else '점 부족'
+
+    def sweep_check(self, yaw_from, yaw_to, foot=None):
+        """제자리 회전 중 라이다 감시 (12-16 jiu). 몸(foot)이 yaw_from → yaw_to 로 돌며 쓸고 가는 자리에
+        지도에 없는 라이다 점이 있으면 이유, 비었으면 None. 감시기가 없으면 None (예전처럼 지도만 봄)"""
+        if not hasattr(self, 'mon'):
+            return None
+        pose = self.pose()
+        if pose is None:
+            return None
+        with self.lock:
+            sd, rx = self.mon.scan_data, self.mon.scan_rx_mono
+        if sd is None or time.monotonic() - rx > 0.6:
+            return '라이다 수신 지연'
+        from path_plan import sweep_hits
+        try:
+            mx, my = self.mon._project_scan(sd)
+        except RuntimeError as e:
+            return str(e)
+        if self.mon.known is not None and mx.size:
+            keep = self.mon._unknown_mask(mx, my)
+            mx, my = mx[keep], my[keep]
+        hit = sweep_hits(mx, my, pose, yaw_from, yaw_to, foot)
+        return None if hit is None else f'회전 자리의 장애물 감지 ({hit})'
+
+    def set_heading(self, yaw):
+        """AMCL 에 지금 자리 · 고친 방향을 알려 줌 (/initialpose)"""
+        from geometry_msgs.msg import PoseWithCovarianceStamped
+        pose = self.pose()
+        if pose is None:
+            return False
+        if not hasattr(self, 'ip_pub'):
+            self.ip_pub = self.create_publisher(PoseWithCovarianceStamped, f'{self.pre}/initialpose', 10)
+        m = PoseWithCovarianceStamped()
+        m.header.frame_id = self.map_frame
+        m.header.stamp = self.get_clock().now().to_msg()
+        m.pose.pose.position.x, m.pose.pose.position.y = float(pose[0]), float(pose[1])
+        m.pose.pose.orientation.z, m.pose.pose.orientation.w = math.sin(yaw / 2.0), math.cos(yaw / 2.0)
+        for i in (0, 7):
+            m.pose.covariance[i] = 0.0025
+        m.pose.covariance[35] = 0.01
+        self.ip_pub.publish(m)
+        return True
+
+    def obstacle_is_object(self):
+        with self.lock:
+            return getattr(self, 'mon_last', None) == '진행 경로의 장애물 감지'
+
+    def obstacle_hit_xy(self):
+        """마지막으로 막은 장애물 점 (지도 x, y) — 진행 경로에서 본 것만. 없으면 None (12-16 044, 비켜 가기 끝 판단)"""
+        with self.lock:
+            if getattr(self, 'mon_last', None) != '진행 경로의 장애물 감지':
+                return None
+            return getattr(self.mon, 'last_hit_xy', None)
 
     def log(self, text):
         self.get_logger().info(text)
@@ -308,6 +513,10 @@ def main():
     ap.add_argument('--trace-dir', default='orch_trace')
     ap.add_argument('--sim', action='store_true', help='Gazebo 시뮬레이션 (use_sim_time)')
     ap.add_argument('--force', action='store_true', help='연결 확인에 [없음] 이 있어도 시작')
+    ap.add_argument('--obstacle-map', default=None,
+                    help='nav 구간 obstacle: true 용 지도 yaml (예: map_farm_1cm.yaml). 지도에 없는 라이다 점만 장애물')
+    ap.add_argument('--footprint', type=float, nargs=3, default=(0.055, -0.177, 0.055), metavar=('FRONT', 'REAR', 'HALF'),
+                    help='라이다 정지 감시 몸 (m, base 기준). 기본 = 바구니 포함 (뒤 16cm + 라이다 1.7cm)')
     args = ap.parse_args()
     if args.cmd_topic is None:
         args.cmd_topic = f'/{args.ns}/cmd_vel' if args.ns else '/cmd_vel'
@@ -323,8 +532,15 @@ def main():
     kinds = {s.kind for s in segs}
     check_needs.update(vision='vision' in kinds, dock='dock' in kinds,
                        bay=any(s.kind == 'dock' and s.p.get('bay') for s in segs))
+    watch = any(s.kind == 'nav' and s.p.get('obstacle') for s in segs)
+    if watch and not args.obstacle_map:
+        raise SystemExit('nav 구간에 obstacle: true 가 있음 → --obstacle-map <지도 yaml> 필요')
+    if any(s.kind == 'nav' and s.p.get('avoid') for s in segs):
+        check_needs['vision'] = True      # 비켜 가기는 비전 노드(--lidar-guard --avoid-planner)가 있어야 함
     rclpy.init()
     io = RosIO(frames['map'], frames['base'], args.cmd_topic, sim=args.sim, ns=args.ns)
+    if watch:
+        io.setup_obstacle(args.obstacle_map, tuple(args.footprint))
     executor = SingleThreadedExecutor()
     executor.add_node(io)
     spin_thread = threading.Thread(target=executor.spin, daemon=True)

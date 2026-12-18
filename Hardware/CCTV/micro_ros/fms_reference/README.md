@@ -1,3 +1,5 @@
+> 이 폴더는 과거 main의 참조 사본이다. 최신 FMS 구현은 저장소의 `Servers/FM/`과 `Servers/Web/`을 확인한다.
+
 # CCTV → FMS 연동 참조 자료
 
 2026-12-17에 확인한 `main` 커밋 [`9697d1aca1e71fa31a5964517a5505b5ed2e5db2`](https://github.com/sesac-robotics/fms_repo_2/commit/9697d1aca1e71fa31a5964517a5505b5ed2e5db2)에서 필요한 소스와 지도 정보를 가져왔다. `manifest.json`에 원본 경로와 SHA256을 기록했다. `upstream/`은 해당 커밋의 원문 사본이며, 이 디렉터리만으로 서버를 실행하는 배포본은 아니다. 활성 `Servers/`, GUI 및 CCTV 제어 코드는 변경하지 않았다. 원본 갱신은 새 기준 커밋을 확인하고 manifest와 함께 수행한다.

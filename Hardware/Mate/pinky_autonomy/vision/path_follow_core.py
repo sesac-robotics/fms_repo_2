@@ -37,7 +37,7 @@ v3-r3 (2026-11-25, 녹화 onboard_20261125_144420 분석 후)
   동시에 '그쪽으로 비켜선 채 지나가기'(PASS) 기억을 걸어 둠. 정가운데면 기존처럼 정지
 """
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 import cv2
 import numpy as np
@@ -52,7 +52,8 @@ ROW_WEIGHTS = (0.25, 0.25, 0.2, 0.15, 0.1, 0.05)
 EDGE_PX = 3  # 이 픽셀 이내로 양쪽 끝에 닿으면 '포화'로 봄
 
 # --- v3: 장애물 분석용 ---
-CORRIDOR_CM = 22.5          # 좁은 길 폭 (벽~벽)
+CALIBRATION_WIDTH_CM = 22.5 # 기존 카메라 보정에 사용한 통로 폭
+CORRIDOR_CM = 22.5          # 현재 통로 폭 (벽~벽)
 PX_SLOPE = 2.305            # 640x480 화면에서 통로 폭(px) = PX_SLOPE * (y - HORIZON_Y)
 HORIZON_Y = 146.5
 OBS_ROW_STEP = 6            # 장애물 분석 줄 간격(px, 480 기준)
@@ -60,6 +61,10 @@ OBS_Y_MIN = 0.42            # 이 높이(화면 비율)보다 위 줄은 너무 
 MIN_HOLE_CM = 2.0           # 통로 사이 빈 곳이 이보다 넓어야 장애물 구멍으로 봄
 MIN_RUN_CM = 1.0            # 이보다 짧은 통로 조각은 잡음
 NARROW_CONTINUE_PX = 40     # '좁아진 줄' 위로 통로가 이만큼(px, 480 기준) 더 이어져야 장애물로 인정
+NARROW_PX_SCALE = 1.5      # 양쪽 벽을 기준으로 보정할 수 없는 구간의 폭 과대 추정을 줄인다
+MIN_REFERENCE_PX_SCALE = 1.15  # 저장된 카메라 프레임의 양벽 보정 비율을 반올림한 값
+MIN_REUSED_PX_SCALE = 1.30     # 여러 프레임에서 확인한 큰 보정 비율을 경계가 잘린 줄에 적용한다
+UNMEASURED_GAP = 'full aisle width not measured near obstacle'
 FX_PX = 527.0               # 카메라 초점거리(px, 640 기준, camera_calibration.yaml) → 바닥 줄까지 거리 = FX / (px/cm)
 WALL_REF = True             # 한쪽 벽만 보이는 줄: 그 벽 + 통로 폭 절반으로 통로 중심 추정 (r2)
 
@@ -73,6 +78,23 @@ def to_bgr(img):
     if img.ndim == 2:
         return cv2.cvtColor(img, cv2.COLOR_GRAY2BGR)
     return img
+
+
+def clean_floor_mask(mask):
+    """Fill thin seams and keep the floor component connected to the foreground."""
+    half_height = max(1, round(5 * mask.shape[0] / 360))
+    vertical_kernel = np.ones((2 * half_height + 1, 1), dtype=np.uint8)
+    closed = cv2.morphologyEx(mask, cv2.MORPH_CLOSE, vertical_kernel)
+    count, labels, stats, _ = cv2.connectedComponentsWithStats(closed)
+    if count <= 2:
+        return closed
+    # 작은 부분을 전체 바닥으로 고르는 일을 피하도록 바닥 뒤쪽보다 앞쪽을 우선한다.
+    foreground = np.unique(labels[int(mask.shape[0] * 0.85):])
+    candidates = foreground[foreground != 0]
+    if not candidates.size:
+        return closed
+    floor = candidates[np.argmax(stats[candidates, cv2.CC_STAT_AREA])]
+    return (labels == floor).astype(np.uint8)
 
 
 def masks_from_result(result, shape_hw, path_class=0, conf=0.5):
@@ -115,7 +137,7 @@ def _longest_run(row):
 def px_per_cm(y, h=480, w=640):
     """줄 y(화면 좌표)에서 바닥 1cm가 몇 px인지. 지평선 근처/위는 0."""
     y480 = y * 480.0 / h
-    return max(0.0, PX_SLOPE * (y480 - HORIZON_Y) / CORRIDOR_CM) * (w / 640.0)
+    return max(0.0, PX_SLOPE * (y480 - HORIZON_Y) / CALIBRATION_WIDTH_CM) * (w / 640.0)
 
 
 @dataclass
@@ -132,6 +154,8 @@ class SplitRow:
     left: Gap               # 장애물 왼쪽 틈
     right: Gap              # 장애물 오른쪽 틈
     hole: tuple             # 장애물이 차지한 구간 (x1, x2)
+    pixels_per_cm: float
+    spans_aisle: bool
 
 
 @dataclass
@@ -149,8 +173,11 @@ class Measurement:
     gap_right_cm: float = 0.0
     gap_left_open: bool = False      # 하한값(화면 끝에 닿음)인지
     gap_right_open: bool = False
+    gap_widths_valid: bool = True    # 알려진 통로 폭으로 환산할 경계가 충분히 보이는지
     narrow_cm: float = 0.0           # 갈라지지 않았지만 좁아진 통로 폭 (장애물이 벽에 붙은 경우). 0=해당 없음
+    narrow_min_cm: float = 0.0       # 가까운 측정줄 중 가장 좁게 보인 폭
     narrow_y: int = -1
+    narrow_err: float = 0.0
     # --- r2: 장애물 옆 통과용 ---
     width: int = 640
     height: int = 480
@@ -163,7 +190,7 @@ class Measurement:
         return bool(self.splits)
 
 
-def _analyze_obstacle(mask, m: Measurement):
+def _analyze_obstacle(mask, m: Measurement, known_width_cm):
     """마스크를 촘촘한 줄로 훑어 장애물(통로 갈라짐/좁아짐)을 찾아 m에 채움."""
     h, w = mask.shape
     step = max(1, int(round(OBS_ROW_STEP * h / 480.0)))
@@ -184,35 +211,58 @@ def _analyze_obstacle(mask, m: Measurement):
                 best = (hole, a, b)
         if best is not None:
             hole_cm, a, b = best
-            gl = Gap(a[0], a[1], (a[1] - a[0] + 1) / ppc, a[0] <= EDGE_PX)
-            gr = Gap(b[0], b[1], (b[1] - b[0] + 1) / ppc, b[1] >= w - 1 - EDGE_PX)
-            # 화면 끝에 닿은 틈(벽이 화면 밖)은 실제 폭을 모름 → 통로 폭 22.5cm에서 나머지를 빼서 추정
+            left_open = a[0] <= EDGE_PX
+            right_open = b[1] >= w - 1 - EDGE_PX
+            spans_aisle = len(runs) == 2 and not (left_open or right_open)
+            if known_width_cm is not None and spans_aisle:
+                ppc = (b[1] - a[0] + 1) / known_width_cm
+            gl = Gap(a[0], a[1], (a[1] - a[0] + 1) / ppc, left_open)
+            gr = Gap(b[0], b[1], (b[1] - b[0] + 1) / ppc, right_open)
+            # 화면 밖으로 가려진 폭은 현재 통로 폭에서 보이는 폭을 빼서 추정
             #   (양쪽 다 화면 밖이면 남는 폭을 반씩 나눔)
             n_open = int(gl.open_edge) + int(gr.open_edge)
-            if n_open:
+            if n_open and known_width_cm is None:
                 missing = max(0.0, CORRIDOR_CM - (gl.width_cm + hole_cm + gr.width_cm)) / n_open
                 if gl.open_edge:
                     gl.width_cm += missing
                 if gr.open_edge:
                     gr.width_cm += missing
-            splits.append(SplitRow(y, gl, gr, (a[1] + 1, b[0] - 1)))
+            splits.append(SplitRow(y, gl, gr, (a[1] + 1, b[0] - 1), ppc, spans_aisle))
             continue
         # 갈라지지 않은 줄: 양쪽 벽이 다 보이는데 통로가 크게 좁아졌으면 (장애물이 벽에 붙음)
         l, r = max(runs, key=lambda t: t[1] - t[0])
         if l > EDGE_PX and r < w - 1 - EDGE_PX:
             wcm = (r - l + 1) / ppc
             if wcm < CORRIDOR_CM * 0.85:
-                narrows.append((y, wcm))
+                narrows.append((y, wcm, (l + r) / 2.0))
     m.splits = splits
-    if splits:
-        # 장애물 바닥(가장 가까운 갈라진 줄) 근처 3줄만 사용:
-        #  - 그보다 위 줄은 장애물 '뒤쪽' 먼 바닥이라 소실점 쪽으로 끌려감
-        #  - 바닥 높이에서 재야 cm 환산이 맞음
-        near = splits[:3]
+    # 먼 바닥까지 포함하지 않도록 장애물 바로 앞의 분할 줄 3개만 사용한다.
+    near = splits[:3]
+    summarize_width = np.median
+    if near and known_width_cm is not None:
+        visible_walls = [s for s in near if s.spans_aisle]
+        if len(visible_walls) >= 2:
+            near = visible_walls
+        else:
+            references = [s for s in splits[:6] if s.spans_aisle and near[0].y - s.y <= step * 5]
+            m.gap_widths_valid = len(references) >= 2
+            if m.gap_widths_valid:
+                # 가까운 줄에서 잘려 보일 때 같은 프레임의 인접 줄로 배율을 맞춘다.
+                # 화면 밖 폭을 더하지 않고 실제 보이는 부분의 최솟값을 사용한다.
+                scale = max(s.pixels_per_cm / px_per_cm(s.y, h, w) for s in references)
+                visible_gaps = []
+                for s in near:
+                    ppc = scale * px_per_cm(s.y, h, w)
+                    left = replace(s.left, width_cm=(s.left.right - s.left.left + 1) / ppc)
+                    right = replace(s.right, width_cm=(s.right.right - s.right.left + 1) / ppc)
+                    visible_gaps.append(replace(s, left=left, right=right, pixels_per_cm=ppc))
+                near = visible_gaps
+                summarize_width = min
+    if near and m.gap_widths_valid:
         # 오차: 고른 틈의 실제 가운데(화면 밖으로 이어진 틈은 추정 폭으로 연장한 가운데)
         cl, cr = [], []
         for s in near:
-            ppc = px_per_cm(s.y, h, w)
+            ppc = s.pixels_per_cm
             l_left = s.left.right - s.left.width_cm * ppc if s.left.open_edge else s.left.left
             r_right = s.right.left + s.right.width_cm * ppc if s.right.open_edge else s.right.right
             cl.append((l_left + s.left.right) / 2.0)
@@ -222,7 +272,7 @@ def _analyze_obstacle(mask, m: Measurement):
         # r2: 틈 가운데가 통로 중심에서 얼마나 옆인지(cm) — 장애물을 지나는 동안 이 만큼 옆으로 비켜서 감
         offl, offr = [], []
         for s, c_l, c_r in zip(near, cl, cr):
-            ppc = px_per_cm(s.y, h, w)
+            ppc = s.pixels_per_cm
             wall_l = s.left.right - s.left.width_cm * ppc if s.left.open_edge else s.left.left
             wall_r = s.right.left + s.right.width_cm * ppc if s.right.open_edge else s.right.right
             mid = (wall_l + wall_r) / 2.0
@@ -232,8 +282,8 @@ def _analyze_obstacle(mask, m: Measurement):
         m.offset_right_cm = float(np.median(offr))
         m.obs_dist_cm = float(FX_PX * (w / 640.0) / max(px_per_cm(near[0].y, h, w), 1e-3))
         # 틈 폭
-        m.gap_left_cm = float(np.median([s.left.width_cm for s in near]))
-        m.gap_right_cm = float(np.median([s.right.width_cm for s in near]))
+        m.gap_left_cm = float(summarize_width([s.left.width_cm for s in near]))
+        m.gap_right_cm = float(summarize_width([s.right.width_cm for s in near]))
         m.gap_left_open = any(s.left.open_edge for s in near)
         m.gap_right_open = any(s.right.open_edge for s in near)
     # 길 끝(카펫/벽 앞)에서는 통로 윗부분이 원래 좁아짐 → 통로가 그 줄보다 충분히 더 위까지
@@ -248,13 +298,18 @@ def _analyze_obstacle(mask, m: Measurement):
         near = narrows[:3]
         m.narrow_cm = float(np.median([n[1] for n in near]))
         m.narrow_y = int(near[0][0])
+        m.narrow_err = float((np.median([n[2] for n in near]) - w / 2.0) / (w / 2.0))
+        neighboring = [row for row in near if near[0][0] - row[0] <= step * 3]
+        if len(neighboring) >= 2:
+            m.narrow_min_cm = min(row[1] for row in neighboring)
 
 
-def measure(mask, min_run_ratio=0.05):
+def measure(mask, min_run_ratio=0.05, *, known_width_cm=None):
     """마스크 → 통로 중심 오차 (+ v3: 장애물 분석).
     - 각 줄에서 화면 폭의 5% 미만 구간은 잡음으로 보고 버림
     - 좌우 끝까지 꽉 찬(포화) 줄은 오차 계산에서 제외 (중심이 항상 화면 중앙이라 정보 없음)
     - 정보 있는 줄이 1개뿐이면 오차를 절반으로 (한 줄만 믿고 크게 꺾지 않도록)
+    - 통로 폭을 알면 경계 두 개가 보이는 줄의 바닥 폭을 기준으로 좌우 여유 폭을 환산
     """
     h, w = mask.shape
     area = float(mask.mean())
@@ -288,7 +343,7 @@ def measure(mask, min_run_ratio=0.05):
     bottom = rows[0]
     m = Measurement(ok=True, err=err, bottom_width_ratio=(bottom[2] - bottom[1]) / w,
                     area_ratio=area, rows=rows, width=w, height=h)
-    _analyze_obstacle(mask, m)
+    _analyze_obstacle(mask, m, known_width_cm)
     return m
 
 
@@ -305,6 +360,7 @@ class Params:
     stop_dist: float = 0.15      # m, 라이다 전방 이 거리 이내면 정지
     # --- v3 장애물 회피 ---
     avoid: bool = True           # False면 v2와 똑같이 동작
+    follow_narrow_gap: bool = False
     robot_width_cm: float = 11.0  # 바퀴 포함
     margin_cm: float = 1.5       # 틈 폭 판정 여유 (양쪽 합)
     avoid_v_scale: float = 0.7   # 회피 중 속도 배율
@@ -323,6 +379,7 @@ class Params:
 class Controller:
     def __init__(self, p: Params):
         self.p = p
+        self.floor_px_scale = None
         self.reset()
 
     def _reset_pd(self):
@@ -337,11 +394,67 @@ class Controller:
         self.pass_left_cm = 0.0   # 장애물을 다 지날 때까지 남은 거리(cm)
         self.last_lin = 0.0
         self.last_t = None
+        self.target_err = None
         self.info = ''            # 오버레이용 설명
 
     @property
     def need_cm(self):
         return self.p.robot_width_cm + self.p.margin_cm
+
+    def passing_clearance(self, m: Measurement, desired_err=0.0):
+        """Return centered clearance and a steering target inside the visible floor."""
+        probe_rows = {min(m.height - 1, int(m.height * frac)) for frac in ROW_FRACS[2:5]}
+        center = m.width / 2.0
+        strips = []
+        for y, left, right, _, _ in m.rows:
+            if y in probe_rows:
+                ppc = NARROW_PX_SCALE * px_per_cm(y, m.height, m.width)
+                if ppc > 0:
+                    strips.append((y, left, right, ppc))
+        if len(strips) != len(probe_rows):
+            return None, None
+
+        half_need = self.need_cm / 2.0
+        clearance = max(0.0, min(2.0 * min(center - left, right - center) / ppc
+                                 for _, left, right, ppc in strips))
+        if clearance >= self.need_cm and desired_err == 0.0:
+            return clearance, 0.0
+
+        _, near_left, near_right, near_ppc = max(strips, key=lambda row: row[0])
+        if min(center - near_left, near_right - center) < half_need * near_ppc:
+            return clearance, None
+
+        left_limit = max(left + half_need * ppc for _, left, _, ppc in strips)
+        right_limit = min(right - half_need * ppc for _, _, right, ppc in strips)
+        if left_limit >= right_limit:
+            return clearance, None
+
+        padding = min((right_limit - left_limit) / 2.0,
+                      self.p.margin_cm * min(row[3] for row in strips) / 2.0)
+        target = float(np.clip(center * (1.0 + desired_err), left_limit + padding, right_limit - padding))
+        return clearance, (target - center) / center
+
+    def aisle_center_error(self, m: Measurement):
+        """Estimate a lookahead center from floor boundaries in the front image."""
+        rows = [row for row in reversed(m.rows) if row[0] <= int(0.75 * m.height)]
+        centers = [(left + right) / 2.0 for _, left, right, _, _ in rows
+                   if left > EDGE_PX and right < m.width - 1 - EDGE_PX]
+        if len(centers) < 2 and self.floor_px_scale is not None:
+            centers = []
+            for y, left, right, _, saturated in rows:
+                if saturated:
+                    continue
+                half_width = CORRIDOR_CM * self.floor_px_scale * px_per_cm(y, m.height, m.width) / 2.0
+                if left <= EDGE_PX:
+                    centers.append(right - half_width)
+                elif right >= m.width - 1 - EDGE_PX:
+                    centers.append(left + half_width)
+                else:
+                    centers.append((left + right) / 2.0)
+        if len(centers) < 2:
+            return 0.0
+        error = float(np.clip(2.0 * np.median(centers[:2]) / m.width - 1.0, -1.0, 1.0))
+        return error if abs(error) > 0.02 else 0.0
 
     def _pass_err(self, m: Measurement):
         """장애물 옆을 지나는 중: '장애물 반대쪽 벽'만 기준으로 통로 중심을 잡고, 그 중심에서 offset만큼 비켜선 선을 따라감.
@@ -365,10 +478,53 @@ class Controller:
             ws.append(weights.get(y, 0.1))
         return float(np.average(errs, weights=ws)) if errs else 0.0
 
+    def _narrow_gap_width(self, m: Measurement):
+        if not m.narrow_min_cm:
+            return None
+        center = (m.narrow_err + 1.0) * m.width / 2.0
+        near = [s for s in m.splits[:8] if abs(s.y - m.narrow_y) <= 32 * m.height / 480]
+        references = []
+        visible = []
+        for row in near:
+            wide, other = sorted((row.left, row.right), key=lambda part: part.width_cm, reverse=True)
+            offset = abs((wide.left + wide.right) / 2.0 - center) / row.pixels_per_cm
+            # 좁은 통로와 분할 줄의 넓은 쪽이 같은 바닥 띠를 가리키는지 확인한다.
+            if offset > self.p.robot_width_cm / 2.0 or other.width_cm >= self.need_cm:
+                continue
+            if row.spans_aisle and wide.width_cm >= self.need_cm:
+                scale = row.pixels_per_cm / px_per_cm(row.y, m.height, m.width)
+                references.append((wide.width_cm, scale))
+            elif not wide.open_edge and wide.width_cm > other.width_cm * 2:
+                visible.append(wide.width_cm)
+        if references:
+            scale = max(MIN_REFERENCE_PX_SCALE, *(scale for _, scale in references))
+            return min(m.narrow_min_cm / scale, *(width for width, _ in references))
+        if not m.obstacle:
+            return m.narrow_min_cm / NARROW_PX_SCALE
+        if not m.gap_widths_valid and len(visible) >= 2:
+            scale = NARROW_PX_SCALE
+            if self.floor_px_scale is not None:
+                scale = max(MIN_REUSED_PX_SCALE, self.floor_px_scale)
+            return min(m.narrow_min_cm, *visible) / scale
+        return None
+
     def _choose(self, m: Measurement, now):
         """→ (state, err, info). state: 'GO' / 'AVOID' / 'PASS' / 'BLOCKED'"""
         p, need = self.p, self.need_cm
+        if p.follow_narrow_gap:
+            references = [s for s in m.splits[:6] if s.spans_aisle]
+            if len(references) >= 2:
+                scales = [s.pixels_per_cm / px_per_cm(s.y, m.height, m.width) for s in references]
+                self.floor_px_scale = max(self.floor_px_scale or 0.0, *scales)
+        gap = self._narrow_gap_width(m) if p.follow_narrow_gap else None
+        if gap is not None and gap >= need:
+            self.side, self.pass_left_cm = None, 0.0
+            return 'AVOID', m.narrow_err, f'single gap={gap:.1f}cm need={need:.1f}'
         if m.obstacle:
+            if not m.gap_widths_valid:
+                self.side, self.pass_left_cm = None, 0.0
+                info = UNMEASURED_GAP if gap is None else f'single gap={gap:.1f}cm need={need:.1f}'
+                return 'BLOCKED', 0.0, info
             gl, gr = m.gap_left_cm, m.gap_right_cm
             ok_l = gl >= need
             ok_r = gr >= need
@@ -405,6 +561,8 @@ class Controller:
             # 장애물이 화면 아래로 사라짐 = 로봇 옆을 지나는 중 → 비켜선 채로 남은 거리만큼 더 감
             return 'PASS', self._pass_err(m), f'pass {self.side} off={self.offset_cm:+.1f} left={self.pass_left_cm:.0f}cm'
         self.side, self.pass_left_cm = None, 0.0
+        if gap is not None:
+            return 'BLOCKED', 0.0, f'single gap={gap:.1f}cm need={need:.1f}'
         if m.narrow_cm and m.narrow_cm < need:
             return 'BLOCKED', 0.0, f'narrow={m.narrow_cm:.1f}cm need={need:.1f}'
         return 'GO', m.err, (f'narrow={m.narrow_cm:.1f}cm' if m.narrow_cm else '')
@@ -413,6 +571,7 @@ class Controller:
         """→ (state, linear_x, angular_z). state가 'GO'/'AVOID'/'PASS'가 아니면 직진 속도는 0.
         front_lat: 라이다 정면 띠 안 가장 가까운 점의 옆 위치(m, + = 로봇 왼쪽). 없으면 NUDGE 안 함."""
         p = self.p
+        self.target_err = None
         now = time.monotonic() if now is None else now
         # 지난 명령 속도로 간 거리만큼 '남은 통과 거리'를 줄임 (오도메트리 없이 명령 적분)
         if self.last_t is not None and now > self.last_t and self.pass_left_cm > 0:
@@ -453,6 +612,7 @@ class Controller:
         if self.prev_err is not None and self.prev_t is not None and now > self.prev_t:
             d = (e - self.prev_err) / (now - self.prev_t)
         self.err_f, self.prev_err, self.prev_t = e, e, now
+        self.target_err = e
 
         ang = -(p.kp * e + p.kd * d)
         ang = float(np.clip(ang, -p.max_ang, p.max_ang))
@@ -470,7 +630,8 @@ STATE_COLORS = {'GO': (0, 200, 0), 'AVOID': (0, 200, 255), 'PASS': (255, 160, 0)
                 'OBSTACLE': (0, 0, 255), 'STALE': (0, 0, 255), 'PAUSED': (0, 200, 255)}
 
 
-def draw_overlay(img, mask, m: Measurement, state, lin, ang, extra_lines=(), info=''):
+def draw_overlay(img, mask, m: Measurement, state, lin, ang, extra_lines=(), info='',
+                 show_samples=True, target_err=None):
     vis = to_bgr(img).copy()
     h, w = vis.shape[:2]
     if mask is not None and mask.any():
@@ -485,13 +646,17 @@ def draw_overlay(img, mask, m: Measurement, state, lin, ang, extra_lines=(), inf
                 cv2.line(vis, (l, y), (r, y), (160, 160, 160), 1)
                 continue
             cv2.line(vis, (l, y), (r, y), (255, 128, 0), 2)
-            cv2.circle(vis, (int(c), y), 5, (0, 0, 255), -1)
+            if show_samples:
+                cv2.circle(vis, (int(c), y), 5, (0, 0, 255), -1)
     for s in m.splits:   # 장애물로 갈라진 줄: 왼쪽 틈 파랑, 오른쪽 틈 주황, 장애물 빨강
         cv2.line(vis, (s.left.left, s.y), (s.left.right, s.y), (255, 80, 0), 1)
         cv2.line(vis, (s.right.left, s.y), (s.right.right, s.y), (0, 140, 255), 1)
         cv2.line(vis, (s.hole[0], s.y), (s.hole[1], s.y), (0, 0, 255), 1)
     if m.narrow_y >= 0:
         cv2.line(vis, (0, m.narrow_y), (w - 1, m.narrow_y), (0, 0, 255), 1)
+    if target_err is not None:
+        target = (int(np.clip((target_err + 1.0) * w / 2.0, 0, w - 1)), int(h * 0.65))
+        cv2.circle(vis, target, 6, (0, 255, 255), -1)
     base = (w // 2, h - 10)
     tip = (int(w // 2 - ang / 0.6 * 120), h - 10 - int(40 + lin / 0.06 * 60))
     cv2.arrowedLine(vis, base, tip, (255, 0, 255), 3, tipLength=0.25)
