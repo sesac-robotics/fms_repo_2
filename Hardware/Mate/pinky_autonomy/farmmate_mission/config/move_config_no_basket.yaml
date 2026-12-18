@@ -153,7 +153,7 @@ path_reroute: false       # 12-16: 관제가 REROUTE 를 아직 처리 안 함 (
 #       --topic /mateN/camera/image_raw --scan-topic /mateN/scan --odom-topic /mateN/odom --cmd-topic /mateN/cmd_vel
 # obstacle_resume_hold: 1.5   # 12-16 jiu: 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (가장자리 깜빡임에 OBSTACLE · RESUME 반복 방지)
 obstacle_stop: true      # 12-16 jiu: 켬 (라이다 정지)
-obstacle_avoid: false    # 12-17 mate2 시험: 끔 (VISION=0 이라 비전 없음). 12-16 jiu: 켬 (비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것)
+obstacle_avoid: true     # 비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것
 obstacle_wait: 2.0
 obstacle_timeout: 30.0
 avoid_tries: 2
