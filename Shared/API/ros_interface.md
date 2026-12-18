@@ -20,6 +20,7 @@
 | MF | Topic | 추종 명령 | `/mate{N}/follow_cmd` | farmmate_msgs/FollowCommand | FM → 로봇 | 추종 중 0.2초 | Reliable |
 | MD | Topic | LCD · LED 표시 | `/mate{N}/display` | farmmate_msgs/LcdDisplay | FM → 로봇 | 바뀔 때 | Reliable |
 | FS | Topic | 농장 장치 상태 | `/farm{N}/status` | farmmate_msgs/FarmStatus | 농장 보드 → FM | 1초 | Best Effort |
+| FD | Topic | 농장 표시 상태 (지붕 · 에어컨 · 히터) | `/farm{N}/display_state` | farmmate_msgs/FarmDisplayState | FM → 농장 보드 | 1초 | Reliable |
 | FC | Topic | 농장 장치 명령 | `/farm{N}/command` | farmmate_msgs/FarmCommand | FM → 농장 보드 | FA를 받을 때 | Reliable |
 | MN | Action | 주행 (그래프 노드 1 ~ 2개) | `/mate{N}/navigate_through_poses` | nav2_msgs/action/NavigateThroughPoses | FM → 로봇 (Nav2) | 구간마다 | 기본 |
 | MK | Action | 도킹 (시작 · 완료) | `/mate{N}/dock` | farmmate_msgs/action/Dock | FM → 로봇 (도킹할 곳), 로봇 → FM (시작 · 완료) | 칸 앞에 섰을 때 | 기본 |
@@ -133,6 +134,8 @@ builtin_interfaces/Time stamp
 
 농장 보드가 1초마다 보낸다. 3초 넘게 없으면 끊김.
 
+재배지 IO(`Hardware/Farm/farmmate_io`)에서는 브리지(`farmmate_bridge.py --enable-fms`)가 보낸다. 온도 · 습도 · 조도가 모두 있을 때만 보내므로 센서 보드가 꺼지면 FM 은 3초 뒤 끊김으로 본다. `illuminance` 는 CdS 에서 계산한 **추정 lux (보정 전)**. 조명 장치가 없어 `light_on` 은 늘 false, 지붕 서보가 잠겨 있는 동안 `servo1_deg` · `servo2_deg` 는 0.
+
 ### [FC] FarmCommand.msg
 
 ```
@@ -144,6 +147,23 @@ uint8   farm_id
 uint8   target                     # 위 상수 (FA 의 light · servo1 · servo2)
 int16   value                      # LIGHT: 0 끄기 / 1 켜기, SERVO: 각도 0 ~ 180
 ```
+
+### [FD] FarmDisplayState.msg
+
+```
+uint8 UNKNOWN=0                    # 모름 (LCD 에 "?")
+uint8 OFF=1                        # 꺼짐 · 지붕 닫힘
+uint8 ON=2                         # 켜짐 · 지붕 열림
+uint8 MOVING=3                     # 지붕 움직이는 중 (roof_state 만)
+
+uint8   farm_id
+uint8   roof_state                 # UNKNOWN · OFF(닫힘) · ON(열림) · MOVING
+uint8   ac_state                   # UNKNOWN · OFF · ON   (에어컨)
+uint8   heater_state               # UNKNOWN · OFF · ON   (히터, 에어컨과 동시에 ON 이 아님)
+builtin_interfaces/Time stamp
+```
+
+FM 이 판단한 지붕 · 에어컨 · 히터 상태를 1초마다 보낸다 (바뀌지 않아도). 재배지 IO 브리지가 받아 농장 LCD 아랫줄에 `ROOF:ON  AC:ON` · `ROOF:OFF HT:ON` · `ROOF:OFF A/H:OFF` 처럼 띄운다. 5초 넘게 없으면 LCD 는 `?`. 실제 에어컨 · 히터 장치는 없고 표시만 한다.
 
 ### [MN] NavigateThroughPoses.action (Nav2 Jazzy)
 
