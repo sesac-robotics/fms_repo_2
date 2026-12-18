@@ -1,5 +1,7 @@
 # 사진 모드 (`./run.sh photo`) · FMS 연동
 
+> 현재 시험 코드: SEARCH 직접 회전은 충돌 감시를 우회한다. 아래 과거 설명과 다를 수 있으므로 벽 근처 회전 시 실제 동작을 확인해야 한다.
+
 맵 위의 농부 사진 카드(9.1 cm)를 따라간다. FM과 팀 Nav2를 함께 쓰면 FOLLOW·SEARCH는 직접 조향하고, PURSUE는 팀 Nav2를 사용한다.
 **FMS 연동은 이 모드만 쓴다.**
 
@@ -14,12 +16,13 @@ Picamera2 → YOLO26n(NCNN) → fsm.step ─(Nav2 목표)→ Nav2 → /cmd_vel_n
 
 FMS 연동 (--fms N)
 cam_udp.py ─UDP─▶ FM ─HTTP─▶ FM AI ─▶ FM ─/mateN/follow_cmd─▶ 추종 상태 판단
-  FOLLOW·SEARCH: 추종 속도 → Collision Monitor → /mateN/cmd_vel
+  FOLLOW: 추종 속도 → Collision Monitor → /mateN/cmd_vel
+  SEARCH: 직접 회전 → /mateN/cmd_vel (충돌 감시 우회)
   PURSUE: 마지막 관측 위치 → 팀 Nav2 → /mateN/cmd_vel
                                                      ◀─/mateN/follow_status─┘
 ```
 - 팀 FM 모드: WAIT → FOLLOW(직접 조향) → PURSUE(사라진 위치까지 팀 Nav2) → SEARCH(사라진 방향으로 직접 회전).
-- 팀 Nav2는 자체 속도를 발행한다. 직접 조향은 별도의 Collision Monitor를 통과한 후 발행하며 Nav2 목표가 종료될 때까지 기다린다.
+- 팀 Nav2는 자체 속도를 발행한다. FOLLOW 직접 조향은 Collision Monitor를 통과한다. SEARCH 직접 회전은 현재 감시를 우회한다. Nav2 목표가 종료될 때까지 기다린다.
 - 쓰는 모듈: `main.py`, `config.py`, `fsm.py`, `vision.py`, `sensors.py`, **`nav.py`, `fms_link.py`, `nav_map.launch.py`/`nav_map.yaml`(사진 모드 전용)**, `recorder.py`, `viewer.py`, `ncnn_adapter.py`(혼자 실행 때만)
 
 ## 실행 방법
