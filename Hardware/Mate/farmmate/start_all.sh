@@ -10,6 +10,8 @@
 #   VISION          1 = 카메라 + 025 비전 켬 (기본) · 0 = 안 켬
 #   CAM             topic = camera_ros (~/camera_ws 있으면 기본) · url = 카메라 서버 (~/pi_camera_server_light.py, 포트 5003)
 #   REAR            비전: 몸 뒤로 튀어나온 cm. 기본: 바구니 없음 5 · 바구니 16
+#   FOLLOW          true = 사람 추종 (임무 노드가 FM 추종 때 카메라 전송 · 추종 프로그램을 켬). 기본 false. 같이 VISION=0
+#   FM_HOST         추종 카메라 사진 받을 FM 서버 (기본 fmserver.local) · FOLLOW_DIR 추종 폴더 (기본 person_following_v3/photo)
 # 기록: ~/mission_log/start_all/<시각>_{base,mission,camera,vision}.log — 이 창에는 임무 · 비전 로그를 보여 줌
 set -u
 
@@ -120,7 +122,11 @@ echo "[start_all] Nav2 준비됨 (약 $((i * 5))초)"
 
 # ---- ② 임무 노드 (move_node · 도킹 노드 2개) ----
 echo "[start_all] ② 임무 노드: ns:=$NS config:=$MISSION_CONFIG charger_stop:=$CHARGER_STOP"
+# 사람 추종 (12-17): mate.env 에 FOLLOW=true 일 때만. 임무 노드가 FM "앞에 서세요" 때 카메라 → FM 사진(cam_udp.py),
+#   추종 START 때 추종 프로그램을 켜고 끝나면 끔. FM_HOST = 사진 받을 FM, FOLLOW_DIR = 추종 폴더 (기본 이 저장소)
+#   추종 카메라와 비전 카메라는 같은 카메라라 FOLLOW=true 면 VISION=0 으로 켤 것
 ros2 launch farmmate_mission mission.launch.py ns:="$NS" config:="$MISSION_CONFIG" charger_stop:="$CHARGER_STOP" \
+    follow:="${FOLLOW:-false}" fm_host:="${FM_HOST:-fmserver.local}" follow_dir:="${FOLLOW_DIR:-$WS/person_following_v3/photo}" \
     > "$LOG/${T}_mission.log" 2>&1 < /dev/null &
 PIDS_MISSION=$!
 

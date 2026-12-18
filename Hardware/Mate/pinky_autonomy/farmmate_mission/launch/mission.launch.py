@@ -10,14 +10,19 @@
                토픽 /<ns>/cdock/…, 기록 pdock_runs.csv). charger_stop = 라이다 → V 꼭짓점 정지 거리(cm), 실물 충전 단자에 맞게
   move_node  : /<ns>/move_cmd → /<ns>/move_status (설정 config/move_config.yaml)
   (vision:=true) ~/path_follow/path_follow_onboard.py — 카메라(camera_ros format:=RGB888)는 따로 켜야 함
+  (follow:=true) 사람 추종 (12-17): 켤 때는 아무것도 안 켬 (충전소 대기 중 카메라 · 추종 없음).
+                 move_node 가 FM 화면 "앞에 서세요" (추종 등록) 때 cam_udp.py (카메라 → FM 사진, UDP 5000) 를 켜고,
+                 FM follow_cmd START 때 추종 프로그램 (follow_dir/run.sh) 을 켬. 추종이 끝나면 (STOP · move_cmd) 둘 다 끔.
+                 등록 중 move_cmd 가 오면 (등록 취소) 카메라 끔.
+                 move_node 는 그때 Nav2 값도 추종용으로 바꾸고 되돌림. 카메라를 쓰므로 vision:=true 와 같이 쓰지 말 것
 기록: MISSION_LOG (기본 ~/mission_log)
 """
 import os
 
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
 from launch.conditions import IfCondition
-from launch.substitutions import LaunchConfiguration as L
+from launch.substitutions import LaunchConfiguration as L, PythonExpression
 from launch_ros.actions import Node
 
 
@@ -26,6 +31,22 @@ from launch_ros.actions import Node
 #   이 노드들 안의 numpy 내부 병렬 계산만 줄임. ROS 콜백 · 다른 노드(Nav2 · AMCL) · OpenCV 는 그대로.
 #   비전 노드(onnxruntime 추론)에는 넣지 않음
 ONE_BLAS = {'OPENBLAS_NUM_THREADS': '1', 'OMP_NUM_THREADS': '1', 'MKL_NUM_THREADS': '1'}
+
+def _follow(context):
+    """follow:=true → 카메라 전송 · 추종 프로그램 (12-17). 로봇 번호 = robot_id, 0 이면 ns 의 숫자 (mate2 → 2)"""
+    if L('follow').perform(context).lower() not in ('true', '1'):
+        return []
+    ns = L('ns').perform(context).strip('/')
+    rid = L('robot_id').perform(context)
+    if rid in ('', '0'):
+        rid = ''.join(ch for ch in ns if ch.isdigit())
+    if not rid:
+        raise RuntimeError(f'follow:=true: 로봇 번호를 알 수 없음 (ns={ns}) → robot_id:=N')
+    d = os.path.expanduser(L('follow_dir').perform(context))
+    if not os.path.isfile(os.path.join(d, 'run.sh')):
+        raise RuntimeError(f'follow:=true: 추종 폴더에 run.sh 가 없음: {d} → follow_dir:=…/person_following_v3/photo')
+    return []   # 확인만. 카메라 전송 · 추종 프로그램은 move_node 가 켬 (--follow-dir): FM "앞에 서세요" · START 때
+
 
 def generate_launch_description():
     ns = L('ns')
@@ -51,6 +72,10 @@ def generate_launch_description():
                               description='충전 V 도킹: 충전 자리에서 라이다가 읽는 각도 (도, dock_live 원값). 12-14 mate1 실측 -1.42'),
         DeclareLaunchArgument('vision', default_value='false', description='비전 노드도 켜기 (~/path_follow)'),
         DeclareLaunchArgument('vision_dir', default_value=os.path.expanduser('~/path_follow')),
+        DeclareLaunchArgument('follow', default_value='false', description='사람 추종도 켜기 (카메라 → FM 사진 + 추종 프로그램)'),
+        DeclareLaunchArgument('follow_dir', default_value='~/fms_repo_2/person_following_v3/photo',
+                              description='추종 폴더 (run.sh · cam_udp.py · venv 가 있는 곳)'),
+        DeclareLaunchArgument('fm_host', default_value='fmserver.local', description='카메라 사진 보낼 FM 서버 (이름 또는 IP)'),
         Node(package='farmmate_mission', executable='dock_node', name='mission_dock', output='screen', additional_env=ONE_BLAS,
              condition=IfCondition(L('dock')),
              arguments=['--target', 'bay', '--remote', '--ns', ns, '--corridor', L('corridor'),
@@ -62,10 +87,14 @@ def generate_launch_description():
                         '--lat-bias', L('charger_lat'), '--yaw-bias', L('charger_yaw'),
                         '--scan-timeout', L('scan_timeout')]),
         Node(package='farmmate_mission', executable='move_node', name='mission_move', output='screen', additional_env=ONE_BLAS,
-             arguments=['--ns', ns, '--robot-id', L('robot_id'), '--config', L('config')]),
+             arguments=['--ns', ns, '--robot-id', L('robot_id'), '--config', L('config'),
+                        '--follow-dir', PythonExpression(["'", L('follow_dir'), "' if '", L('follow'),
+                                                          "'.lower() in ('true', '1') else ''"]),
+                        '--fm-host', L('fm_host')]),
         ExecuteProcess(
             condition=IfCondition(L('vision')), cwd=L('vision_dir'), output='screen', name='path_follow',
             cmd=['python3', 'path_follow_onboard.py', '--model', 'path_v4.onnx', '--scan-front-deg', '180',
                  '--robot-half-width', '0.05',
                  '--cmd-topic', ['/', ns, '/cmd_vel'], '--scan-topic', ['/', ns, '/scan']]),
+        OpaqueFunction(function=_follow),
     ])

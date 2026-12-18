@@ -153,8 +153,13 @@ path_reroute: false       # 12-16: 관제가 REROUTE 를 아직 처리 안 함 (
 #       --topic /mateN/camera/image_raw --scan-topic /mateN/scan --odom-topic /mateN/odom --cmd-topic /mateN/cmd_vel
 # obstacle_resume_hold: 1.5   # 12-16 jiu: 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (가장자리 깜빡임에 OBSTACLE · RESUME 반복 방지)
 obstacle_stop: true      # 12-16 jiu: 켬 (라이다 정지)
-obstacle_avoid: true     # 12-16 jiu: 켬 (비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것)
+obstacle_avoid: true     # 비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것
 obstacle_wait: 2.0
 obstacle_timeout: 30.0
 avoid_tries: 2
 avoid_min_left: 0.30
+
+# 추종 시작 시 YAML의 네 Nav2 값을 읽어 적용하고, 종료 시 기존 팀 값으로 복원한다.
+# 이 파일과 같은 폴더의 nav2_follow.yaml은 사진 추종용 원본을 가리킨다.
+follow_nav2_file: nav2_follow.yaml
+# follow_idle_s: 0.0      # follow_cmd 가 이만큼 안 오면 추종 끝 (0 = 끔)
