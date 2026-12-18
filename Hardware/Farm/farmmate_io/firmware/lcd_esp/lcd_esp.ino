@@ -124,7 +124,7 @@ void loop() {
         rcl_ret_t result = rcl_publish(&roof_pub, &roof_status, NULL); (void)result;
         last_status_ms = now;
       }
-      if (have_lcd && now - last_lcd_ms > 5000) { show("PC LINK LOST"); have_lcd = false; }
+      if (have_lcd && millis() - last_lcd_ms > 5000) { show("PC LINK LOST"); have_lcd = false; }
       break;
     case Link::DISCONNECTED:
       destroy_entities(); have_lcd = false;
