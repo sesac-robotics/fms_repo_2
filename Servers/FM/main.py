@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 import threading
 import time
 import traceback
@@ -9,6 +10,8 @@ import traceback
 import uvicorn
 
 from navgraph import load_testbed
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))   # 저장소 맨 위 (strawberry_transport · Servers.AI)
 
 from ai_client import AiClient
 from api import make_app
@@ -51,6 +54,10 @@ def main():
     db = Db(path, robots, old_web_db=os.environ.get("WEB_DB"))    # 처음 켤 때 예전 웹 계정(web.db)을 옮겨 옴
     print(f"DB: {path}" + (f" (끝나지 않은 작업 {db.left}개 = 지난번 관제가 꺼져서 취소로)" if db.left else ""), flush=True)
     m = Manager(g, data, driver, robots, ai=ai, db=db)
+    from site_io import Site                               # 재배지 IO · CCTV 알림 (12-18)
+    site = Site(path, cams)
+    driver.attach_site(site)
+    site.bind(m)
     if ai:
         ai.bind(m)
         ai.start()
@@ -70,7 +77,9 @@ def main():
 
     threading.Thread(target=loop, daemon=True).start()
     try:
-        uvicorn.run(make_app(m, data, cams, ai), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
+        from strawberry_archive import StrawberryArchive          # 딸기 검사 결과 (DB 에 저장된 것 읽기, feature/strawberry_edit)
+        archive = StrawberryArchive(db) if db else None
+        uvicorn.run(make_app(m, data, cams, ai, site, strawberry=None, strawberry_archive=archive), host="127.0.0.1", port=int(os.environ.get("FM_PORT", 8100)), log_level="warning")
     finally:
         driver.stop()
 

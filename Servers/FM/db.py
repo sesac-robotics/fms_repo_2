@@ -1,4 +1,5 @@
-"""관제 DB (SQLite 파일 하나, 12-16). 표 5개 = FM.sql (11-30 설계: UserInfo · RobotInfo · TaskInfo · RequestStop · RobotLog).
+"""관제 DB (SQLite 파일 하나, 12-16). 표 9개 = FM.sql (11-30 설계: UserInfo · RobotInfo · TaskInfo · RequestStop · RobotLog
++ 딸기 StrawberrySession · StrawberryObject · StrawberryImage + CCTV CctvEvent).
 FM 만 이 파일을 읽고 쓴다. 웹은 계정도 FM 에 묻는다 (api.py /users). 시각은 한국 시간 글자 (2026-12-16T15:30:12.345)."""
 from __future__ import annotations
 
@@ -8,7 +9,7 @@ import sqlite3
 import threading
 import time
 
-SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "FM.sql")   # 표 5개 만드는 명령
+SCHEMA = os.path.join(os.path.dirname(os.path.abspath(__file__)), "FM.sql")   # 표 9개 만드는 명령
 ROLE = {"load": "상차", "unload": "하차"}
 SEED = [("관리자", None, "admin"), ("김현장", "880412", "worker"), ("이수확", "950727", "worker")]   # 처음 한 번 (예전 web.db 와 같음)
 
@@ -33,6 +34,12 @@ class Db:
             self.c.executescript(f.read())
         if "end_reason" not in [r[1] for r in self.c.execute("PRAGMA table_info(TaskInfo)")]:   # 12-16 전에 만든 FM.db: 칸 추가
             self.c.execute("ALTER TABLE TaskInfo ADD COLUMN end_reason TEXT CHECK (end_reason IN ('완료', '작업자 취소', '관리자 복귀', '관제 중단'))")
+        for table, columns in (("StrawberrySession", ("inspection_map", "coverage", "cleanup_state", "cleanup_detail")),
+                               ("StrawberryObject", ("rack_id", "face_id"))):   # feature/strawberry_edit 12-17 그대로
+            present = {r[1] for r in self.c.execute(f"PRAGMA table_info({table})")}
+            for column in columns:
+                if column not in present:
+                    self.c.execute(f"ALTER TABLE {table} ADD COLUMN {column} TEXT")
         if not self.c.execute("SELECT 1 FROM UserInfo").fetchone():
             self._first_users(old_web_db)
         for rid in robots or {}:

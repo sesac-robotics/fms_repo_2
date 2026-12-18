@@ -9,9 +9,10 @@ import sqlite3
 import threading
 import time
 from pathlib import Path
+from typing import Annotated, Literal
 
 import httpx
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Path as RoutePath, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from starlette.background import BackgroundTask
 
@@ -26,6 +27,10 @@ BIRTH = re.compile(r"[0-9]{6}")
 DAYS30, HOURS12 = 30 * 86400, 12 * 3600
 NO_CAMERA = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 480"><rect width="640" height="480" fill="#eef1ef"/>'
              '<text x="320" y="250" font-size="28" text-anchor="middle" fill="#6b756f" font-family="sans-serif">영상 없음</text></svg>')
+
+
+SESSION_KEY = Annotated[str, RoutePath(pattern=r"^run_(active|[a-fA-F0-9-]{1,64})$")]   # 딸기 (feature/strawberry_edit)
+OBSERVATION_KEY = Annotated[str, RoutePath(pattern=r"^[a-fA-F0-9]{32}$")]
 
 
 class WebError(Exception):
@@ -229,10 +234,74 @@ def make_app(db_path, admin_key, transport=None, fm_port=8100):
     async def fl(tid: int, req: Request):
         return await send(req, f"/tasks/{tid}/follow")
 
+    @app.post("/api/farm/{fid}/control")                 # FA 재배지 조명 · 서보 (관리자, 12-18)
+    async def fa(fid: int, req: Request):
+        me = need(req, admin=True)
+        return await relay("POST", f"/farm/{fid}/control", data={**await body(req), **person(me)})
+
     @app.delete("/api/tasks/{tid}")                      # TC
     async def tc(tid: int, req: Request):
         me = need(req)
         return await relay("DELETE", f"/tasks/{tid}", {"user": me["user_id"], "role": me["role"]})
+
+    # ---------- 딸기 검사 (feature/strawberry_edit 12-17 그대로) ----------
+    @app.get("/api/strawberry/{view}")
+    async def strawberry_listing(view: Literal["health", "sessions", "report"], req: Request):
+        need(req, admin=True)
+        return await relay("GET", f"/strawberry/{view}", dict(req.query_params))
+
+    @app.get("/api/strawberry/report/objects")
+    async def strawberry_report_objects(req: Request):
+        need(req, admin=True)
+        return await relay("GET", "/strawberry/report/objects", dict(req.query_params))
+
+    @app.get("/api/strawberry/sessions/{session}/{view}")
+    async def strawberry_session(req: Request, view: Literal["monitor", "results", "preview.mjpg"],
+                                 session: SESSION_KEY):
+        need(req, admin=True)
+        path = f"/strawberry/sessions/{session}/{view}"
+        if view == "preview.mjpg":
+            return await strawberry_media(path)
+        return await relay("GET", path, dict(req.query_params))
+
+    @app.get("/api/strawberry/sessions/{session}/objects/{object_uuid}")
+    async def strawberry_object(req: Request, session: SESSION_KEY, object_uuid: OBSERVATION_KEY):
+        need(req, admin=True)
+        return await relay("GET", f"/strawberry/sessions/{session}/objects/{object_uuid}")
+
+    @app.get("/api/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
+    async def strawberry_crop(req: Request, session: SESSION_KEY, object_uuid: OBSERVATION_KEY,
+                              observation_id: OBSERVATION_KEY):
+        need(req, admin=True)
+        return await strawberry_media(f"/strawberry/sessions/{session}/crops/{object_uuid}/{observation_id}")
+
+    async def strawberry_media(path):
+        try:
+            response = await fm.send(fm.build_request("GET", path, timeout=httpx.Timeout(6.0)), stream=True)
+        except httpx.RequestError as exc:
+            raise WebError(503, "딸기 영상에 연결할 수 없습니다") from exc
+        if response.status_code != 200:
+            await response.aclose()
+            raise WebError(response.status_code, "딸기 영상이나 크롭을 조회할 수 없습니다")
+        return StreamingResponse(response.aiter_raw(), media_type=response.headers.get("content-type"),
+                                 headers={"Cache-Control": response.headers.get("cache-control", "no-store")},
+                                 background=BackgroundTask(response.aclose))
+
+    @app.get("/api/cctv/alerts")                         # CCTV 탐지 기록 (관리자)
+    async def cctv_alerts(req: Request):
+        need(req, admin=True)
+        return await relay("GET", "/cctv/alerts", dict(req.query_params))
+
+    @app.get("/api/cctv/alerts/{no}/image")              # 탐지 순간 사진 (관리자)
+    async def cctv_alert_image(no: int, req: Request):
+        need(req, admin=True)
+        try:
+            r = await fm.get(f"/cctv/alerts/{no}/image")
+        except httpx.HTTPError:
+            return JSONResponse({"detail": "관제 서버(FM)에 연결할 수 없습니다"}, 503)
+        if r.status_code != 200:
+            return JSONResponse({"detail": "사진이 없습니다"}, r.status_code)
+        return Response(r.content, media_type="image/jpeg", headers={"Cache-Control": "no-cache"})
 
     @app.get("/camera/{kind}/{cid}")                     # CM: FM 의 MJPEG 를 그대로 흘려보냄, 영상이 없으면 안내 그림
     async def camera(kind: str, cid: int, req: Request):
