@@ -829,10 +829,12 @@ class MoveRunner:
         self.now = 0.0
         self.events = []
         self.history = []          # (cmd_no, 결과) — 기록용
+        self.failed = False        # 마지막 명령이 FAILED 로 끝났고 새 명령이 아직 없음 (LED 표시용)
         self.follow = FollowMode(cfg)
         self.pending = None           # 추종 값 되돌리는 동안 미뤄 둔 move_cmd (12-16)
 
     def _emit(self, state, node='', message=''):
+        self.failed = state == FAILED
         self.events.append((state, self.cmd.cmd_no, node, message))
 
     def busy(self):
@@ -944,6 +946,7 @@ class MoveRunner:
             self.history.append((self.cmd.cmd_no, '바뀜'))
         self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
         self.obst = self.obst_clear_t = None
+        self.failed = False
         if cmd.type == STOP:
             io.cmd(0.0, 0.0)
             io.log(f'move_cmd {cmd.describe()}: 정지')

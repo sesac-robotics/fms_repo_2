@@ -15,12 +15,14 @@
                  FM follow_cmd START 때 추종 프로그램 (follow_dir/run.sh) 을 켬. 추종이 끝나면 (STOP · move_cmd) 둘 다 끔.
                  등록 중 move_cmd 가 오면 (등록 취소) 카메라 끔.
                  move_node 는 그때 Nav2 값도 추종용으로 바꾸고 되돌림. 카메라를 쓰므로 vision:=true 와 같이 쓰지 말 것
+  led_server : 로봇 LED (12-18, pinky_led). move_node 가 상태에 따라 /<ns>/set_led 를 부름. led:=false 로 끔
 기록: MISSION_LOG (기본 ~/mission_log)
 """
 import os
 
+from ament_index_python.packages import PackageNotFoundError, get_package_prefix
 from launch import LaunchDescription
-from launch.actions import DeclareLaunchArgument, ExecuteProcess, OpaqueFunction
+from launch.actions import DeclareLaunchArgument, ExecuteProcess, LogInfo, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.substitutions import LaunchConfiguration as L, PythonExpression
 from launch_ros.actions import Node
@@ -46,6 +48,18 @@ def _follow(context):
     if not os.path.isfile(os.path.join(d, 'run.sh')):
         raise RuntimeError(f'follow:=true: 추종 폴더에 run.sh 가 없음: {d} → follow_dir:=…/person_following_v3/photo')
     return []   # 확인만. 카메라 전송 · 추종 프로그램은 move_node 가 켬 (--follow-dir): FM "앞에 서세요" · START 때
+
+
+def _led(context):
+    """pinky_led led_server. 빌드가 안 돼 있으면 알리고 LED 없이 켬 (LED 때문에 임무 노드가 안 켜지지 않게)"""
+    if L('led').perform(context).lower() not in ('true', '1'):
+        return []
+    try:
+        get_package_prefix('pinky_led')
+    except PackageNotFoundError:
+        return [LogInfo(msg='[LED] pinky_led 가 빌드돼 있지 않음 → LED 없이 켬 (colcon build --packages-select pinky_led)')]
+    return [Node(package='pinky_led', executable='led_server', name='mission_led', output='screen',
+                 namespace=L('ns').perform(context))]
 
 
 def generate_launch_description():
@@ -76,6 +90,7 @@ def generate_launch_description():
         DeclareLaunchArgument('follow_dir', default_value='~/fms_repo_2/person_following_v3/photo',
                               description='추종 폴더 (run.sh · cam_udp.py · venv 가 있는 곳)'),
         DeclareLaunchArgument('fm_host', default_value='fmserver.local', description='카메라 사진 보낼 FM 서버 (이름 또는 IP)'),
+        DeclareLaunchArgument('led', default_value='true', description='상태별 LED 표시 (pinky_led led_server) 켜기'),
         Node(package='farmmate_mission', executable='dock_node', name='mission_dock', output='screen', additional_env=ONE_BLAS,
              condition=IfCondition(L('dock')),
              arguments=['--target', 'bay', '--remote', '--ns', ns, '--corridor', L('corridor'),
@@ -97,4 +112,5 @@ def generate_launch_description():
                  '--robot-half-width', '0.05',
                  '--cmd-topic', ['/', ns, '/cmd_vel'], '--scan-topic', ['/', ns, '/scan']]),
         OpaqueFunction(function=_follow),
+        OpaqueFunction(function=_led),
     ])

@@ -726,6 +726,7 @@ class PathSeg(NavSeg):
                 return RUNNING
             if p['obstacle'] and hasattr(io, 'sweep_check') and pose is not None:
                 why = io.sweep_check(pose[2], pose[2], p['foot'])
+                self.creep_block = why               # LED 표시용 (led_status)
                 if why:
                     io.cmd(0.0, 0.0)
                     if now - self.t_phase > float(p['obstacle_timeout']):

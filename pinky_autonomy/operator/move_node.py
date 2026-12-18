@@ -40,6 +40,7 @@ from rclpy.qos import QoSProfile, ReliabilityPolicy
 
 import move_core as mc
 import orchestrator as orch
+from led_status import LedOut
 from orchestrator import NAV_STATUS, RosIO
 
 RELIABLE = QoSProfile(depth=10, reliability=ReliabilityPolicy.RELIABLE)
@@ -375,6 +376,7 @@ def main():
     stop_flag = threading.Event()
     signal.signal(signal.SIGTERM, lambda *_: stop_flag.set())
     runner = mc.MoveRunner(cfg, bays, robot_id=rid)
+    led = LedOut(io, args.ns, io.log)             # 상태별 LED (pinky_led, 12-18)
     fproc = cproc = None
     if args.follow_dir:
         fproc = ChildProc(io, args.follow_dir, '추종 프로그램', '추종 시작', '추종 끝')
@@ -414,6 +416,7 @@ def main():
                         ew.writerow([datetime.now().strftime('%H:%M:%S'), f'{run_id:02d}', c.cmd_no,
                                      f'받음 {mc.TYPE_NAME.get(c.type, c.type)}', ' '.join(c.nodes), c.slot_id])
                 runner.tick(io, now)
+                led.update(runner, now)
                 if fproc is not None:
                     following = runner.follow.state in (mc.FollowMode.ENTER, mc.FollowMode.ON)
                     if following:
