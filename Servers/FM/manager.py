@@ -183,6 +183,7 @@ class Manager:
         if db is not None:                              # DB 가 있으면 DB 의 마지막 번호 뒤로
             self.task_base = max(self.task_base, db.last_task_id())
         self._saved: dict = {}                          # DB 에 마지막으로 쓴 작업 · 로봇 모양 (바뀔 때만 다시 씀)
+        self._lcd_last = {}
         self.lock = threading.RLock()
         self.tm = TrafficManager(g)
         self.nbrs = aisle.row_neighbors(g)              # 선반 칸 → 같은 줄 옆 칸 (창고 통로 규칙, aisle.py)
@@ -770,6 +771,36 @@ class Manager:
         if r.state != state:
             r.state, r.since = state, self.clock()
 
+    def _lcd_status(self, r):
+        if r.stuck or r.failed:
+            return '주행 실패'
+        if r.obstacle:
+            return '장애물 대기'
+        if not self._online(r):
+            return '차량 연결 대기'
+        if not r.localized:
+            return '위치 확인 중'
+        if r.wait:
+            return '이동 권한 대기'
+        labels = {'INIT': '준비 중', 'IDLE': '대기 중', 'TO_STOP': '작업지 이동 중',
+                  'TO_POINT': '순찰 이동 중', 'TO_CALL': '호출 위치 이동 중',
+                  'TO_CHARGER': '충전소 복귀 중', 'DOCKING': '도킹 중',
+                  'CHARGING': '충전소 대기', 'INSPECTING': '작업 확인 중',
+                  'LOAD_WAIT': '상하차 대기', 'REGISTERING': '등록 중',
+                  'FOLLOWING': '추종 중', 'FOLLOW_WAIT': '추종 대기',
+                  'FOLLOW_END': '추종 종료 중', 'FOLLOW_STOP_PENDING': '정지 확인 중'}
+        return labels.get(r.state, '상태 확인 중')
+
+    def _publish_lcd(self, r):
+        send = getattr(self.driver, 'display_state', None)
+        if send is None:
+            return
+        now, text = self.clock(), self._lcd_status(r)
+        previous = self._lcd_last.get(r.id)
+        if previous is None or previous[0] != text or now - previous[1] >= 2 or now < previous[1]:
+            send(r.id, text)
+            self._lcd_last[r.id] = (text, now)
+
     # ================= 시간 (0.1 ~ 0.2초마다) =================
     def tick(self) -> None:
         with self.lock:
@@ -813,6 +844,7 @@ class Manager:
             for r in self.robots.values():
                 self._ask_ai(r)
                 self._track_place(r)
+                self._publish_lcd(r)
             self._persist()
 
     # ================= 안쪽 =================

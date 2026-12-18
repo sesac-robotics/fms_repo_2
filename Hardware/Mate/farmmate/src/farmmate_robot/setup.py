@@ -13,5 +13,6 @@ setup(
     install_requires=["setuptools"],
     zip_safe=True,
     entry_points={"console_scripts": ["report_node = farmmate_robot.bundle_node:main", "bundle_node = farmmate_robot.bundle_node:main",
-                                      "battery_node = farmmate_robot.battery_node:main"]},
+                                      "battery_node = farmmate_robot.battery_node:main",
+                                      "lcd_status_node = farmmate_robot.lcd_status_node:main"]},
 )

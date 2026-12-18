@@ -142,6 +142,7 @@ class RosDriver(Node):
             b.dock = ActionClient(self, Dock, f"{ns}/dock")
             b.mf = self.create_publisher(FollowCommand, f"{ns}/follow_cmd", RELIABLE)
             b.md = self.create_publisher(LcdDisplay, f"{ns}/display", RELIABLE)
+            b.md_state = self.create_publisher(LcdDisplay, f"{ns}/display_state", RELIABLE)
             b.ma = self.create_publisher(PoseWithCovarianceStamped, f"{ns}/initialpose", RELIABLE)
             b.mx = self.create_client(SetBool, f"{ns}/emergency_stop")
             b.strawberry_camera = self.create_client(SetBool, f"{ns}/strawberry_udp_sender/enable")
@@ -197,6 +198,9 @@ class RosDriver(Node):
 
     def display(self, rid, text):
         self.q.put(("display", rid, None, text))
+
+    def display_state(self, rid, text):
+        self.q.put(("display_state", rid, None, text))
 
     def follow(self, rid, action, reason, person_id, theta, dist):
         self.q.put(("follow", rid, None, action, reason, person_id, theta, dist))
@@ -324,7 +328,7 @@ class RosDriver(Node):
             kind, rid, no, *a = self.q.get()
             b = self.bots[rid]
             try:
-                {"nav": self._nav, "dock": self._dock, "display": self._display, "follow": self._follow,
+                {"nav": self._nav, "dock": self._dock, "display": self._display, "display_state": self._display_state, "follow": self._follow,
                  "estop": self._estop, "initial": lambda b, _, *w: self._initial(b, *w)}[kind](b, no, *a)
             except Exception as e:                      # 하나가 잘못돼도 다른 명령은 계속
                 self.get_logger().error(f"mate{rid} {kind} 보내기 실패: {e}")
@@ -351,6 +355,12 @@ class RosDriver(Node):
         m.robot_id, m.text = b.id, text
         m.color = m.led = LcdDisplay.COLOR_YELLOW if "대기" in text else LcdDisplay.COLOR_WHITE
         b.md.publish(m)
+
+    def _display_state(self, b, _, text):
+        m = LcdDisplay()
+        m.robot_id, m.text = b.id, text
+        m.color = m.led = LcdDisplay.COLOR_WHITE
+        b.md_state.publish(m)
 
     def _follow(self, b, _, action, reason, person_id, theta, dist):
         m = FollowCommand()

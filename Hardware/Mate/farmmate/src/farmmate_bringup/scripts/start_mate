@@ -113,6 +113,11 @@ if [[ $PARTS == *,report,* ]]; then
   ros2 launch farmmate_robot report.launch.py ns:="$MATE_NS" use_sim_time:=${SIM,,} &
 fi
 
+if [ "${LCD_ENABLED:-0}" = 1 ]; then
+  echo "[farmmate] LCD 상태 표시"
+  ros2 run farmmate_robot lcd_status_node --ros-args -r "__ns:=/$MATE_NS" &
+fi
+
 # The sender runs inactive until FM enables it. It shares the existing shutdown process group.
 if [ "${STRAWBERRY_SENDER_ENABLED:-1}" = 1 ]; then
   if [[ "$MATE_NS" =~ ^mate([1-9])$ ]] && [ -n "${MATE_FARMMATE_DIR:-}" ] && [ -f "$MATE_FARMMATE_DIR/strawberry_transport/sender.py" ]; then

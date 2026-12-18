@@ -341,3 +341,10 @@ main
 - 로봇별 Namespace 및 ROS_DOMAIN_ID를 확인한 후 실행한다.
 - 지도에 맞는 초기 위치와 로봇 유형에 맞는 Nav2 파라미터를 사용한다.
 - 로봇별 설정인 `mate.env`는 GitHub에 커밋하지 않는다.
+
+
+## LCD 상태 표시 (선택)
+
+차량에서 `./build.sh`로 다시 빌드하고 `mate.env`에 `LCD_ENABLED=1`을 넣으면 시작할 때 LCD 상태 노드를 실행한다. 기본값은 꺼짐이다. `pinky_emotion`의 LCD 드라이버, SPI/GPIO, Pillow 및 한글 글꼴(`fonts-noto-cjk` 또는 `fonts-nanum`)이 필요하다. 기존 표정 서버를 먼저 중지한다. 장치 사용 검사에는 권한과 시작 시점에 따른 한계가 있다.
+
+FM은 `/mateN/display_state`로 상태를 주기적으로 보내며 기존 `/mateN/display` 안내는 잠시 표시한다. FM 연결이 6초간 끊기면 연결 확인 화면을 표시한다. 이 브랜치는 비상정지 상태를 유지하지 않으므로 LCD에서 비상정지를 표시한다고 보장하지 않는다. 충전소 대기는 실제 충전 전류 확인이 아니다. 실제 LCD, 글꼴 및 화면 방향은 차량에서 확인해야 한다.
