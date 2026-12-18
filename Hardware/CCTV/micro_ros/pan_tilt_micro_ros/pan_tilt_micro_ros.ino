@@ -13,7 +13,7 @@
 constexpr int PAN_PIN=19, TILT_PIN=18, STEP=1;
 constexpr int PIR_PIN = 26;
 constexpr uint32_t PIR_WARMUP_MS = 60000, PIR_PUBLISH_MS = 200;
-constexpr int PAN_MIN=20, PAN_MAX=120, TILT_MIN=60, TILT_MAX=160;
+constexpr int PAN_MIN=20, PAN_MAX=130, TILT_MIN=60, TILT_MAX=160;
 constexpr uint32_t WATCHDOG_MS=2000, MOVE_MS=100;
 constexpr int PAN_DEFAULT=20, TILT_DEFAULT=130;
 int pan=PAN_DEFAULT, tilt=TILT_DEFAULT, reason=0;
