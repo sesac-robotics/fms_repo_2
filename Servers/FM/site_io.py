@@ -18,7 +18,7 @@ import time
 
 OFFLINE_S = 3.0                       # 재배지 센서가 이만큼 안 오면 끊김 (인터페이스 정의: 3초)
 # 딸기 하우스 기준 (°C): 지붕 열기 · 닫기, 에어컨 켜기 · 끄기, 히터 켜기 · 끄기 — 켜고 끄는 값을 달리해서 기준 근처에서 왔다 갔다 하지 않게
-CLIMATE = [float(x) for x in os.environ.get("FM_CLIMATE", "26,24,30,28,10,12").split(",")]
+CLIMATE = [float(x) for x in os.environ.get("FM_CLIMATE", "27,26,30,28,10,12").split(",")]
 OBJ = {"wild pig": "멧돼지", "person": "사람"}
 UNKNOWN, OFF, ON = 0, 1, 2
 DEVICES = {"roof": ("지붕", "열림", "닫힘"), "ac": ("에어컨", "켜짐", "꺼짐"), "heater": ("히터", "켜짐", "꺼짐")}   # 이름 · 켬 · 끔

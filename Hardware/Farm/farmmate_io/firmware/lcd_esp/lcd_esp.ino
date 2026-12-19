@@ -8,6 +8,19 @@
 #include <LiquidCrystal.h>
 #include "farmmate_config.h"
 
+// 지붕 서보 안전 범위 (예전 설정 파일에 없으면 90 ~ 150도)
+#ifndef ROOF_SAFE_MIN_DEG
+#define ROOF_SAFE_MIN_DEG 90
+#endif
+#ifndef ROOF_SAFE_MAX_DEG
+#define ROOF_SAFE_MAX_DEG 150
+#endif
+static_assert(ROOF_SAFE_MIN_DEG >= 0 && ROOF_SAFE_MIN_DEG < ROOF_SAFE_MAX_DEG && ROOF_SAFE_MAX_DEG <= 180, "ROOF_SAFE_*_DEG 범위가 잘못됨");
+#define ROOF_IN_SAFE(d) ((d) >= ROOF_SAFE_MIN_DEG && (d) <= ROOF_SAFE_MAX_DEG)
+static_assert(ROOF_IN_SAFE(ROOF_LEFT_CLOSED_DEG) && ROOF_IN_SAFE(ROOF_LEFT_OPEN_DEG) &&
+              ROOF_IN_SAFE(ROOF_RIGHT_CLOSED_DEG) && ROOF_IN_SAFE(ROOF_RIGHT_OPEN_DEG),
+              "ROOF_*_CLOSED/OPEN_DEG 는 ROOF_SAFE_MIN_DEG ~ ROOF_SAFE_MAX_DEG 안이어야 함");
+
 // ESP32 Arduino core 2.x: LCD RS/E/D4/D5/D6/D7; servo signals GPIO25/26.
 LiquidCrystal lcd(21, 22, 23, 27, 32, 33);
 rcl_subscription_t lcd_sub, roof_sub;
@@ -42,9 +55,12 @@ void receive_lcd(const void *data) {
   last_lcd_ms = millis(); have_lcd = true;
 }
 void write_servo(int channel, int angle) {
+  angle = constrain(angle, ROOF_SAFE_MIN_DEG, ROOF_SAFE_MAX_DEG);   // 마지막 안전장치: 어떤 값이 와도 안전 범위 안으로
   const uint32_t pulse_us = map(angle, 0, 180, 500, 2500);
   ledcWrite(channel, pulse_us * 65535UL / 20000UL);
 }
+// 지붕 % -> 각도. 서보1 · 서보2는 문 한 짝의 양쪽 끝에 마주 보고 달려서 각도는 반대로, 문은 한 방향으로 움직인다.
+// 같은 % 로 같은 순간에 같이 움직여서 두 서보가 서로 버티지 않게 한다.
 void write_roof() {
   write_servo(0, map(roof_percent, 0, 100, ROOF_LEFT_CLOSED_DEG, ROOF_LEFT_OPEN_DEG));
   write_servo(1, map(roof_percent, 0, 100, ROOF_RIGHT_CLOSED_DEG, ROOF_RIGHT_OPEN_DEG));

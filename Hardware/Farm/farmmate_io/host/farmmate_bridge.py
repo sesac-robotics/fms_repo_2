@@ -4,6 +4,7 @@
 ESP1 -> /farmmate/sensor/*        (std_msgs, best effort)
      -> /farm{N}/status           FarmStatus, 1초마다 (--enable-fms, 센서값이 모두 있을 때만)
 FM   -> /farm{N}/display_state    FarmDisplayState (--enable-fms) -> LCD 아랫줄
+                                 roof_state -> /farmmate/roof/set_percent (열림 100, 닫힘 0) -> ESP3 지붕 서보
 ESP2 <- /farmmate/display/lcd     16자 + '|' + 16자
 """
 import argparse
@@ -13,7 +14,7 @@ import time
 import rclpy
 from rclpy.node import Node
 from rclpy.qos import QoSProfile, ReliabilityPolicy
-from std_msgs.msg import Float32, String
+from std_msgs.msg import Float32, Int16, String
 
 # 조도: CdS 원시값(0~4095) -> 추정 lux -> 추정 PPFD (umol/m2/s). 보정 전 가정값이다.
 # 회로 3.3V -> CdS -> ADC -> 10k -> GND, CdS는 GL5528 계열(10 lx에서 약 14 kOhm, 감마 0.7)로 가정.
@@ -87,6 +88,9 @@ class FarmBridge(Node):
             # 인터페이스 문서: FS 는 Best Effort, FD 는 Reliable
             self.status_pub = self.create_publisher(FarmStatus, ns + '/status', best_effort)
             self.state_sub = self.create_subscription(FarmDisplayState, ns + '/display_state', self.receive_state, 10)
+            # FM 이 정한 지붕 열림/닫힘 -> 지붕 ESP 목표 %. (나중에 FM 이 % 를 직접 주면 그 값을 넘긴다)
+            self.roof_values = {FarmDisplayState.OFF: 0, FarmDisplayState.ON: 100}
+            self.roof_pub = self.create_publisher(Int16, '/farmmate/roof/set_percent', 10)
         self.timer = self.create_timer(1.0, self.tick)
         self.get_logger().info(f'farm{farm_id}: FMS 연동 {"켬" if enable_fms else "끔"}')
 
@@ -105,6 +109,10 @@ class FarmBridge(Node):
         display = String()
         display.data = '|'.join(f'{line[:16]:<16}' for line in lcd_lines(v['temperature'], v['humidity'], v['light'], state))
         self.display_pub.publish(display)
+        # 지붕: FM 상태가 살아 있고 열림/닫힘일 때만 1초마다 보낸다 (ESP 가 다시 붙어도 곧 받음).
+        # FM 이 끊기거나 모름 · 움직임이면 보내지 않아서 지붕은 마지막 위치에 그대로 있는다
+        if state is not None and state.roof_state in self.roof_values:
+            self.roof_pub.publish(Int16(data=self.roof_values[state.roof_state]))
         # FarmStatus 에는 '값 없음' 표시가 없다. 값이 하나라도 없으면 보내지 않고, FM 은 3초 뒤 끊김으로 본다
         if self.status_pub is not None and None not in v.values():
             msg = self.FarmStatus()
