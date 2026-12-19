@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
-"""Photo mode entry point: options -> YOLO, ROS, camera -> every frame: detect -> fsm.step -> /cmd_vel -> record.
-  ./run.sh [--drive] [--view 8080] [--fms N] [options]
-  alone: dry run unless --drive.  --fms N: drives (FM START is the go signal) unless --dry-run
-  --fms N: no camera / YOLO here; the FM AI server's sightings (follow_cmd) drive fsm.step every fms_period s
-  standalone mode uses nav_map.launch.py; FM + --team-nav2 uses hybrid direct FOLLOW/SEARCH
-  through a collision monitor and team Nav2 for PURSUE.
-Pinky bringup has NO cmd_vel timeout; if this is killed hard: ros2 topic pub --once /cmd_vel geometry_msgs/msg/Twist {}
+"""사진 카드 추종 실행과 ROS·카메라 입출력을 연결한다.
+
+단독 실행은 --drive가 없으면 무주행이다. FM 모드는 --dry-run이 없으면
+START 이후 주행한다. 혼합 모드 FOLLOW는 Collision Monitor를 거치지만
+직접 SEARCH 회전은 이를 우회한다. PURSUE는 팀 Nav2 FollowPath를 사용한다.
 """
 import signal
 import math

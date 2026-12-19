@@ -1,6 +1,7 @@
-"""Nav2 actions for photo mode: NavigateToPose (goal in the odom frame) and Spin.
-status: idle/sent/active/succeeded/failed/rejected/canceled, or dry (dry run: nothing is sent).
-seq: replies to an older goal are ignored, so a new goal or cancel() makes them harmless."""
+"""Nav2 NavigateToPose·Spin·FollowPath 액션의 송신과 취소를 관리한다.
+
+목표 순번으로 이전 요청의 응답을 구분하고, 팀 PURSUE에는 직선 FollowPath를 보낸다.
+"""
 import math
 from threading import Lock
 

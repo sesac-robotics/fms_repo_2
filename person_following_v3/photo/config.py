@@ -1,6 +1,8 @@
-"""Photo mode options: base values (OPTIONS) with the photo values on top (PHOTO), speed caps. Always moves with Nav2.
+"""사진 카드 추종의 명령행 옵션, 기본값과 입력 검증.
 
-Units m, s, rad; box sizes are fractions of the frame. Any option can be set on the command line (--max-lin 0.06)."""
+OPTIONS 위에 PHOTO 값을 적용한다. 거리·시간·각도의 기본 단위는 m·s·rad이며,
+검출 상자는 영상 크기에 대해 정규화한다. 혼합 모드는 직접 제어와 Nav2를 함께 쓴다.
+"""
 import argparse
 import math
 import sys
