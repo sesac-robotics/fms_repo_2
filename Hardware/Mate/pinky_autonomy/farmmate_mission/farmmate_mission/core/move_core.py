@@ -18,6 +18,9 @@ MoveCommand → 오케스트레이터 구간(orch_core) 으로 바꿔 실행:
   DOCK_OUT 칸에서 접근 노드 쪽으로(앞/뒤는 지금 방향으로 정함, 12-11) 짧게 → 선반 칸은 접근 노드 nav → DONE
            충전 칸은 접근 노드 자리까지 곧게만 (CA2~CA4 는 벽 옆이라 Nav2 제자리 회전 못 함)
   STOP     하던 구간 멈춤 (상태 보고 없음)
+  추종 (12-16, follow_cmd)  FM 이 /<ns>/follow_cmd 를 보내면 '추종 상태' (FollowMode, 아래).
+           실제로 따라가는 건 추종 프로그램(person_following_v3 --team-nav2 1)이 팀 Nav2 에 목표를 보내서 함.
+           여기서는 추종 동안만 Nav2 값을 추종용(nav2_follow.yaml)으로 바꾸고, 끝나면 들어갈 때 읽어 둔 값으로 되돌림
   실패      FAILED (node = 마지막으로 지난 노드, message = 구간 실패 이유). FM 이 2초 뒤 다시 보냄
 
 지켜 주는 것 (FM 문서 1-5):
@@ -34,6 +37,9 @@ import yaml
 import orch_core as core
 
 MOVE, DOCK_IN, DOCK_OUT, STOP = 1, 2, 3, 4
+F_START, F_UPDATE, F_PAUSE, F_STOP = 1, 2, 3, 4          # farmmate_msgs/FollowCommand action
+F_NAME = {F_START: 'START', F_UPDATE: 'UPDATE', F_PAUSE: 'PAUSE', F_STOP: 'STOP'}
+F_REASON = {0: 'NONE', 1: 'LOST', 2: 'PAUSED', 3: 'FOUND', 4: 'RESUMED', 5: 'YIELD'}
 TYPE_NAME = {MOVE: 'MOVE', DOCK_IN: 'DOCK_IN', DOCK_OUT: 'DOCK_OUT', STOP: 'STOP'}
 ACCEPTED, PASSED, ARRIVED, DONE, FAILED = 1, 2, 3, 4, 5
 STATE_NAME = {ACCEPTED: 'ACCEPTED', PASSED: 'PASSED', ARRIVED: 'ARRIVED', DONE: 'DONE', FAILED: 'FAILED'}
@@ -86,6 +92,9 @@ DEFAULT_CFG = dict(
     path_footprint=None,          # path: 몸 꼭짓점 [[x, y], …] base 기준 (지도 검사 · 제자리 회전 가능 판단). 없으면 바구니형
                                   #   (앞 4 · 뒤 17 · 반폭 5.6cm, 041). 바구니 없는 로봇은 [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]
     path_rev_exit=True,           # path: 충전 칸 앞(CA)에서 출발 때 제자리 회전이 안 되면 후진 호로 다음 노드까지 (바구니형 CA3 → R5, CA4 → R6)
+    path_fwd_exit=True,           # path: 위 후진 호 전에 '조금(≤20°) 돌고 앞으로 휘어 나가기' 를 먼저 찾음 (12-18, 바구니형 C2 → CA2 → N1).
+                                  #   첫 방향이 75° 넘는 CA3 → R5 · CA4 → R6 은 그대로 후진 호. path_rev_exit 가 켜진 로봇만
+    path_fwd_exit_clear=0.007,    # path: 앞으로 나가는 길의 벽 여유 최소 (m). 모자라면 후진 호. 시뮬(fwd_exit_sim): 이 값에서 실제 여유 최소 1.1cm
     path_turn_guard=True,         # path: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봐서 물체가 있으면 서서 기다림 (12-16 jiu, 지도만 보던 것 보완)
     path_back_out=True,           # path: 좁은 줄 막다른 곳에서 가야 할 방향이 뒤쪽(120° 넘게)이고 돌 자리가 없으면 줄을 따라 후진해
                                   #   돌 수 있는 첫 노드까지 → 거기서 돌아 앞으로 (12-16 mate4 F1W → F1E, 2.5초마다 FAILED 반복)
@@ -130,9 +139,42 @@ DEFAULT_CFG = dict(
     obstacle_resume_hold=1.5,     # 12-16 jiu: 라이다로 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (0.8초 비면 다시 가므로 깜빡임 방지)
     obstacle_fixtures='chargers',       # 지도에 없는 고정 설비 [[x, y, r], …] (원 안 차체 뒤쪽 점 무시).
                                         #   chargers = 그래프 충전 칸 노드마다 r 0.25 (V 팔, won5 026 현장)
+    # 추종값은 YAML에서 읽는다. 바꾸기 전 팀 값을 읽어 두고 종료 시 복원한다.
+    follow_nav2={},
+    follow_nav2_file='nav2_follow.yaml',  # move_config.yaml 기준 상대 경로
+    follow_param_timeout=3.0,     # Nav2 파라미터 서비스 응답 기다림 (s). 넘으면 그 노드는 못 바꾼 것으로 / 못 되돌린 것으로 기록
+    follow_idle_s=0.0,            # follow_cmd 가 이만큼 안 오면 추종 끝으로 보고 되돌림 (0 = 끔. FM 의 작업자 멈춤은 몇 분일 수 있음)
     undock_face='came',           # 칸에서 나와 통로의 어느 쪽을 보고 설지 (12-14 mate1: 남쪽을 보고 서서 북쪽 G1 으로 못 감)
                                   #   came = 들어올 때 접근 노드 바로 앞 노드 쪽 (모르면 그래프 aisles 입구 쪽) / none = 예전 (도킹 노드 기본)
 )
+
+
+def load_follow_nav2(path):
+    """추종 YAML의 Nav2 파라미터만 읽는다. 충돌 감시 설정은 제외한다."""
+    with open(path, encoding='utf-8') as f:
+        data = yaml.safe_load(f) or {}
+    try:
+        c = data['/**/controller_server']['ros__parameters']
+        s = data['/**/velocity_smoother']['ros__parameters']
+        linear = float(c['FollowPath']['desired_linear_vel'])
+        yaw = float(c['general_goal_checker']['yaw_goal_tolerance'])
+        xy = c['general_goal_checker'].get('xy_goal_tolerance')     # 12-17: 있으면 같이 바꿈 (PURSUE 3 cm)
+        xy = None if xy is None else float(xy)
+        if xy is not None and not (math.isfinite(xy) and xy > 0):
+            raise ValueError('xy_goal_tolerance 가 올바르지 않습니다')
+        maximum = [float(x) for x in s['max_velocity']]
+        minimum = [float(x) for x in s['min_velocity']]
+        if (len(maximum) != 3 or len(minimum) != 3 or
+                not all(math.isfinite(x) for x in [linear, yaw, *maximum, *minimum]) or
+                linear <= 0 or yaw <= 0 or any(lo > hi for lo, hi in zip(minimum, maximum))):
+            raise ValueError('속도·방향 허용값이 올바르지 않습니다')
+    except (KeyError, TypeError, ValueError) as e:
+        raise ValueError(f'추종 Nav2 설정 {path}: {e}') from e
+    ctl = {'FollowPath.desired_linear_vel': linear, 'general_goal_checker.yaw_goal_tolerance': yaw}
+    if xy is not None:
+        ctl['general_goal_checker.xy_goal_tolerance'] = xy
+    return {'controller_server': ctl,
+            'velocity_smoother': {'max_velocity': maximum, 'min_velocity': minimum}}
 
 
 def load_config(path):
@@ -144,6 +186,15 @@ def load_config(path):
         raise ValueError(f'{path}: 모르는 항목 {sorted(unknown)} — 가능한 항목 {sorted(DEFAULT_CFG)}')
     cfg = dict(DEFAULT_CFG)
     cfg.update(data)
+    # 이전 설정의 명시적인 follow_nav2는 그대로 존중한다.
+    if 'follow_nav2' in data and 'follow_nav2_file' not in data:
+        cfg['follow_nav2_file'] = None
+    if cfg.get('follow_nav2_file'):
+        follow_file = os.path.expanduser(str(cfg['follow_nav2_file']))
+        if not os.path.isabs(follow_file):
+            follow_file = os.path.join(os.path.dirname(os.path.abspath(path)), follow_file)
+        cfg['follow_nav2_file'] = os.path.abspath(follow_file)
+        cfg['follow_nav2'] = load_follow_nav2(cfg['follow_nav2_file'])
     cfg['slots'] = {str(k): dict(v or {}) for k, v in (cfg['slots'] or {}).items()}
     edges = {}
     for i, e in enumerate(cfg['vision_edges'] or []):
@@ -316,6 +367,7 @@ def _drive(name, x, y, yaw_rad, cfg, clear, prev=None):
              controller=str(cfg['path_controller']),
              foot=[list(map(float, q)) for q in cfg['path_footprint']] if cfg.get('path_footprint') else None,
              rev_exit=bool(cfg['path_rev_exit']) and prev is not None and prev in _charger_nodes(cfg),
+             fwd_exit=bool(cfg['path_fwd_exit']), fwd_exit_clear=float(cfg['path_fwd_exit_clear']),
              turn_guard=bool(cfg['path_turn_guard']),
              back_out=bool(cfg['path_back_out']), reroute=bool(cfg['path_reroute']),
              graph_nodes=cfg.get('graph_nodes') or None,
@@ -637,6 +689,134 @@ def _plan(cmd, cfg, bays, last_node, came_from=None, flip=None):
     return raw, marks
 
 
+class FollowMode:
+    """추종 상태 (12-16) — ROS 없음. FM follow_cmd 로 들어가고 STOP · move_cmd 로 나옴.
+
+    상태: OFF → ENTER (지금 Nav2 값 읽기 → 추종 값 쓰기) → ON → LEAVE (읽어 둔 값 쓰기) → OFF
+      START: 들어감. UPDATE · PAUSE: 추종 중이면 시각만 갱신 (PAUSE = 놓침 · 작업자 멈춤 · 비켜 서기도 추종 중 → 값 유지).
+        OFF 에서 UPDATE · PAUSE 는 무시 (STOP · move_cmd 뒤에 늦게 온 것이 FM 이동을 멈추지 않게. move_node 를 추종 중에
+        다시 켰으면 FM 의 다음 START 까지 팀 값 그대로)
+      STOP: 나옴. move_cmd: MoveRunner 가 leave() 부르고 OFF 가 된 뒤 실행 (칸 앞 정렬이 yaw 허용 3.14 로 돌면 안 됨)
+    io: param_get(node, names) / param_set(node, {name: value}) → 토큰, param_poll(토큰) → None (기다림) | ('ok', 값) | ('err', 이유)
+        node = 'controller_server' · 'velocity_smoother' (RosIO 가 /<ns>/ 를 붙임)"""
+    OFF, ENTER, ON, LEAVE = 'OFF', 'ENTER', 'ON', 'LEAVE'
+
+    def __init__(self, cfg):
+        self.want = {str(n): dict(v) for n, v in (cfg.get('follow_nav2') or {}).items() if v}
+        self.follow_file = cfg.get('follow_nav2_file')
+        self.timeout = float(cfg.get('follow_param_timeout', 3.0))
+        self.idle_s = float(cfg.get('follow_idle_s', 0.0))
+        self.state = self.OFF
+        self.saved = {}            # node → {name: 들어가기 전 값} (실제로 바꾼 노드만)
+        self.jobs = {}             # node → (토큰, 시작 시각, 'get' | 'set' | 'restore')
+        self.last_t = None         # 마지막 follow_cmd 시각
+        self.again = False         # 나오는 중에 START 가 다시 옴 → 다 나온 뒤 다시 들어감
+        self.person = ''
+        self.note = ''
+
+    def active(self):
+        return self.state != self.OFF
+
+    def blocking(self):
+        """move_cmd 를 미뤄야 하는지 (값을 되돌리는 중)"""
+        return self.state == self.LEAVE
+
+    def text(self):
+        return f'FOLLOW {self.state}' + (f' ({self.note})' if self.note else '')
+
+    def on_cmd(self, io, action, reason, person, now):
+        """반환: 상태가 바뀌었으면 True"""
+        self.last_t = now
+        name = f'{F_NAME.get(action, action)}({F_REASON.get(reason, reason)})'
+        if action == F_STOP:
+            if self.state in (self.ENTER, self.ON):
+                self.leave(io, now, f'FM {name}')
+                return True
+            self.again = False
+            return False
+        if action not in (F_START, F_UPDATE, F_PAUSE):
+            io.log(f'follow_cmd: 모르는 action {action} → 무시')
+            return False
+        if person:
+            self.person = person
+        if action != F_START:
+            if self.state == self.OFF and not getattr(self, '_warned', False):
+                self._warned = True
+                io.log(f'follow_cmd {name}: 추종 상태가 아님 → 무시 (START 를 받아야 들어감)')
+            return False
+        self._warned = False
+        if self.state == self.LEAVE:
+            self.again = True
+            return False
+        if self.state == self.OFF:
+            self._enter(io, now, f'FM {name}')
+            return True
+        return False
+
+    def _enter(self, io, now, why):
+        self.state, self.saved, self.jobs, self.again, self.note = self.ENTER, {}, {}, False, ''
+        if self.follow_file:
+            try:
+                self.want = load_follow_nav2(self.follow_file)
+            except (OSError, ValueError, yaml.YAMLError) as e:
+                self.note = '추종 YAML 읽기 실패: 이전에 읽은 값 사용'
+                io.log(f'{self.note} ({e})')
+        io.log(f'추종 상태로 ({why}) — Nav2 값 ' + (', '.join(f'{n}: {list(v)}' for n, v in self.want.items())
+                                                 if self.want else '안 바꿈 (follow_nav2 비어 있음)'))
+        for node, vals in self.want.items():
+            self.jobs[node] = (io.param_get(node, list(vals)), now, 'get')
+        if not self.jobs:
+            self.state = self.ON
+
+    def leave(self, io, now, why):
+        if self.state == self.OFF:
+            return
+        self.jobs = {}      # 읽는 중이던 노드는 saved 에 없음 (안 바꿈), 쓰는 중이던 노드는 saved 에 있음 → 되돌림
+        self.state, self.note = self.LEAVE, ''
+        io.log(f'추종 상태 끝 ({why}) — Nav2 값 되돌림 ' + (', '.join(self.saved) if self.saved else '(바꾼 것 없음)'))
+        for node, old in self.saved.items():
+            self.jobs[node] = (io.param_set(node, old), now, 'restore')
+        if not self.jobs:
+            self._off(io)
+
+    def _off(self, io):
+        self.state, self.saved, self.jobs = self.OFF, {}, {}
+        if self.again:
+            self.again = False
+            self._enter(io, self.last_t or 0.0, 'FM 이 다시 시작')
+
+    def tick(self, io, now):
+        if self.state == self.ON and self.idle_s > 0 and self.last_t is not None and now - self.last_t > self.idle_s:
+            self.leave(io, now, f'follow_cmd {self.idle_s:.0f}s 없음')
+        for node, (tok, t0, kind) in list(self.jobs.items()):
+            r = io.param_poll(tok)
+            if r is None and now - t0 <= self.timeout:
+                continue
+            ok, val = r if r is not None else ('err', f'응답 없음 {self.timeout:.0f}s')
+            del self.jobs[node]
+            if kind == 'get':
+                if ok == 'ok':
+                    self.saved[node] = dict(val)
+                    self.jobs[node] = (io.param_set(node, self.want[node]), now, 'set')
+                    io.log(f'추종: {node} 지금 값 {val} → 추종 값으로')
+                else:
+                    self.note = f'{node} 못 읽음 → 안 바꿈'
+                    io.log(f'추종: {node} 값 못 읽음 ({val}) → 이 노드는 안 바꾸고 팀 값으로 추종')
+            elif kind == 'set':
+                if ok != 'ok':
+                    self.note = f'{node} 못 바꿈'
+                    io.log(f'추종: {node} 추종 값 쓰기 실패 ({val}) — 끝날 때 읽어 둔 값으로 되돌림')
+            else:   # restore
+                if ok != 'ok':
+                    io.log(f'추종: {node} 값 되돌리기 실패 ({val}) — 확인 필요: {self.saved.get(node)}')
+        if self.state == self.ENTER and not self.jobs:
+            self.state = self.ON
+            io.log('추종 상태 ON' + (f' ({self.note})' if self.note else ''))
+        elif self.state == self.LEAVE and not self.jobs:
+            io.log('추종 상태 OFF — Nav2 값 되돌림 끝')
+            self._off(io)
+
+
 class MoveRunner:
     """명령 받기 · 구간 실행 · 보고 이벤트 만들기. 이벤트는 events 에 (state, cmd_no, node, message) 로 쌓임"""
 
@@ -653,8 +833,12 @@ class MoveRunner:
         self.now = 0.0
         self.events = []
         self.history = []          # (cmd_no, 결과) — 기록용
+        self.failed = False        # 마지막 명령이 FAILED 로 끝났고 새 명령이 아직 없음 (LED 표시용)
+        self.follow = FollowMode(cfg)
+        self.pending = None           # 추종 값 되돌리는 동안 미뤄 둔 move_cmd (12-16)
 
     def _emit(self, state, node='', message=''):
+        self.failed = state == FAILED
         self.events.append((state, self.cmd.cmd_no, node, message))
 
     def busy(self):
@@ -677,6 +861,24 @@ class MoveRunner:
         return Cmd(cmd.cmd_no, cmd.type, [v] + cmd.nodes, [old.x[-1]] + cmd.x, [old.y[-1]] + cmd.y,
                    [old.yaw[-1]] + cmd.yaw, cmd.slot_id, cmd.robot_id)
 
+    def follow_cmd(self, io, robot_id, action, reason, person, now):
+        """FM follow_cmd (12-16). 추종으로 들어갈 때 하던 이동이 있으면 멈춤 (FM 은 보통 도착한 뒤 보냄)"""
+        if self.robot_id and robot_id and int(robot_id) != self.robot_id:
+            return False
+        was = self.follow.state
+        changed = self.follow.on_cmd(io, action, reason, person, now)
+        if was == FollowMode.OFF and self.follow.active():
+            if self.mission is not None:
+                io.log(f'추종 시작 → 하던 이동 #{self.cmd.cmd_no} 멈춤 (보고 없음)')
+                self.history.append((self.cmd.cmd_no, '추종으로 멈춤'))
+                self.mission.abort(io)
+                self.mission = None
+                io.cmd(0.0, 0.0)
+            if self.pending is not None:
+                io.log(f'추종 시작 → 미뤄 둔 move_cmd #{self.pending.cmd_no} 버림')
+                self.pending = None
+        return changed
+
     def command(self, io, cmd, now):
         """새 MoveCommand. 반환: 처리했으면 True (무시했으면 False)"""
         if self.robot_id and cmd.robot_id and cmd.robot_id != self.robot_id:
@@ -684,6 +886,15 @@ class MoveRunner:
             return False
         if self.cmd is not None and cmd.cmd_no == self.cmd.cmd_no:
             return False                                           # 같은 명령 다시 (Reliable 재전송 등)
+        if self.pending is not None and cmd.cmd_no == self.pending.cmd_no:
+            return False
+        if self.follow.active():
+            # 추종 중에 이동 명령 = FM 이 추종을 끝내고 보냄 (STOP 을 놓쳤어도). Nav2 값을 되돌린 뒤 실행
+            self.follow.leave(io, now, f'move_cmd {cmd.describe()}')
+        if self.follow.blocking():
+            self.pending = cmd
+            io.log(f'move_cmd {cmd.describe()}: 추종용 Nav2 값 되돌리는 중 → 끝나면 실행')
+            return True
         if self.last_node is None and self.cfg.get('graph_nodes'):
             pose = io.pose()
             if pose is not None:
@@ -739,6 +950,7 @@ class MoveRunner:
             self.history.append((self.cmd.cmd_no, '바뀜'))
         self.cmd, self.mission, self.marks, self.done_seen, self.via_sent = cmd, None, [], 0, {}
         self.obst = self.obst_clear_t = None
+        self.failed = False
         if cmd.type == STOP:
             io.cmd(0.0, 0.0)
             io.log(f'move_cmd {cmd.describe()}: 정지')
@@ -765,6 +977,10 @@ class MoveRunner:
         return True
 
     def tick(self, io, now):
+        self.follow.tick(io, now)
+        if self.pending is not None and not self.follow.blocking():
+            cmd, self.pending = self.pending, None
+            self.command(io, cmd, now)
         if self.mission is None:
             return None
         r = self.mission.tick(io, now)

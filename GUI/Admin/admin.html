@@ -45,16 +45,28 @@
 </section>
 
 <!-- 카메라 -->
-<section class="view" data-view="cam" hidden><div class="cams" id="cams"></div></section>
+<section class="view" data-view="cam" hidden><div class="cams" id="cams"></div>
+</section>
 
-<!-- 모니터링: 온습도 장치 · 최근 순찰 보고서 -->
+<!-- 모니터링: 온습도 장치 · CCTV 탐지 기록 · 최근 순찰 보고서 -->
 <section class="view" data-view="farm" hidden><div class="mon">
-  <div><div class="farms" id="farms"></div></div>
+  <div><div class="farms" id="farms"></div>
+  <div class="panel cctvlog"><h3>CCTV 탐지 기록 <span class="sp"></span><span class="muted" id="cctvcnt"></span></h3><div id="cctvlog"></div></div></div>
   <div class="mright" id="mright">
-    <div class="panel mrep"><h3>최근 순찰 보고서</h3><div id="mrep"></div></div>
-    <div class="panel mcam" id="mcam" hidden><h3 id="mcamt">로봇 카메라</h3><div class="cam" id="mcamv"></div></div>
+    <div class="panel mrep"><h3>최근 순찰 보고서</h3><div id="mrep"></div>
+      <details id="patrol-history" hidden><summary>순찰 이력</summary><div id="patrol-history-list"></div></details>
+    </div>
+    <div class="panel mcam" id="mcam" hidden><h3 id="mcamt">로봇 카메라</h3><div class="cam" id="mcamv"></div><p id="strawberry-camera-status" class="muted" role="status" hidden></p></div>
   </div>
 </div></section>
+
+<dialog class="strawberry-dialog" id="strawberry-detail" aria-labelledby="strawberry-detail-title">
+  <div class="strawberry-header">
+    <h3 id="strawberry-detail-title">객체별 검사 결과</h3>
+    <form method="dialog"><button class="btn sm">닫기</button></form>
+  </div>
+  <div id="strawberry-detail-body"></div>
+</dialog>
 
 <!-- 로그 -->
 <section class="view" data-view="log" hidden>
@@ -79,6 +91,6 @@
 
 <script src="js/farm_data.js"></script><script src="js/fm_sim.js"></script>
 <script src="js/api.js"></script><script src="js/common.js"></script>
-<script src="js/admin.js"></script>
+<script src="js/strawberry_monitor.js"></script><script src="js/admin.js"></script>
 </body>
 </html>

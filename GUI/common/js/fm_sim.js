@@ -47,8 +47,8 @@ function createFMSim(FARM) {
     return { id: i, state: "IDLE", x: N[pad][0], y: N[pad][1], yaw: 0, battery: [92, 71, 88, 26][i - 1], charging: false,
       online: true, task_id: 0, node: pad, pad: pad, path: [], timer: 0, lostIn: 0, offline: 0 };
   });
-  var farms = [{ id: 1, temp_c: 23.4, humidity: 61, illuminance: 0, light_on: true, servo1_deg: 45, servo2_deg: 90, online: true },
-               { id: 2, temp_c: 24.1, humidity: 58, illuminance: 0, light_on: false, servo1_deg: 0, servo2_deg: 0, online: true }];
+  var farms = [{ id: 1, temp_c: 23.4, humidity: 61, illuminance: 0, light_on: true, servo1_deg: 45, servo2_deg: 90, roof: 1, ac: 1, heater: 1, manual: [], online: true },
+               { id: 2, temp_c: 24.1, humidity: 58, illuminance: 0, light_on: false, servo1_deg: 0, servo2_deg: 0, roof: 1, ac: 1, heater: 1, manual: [], online: true }];
   var KIND_NAME = { load: "상하차", patrol: "순찰", follow: "추종" };
 
   function user(id) { return USERS.find(function (u) { return u.user_id === id; }); }
@@ -320,6 +320,14 @@ function createFMSim(FARM) {
     if (m === "POST" && mf) {
       if (!admin) return err(403, "관리자만 할 수 있습니다");
       var f = farms.find(function (x) { return x.id === +mf[1]; }); if (!f) return err(404, "없는 장치입니다");
+      if (["roof", "ac", "heater"].indexOf(b.target) >= 0) {           // 수동 · 자동 (모의 온도는 23 ~ 25°C 라 자동이면 모두 꺼짐)
+        if (["auto", "on", "off"].indexOf(b.value) < 0) return err(400, "value 는 auto · on · off");
+        var set = function (k, val) { f.manual = f.manual.filter(function (x) { return x !== k; }); if (val !== "auto") f.manual.push(k); f[k] = val === "on" ? 2 : 1; };
+        set(b.target, b.value);
+        var other = { ac: "heater", heater: "ac" }[b.target];
+        if (b.value === "on" && other && f[other] === 2) set(other, "auto");
+        return ok({ ok: true });
+      }
       var v = +b.value;
       if (b.target === "light" && (v === 0 || v === 1)) f.light_on = v === 1;
       else if ((b.target === "servo1" || b.target === "servo2") && v >= 0 && v <= 180) f[b.target + "_deg"] = v;

@@ -131,6 +131,8 @@ drive_mode: path        # 12-17 jiu: 기본을 path 로 (mate4 실주행 12-16).
 # 충전 칸에서 나와 그래프로 (12-16): C1 · C2 (· C3 → N3) 는 CA 에서 다음 노드가 정면 → 그대로 앞으로.
 #   C3 → R5 · C4 → R6 은 90° 꺾임 → 몸(path_footprint)으로 CA 에서 제자리 회전이 되는지 지도로 봐서 되면 돌고,
 #   안 되면 (바구니형 mate2 · mate4) 조금 돌고 후진 호로 다음 노드까지 (Nav2 FollowPathReverse, nav2_basket.yaml)
+#   (12-18) C2 → CA2 → N1 은 46° 꺾임: 바구니가 벽에 걸려 제자리로 못 돌음 → 조금(≤20°) 돌고 앞으로 휘어 나감. 벽 여유가 모자랄 때만 후진 호
+# path_fwd_exit: true     # 끄면(false) 예전처럼 바로 후진 호 (C1 자리를 돌아 나옴)
 # path_footprint: [[0.04, 0.056], [0.04, -0.056], [-0.075, -0.056], [-0.075, 0.056]]   # 바구니 없는 로봇 (기본 = 바구니형)
 #   바구니 없는 로봇은 충전 칸 앞에서 제자리 회전이 되고 nav2_no_basket.yaml 에 FollowPathReverse 가 없음 → path_rev_exit: false
 # path_turn_guard: true   # 12-16 jiu: 제자리 회전 중 라이다로 몸이 쓸고 갈 자리를 봄. 물체가 있으면 서서 기다리고 0.8초 비면 마저 돎,
@@ -153,11 +155,16 @@ path_reroute: false       # 12-16: 관제가 REROUTE 를 아직 처리 안 함 (
 #       --topic /mateN/camera/image_raw --scan-topic /mateN/scan --odom-topic /mateN/odom --cmd-topic /mateN/cmd_vel
 # obstacle_resume_hold: 1.5   # 12-16 jiu: 섰다 다시 간 뒤 이만큼(초) 다시 안 서야 FM 에 RESUME (가장자리 깜빡임에 OBSTACLE · RESUME 반복 방지)
 obstacle_stop: true      # 12-16 jiu: 켬 (라이다 정지)
-obstacle_avoid: true     # 12-16 jiu: 켬 (비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것)
+obstacle_avoid: true     # 비전 비켜 가기 — 로봇에서 위 비전 노드를 꼭 띄워 둘 것
 obstacle_wait: 2.0
 obstacle_timeout: 30.0
 avoid_tries: 2
 avoid_min_left: 0.30
+
+# 추종 시작 시 YAML의 네 Nav2 값을 읽어 적용하고, 종료 시 기존 팀 값으로 복원한다.
+# 이 파일과 같은 폴더의 nav2_follow.yaml은 사진 추종용 원본을 가리킨다.
+follow_nav2_file: nav2_follow.yaml
+# follow_idle_s: 0.0      # follow_cmd 가 이만큼 안 오면 추종 끝 (0 = 끔)
 
 # 바구니 없는 로봇 (mate1 · mate3) 덮어쓰기 — 12-17 jiu
 # sync.sh 가 move_config.yaml 뒤에 이 파일을 붙여 패키지 config/move_config_no_basket.yaml 을 만듦 (같은 항목은 뒤 값이 이김).

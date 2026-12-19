@@ -18,8 +18,11 @@
 | `ros_driver.py` | 로봇과 ROS 2 통신 |
 | `camera.py` | 카메라 · CCTV 영상 받기 (UDP) |
 | `ai_client.py` | AI 서버에 사진 보내기 (순찰 · 추종, `AI_URL`) |
-| `db.py` | 관제 DB (SQLite `run/FM.db`, 표 5개: `UserInfo` · `RobotInfo` · `TaskInfo` · `RequestStop` · `RobotLog`) |
-| `FM.sql` | 표 5개 만드는 명령 (`db.py` 가 켤 때 실행 → `run/FM.db`) |
+| `site_io.py` | 재배지 IO: `/farm{N}/status` 받아 지붕 · 에어컨 · 히터 판단 (관리자 수동 조작 가능) → `/farm{N}/display_state` (1초) · CCTV 탐지 → 관리자 알림 (`FM_FARMS` · `FM_CCTVS` · `FM_CLIMATE`) |
+| `cctv_events.py` | CCTV 탐지 받기 (HTTP 8201, 토큰 `run/cctv_token`) → FM.db `CctvEvent`. `fms.sh` 가 같이 켬 (`CCTV=0` 이면 안 켬) |
+| `db.py` | 관제 DB (SQLite `run/FM.db`, 표 9개: 원래 5 · 딸기 검사 3 · CCTV 1) |
+| `strawberry_archive.py` · `strawberry_report.py` | 딸기 검사 결과 DB 저장 · 조회 · 보고서 집계 (feature/strawberry_edit) |
+| `FM.sql` | 표 9개 만드는 명령 (`db.py` 가 켤 때 실행 → `run/FM.db`) |
 | `trace_log.py` | 주고받은 내용 기록 |
 | `testbed_graph.json` | 기본 그래프 (테스트베드) |
 | `map/` | 관제 지도: `course_graph.json` (노드 · 길) · `farm_data.js` · `scan.png` (웹 지도) · `map_farm_1cm` (확정 지도, 로봇과 같은 파일) · `graph_final.png` (발표용 지도 + 그래프 그림, `Tools/draw_graph_final.py`). `Tools/final_map_web.py` 가 만듦 |
