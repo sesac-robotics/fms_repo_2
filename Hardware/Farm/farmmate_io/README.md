@@ -1,11 +1,37 @@
-# Farmmate IO — 재배지 온습도·조도 센서와 LCD (micro-ROS)
+# Farmmate IO — 재배지 온습도·조도 센서, LCD, 지붕 서보 (micro-ROS)
 
-재배지(딸기 비닐하우스)에 다는 IO 장치 폴더다. ESP32 두 대가 Wi-Fi로 PC의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
-최종 목표는 **FMS PC에서 `fms.sh`만 켜면 IO도 같이 동작**하는 것이다. ESP는 전원만 넣어 두면 된다.
+재배지(딸기 비닐하우스)에 다는 IO 장치 폴더다. ESP32 세 대가 Wi-Fi로 PC의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
+**FMS(서버) PC에서 `fms.sh`만 켜면 IO도 같이 동작**한다. ESP는 전원만 넣어 두면 된다.
 
-- 됨: 온습도(DHT11) · 조도(CdS) 측정, 1602 LCD 표시, FMS 메시지(`FarmStatus` 발행, `FarmDisplayState` 수신), ESP 자동 재접속, 실행 스크립트 `start_farm_io.sh`
-- 아직: FM 서버의 재배지 기능(판단 · 웹 표시), `fms.sh`에서 같이 켜기, 지붕 서보 2개(코드에 자리만 있고 잠금 상태) → 맨 아래 [FMS 연동: 할 일 나누기](#fms-연동-할-일-나누기)
-- 확인: 2026-12-17 ESP1·ESP2 실물, ROS 도메인 10. `start_farm_io.sh`로 켜서 ESP가 스스로 붙고, `/farm1/status`가 나가고, 가짜 `display_state`로 LCD 아랫줄이 바뀌는 것까지 확인했다(FM 서버의 재배지 기능은 아직 없음)
+- 됨 (2026-12-19 main, PR #14): 온습도(DHT11) · 조도(CdS) → FM, FM 판단(온도 자동 · GUI 수동) → LCD 표시 + 지붕 서보 2개 개폐, ESP 자동 재접속, `fms.sh`에서 같이 켜기
+- 지붕 기준: **27°C 이상 열림 / 26°C 이하 닫힘** (FM `Servers/FM/site_io.py` 기본값, `FM_CLIMATE`로 바꿈). 에어컨 · 히터는 LCD 표시만
+- 확인: 2026-12-18 실물 3대, ROS 도메인 10. GUI 열기/닫기 → FM → 브리지 → 지붕 ESP 서보 동작
+
+## 서버 PC에서 켜기 (발표 · 시연 때 이것만)
+
+1. 저장소 맨 위에서 main 최신으로 받기
+
+   ```
+   git fetch && git checkout origin/main
+   ```
+
+2. FMS 켜기 (로봇 번호는 그날 쓰는 것으로, 예: mate2)
+
+   ```
+   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 2
+   ```
+
+   - 재배지 IO(`FARM_IO=1` 기본)도 같이 켜진다: micro-ROS agent(UDP 8888, Docker 이미지 `microros/micro-ros-agent:jazzy`) + 브리지
+   - 8888을 이미 쓰는 agent가 있으면 그것을 그대로 쓴다
+
+3. ESP 3대(센서 · LCD · 지붕)에 전원 넣기 (USB 또는 보조배터리). 10~30초 안에 붙는다
+4. 확인: LCD 윗줄에 온습도, 관리자 화면 모니터링 탭에 "재배지 1", 지붕 열기/닫기 버튼으로 서보가 움직임
+
+주의:
+- **ESP는 정해진 IP의 agent에만 붙는다** (`farmmate_config.h`의 `FARM_AGENT_IP`, 지금 192.168.15.120 = IO 담당 노트북). 다른 PC를 서버로 쓰면 그 PC의 IP로 바꿔 ESP 3대에 다시 올려야 한다
+- **서버는 같은 도메인(10)에 한 대만** 켠다. 두 대면 FM · 브리지가 둘이 되어 로봇 명령과 지붕 열림/닫힘이 섞인다 (12-18 시험 때 겪음)
+- 서버 PC에서 `start_farm_io.sh`를 따로 켜지 않는다 (브리지가 둘이 됨). `start_farm_io.sh`는 FMS 없이 IO만 시험할 때 쓴다
+- LCD가 "WAITING FOR PC"에서 안 벗어나면 agent가 막힌 것이다. 아래 [문제 해결](#문제-해결) 참고
 
 ## 구성
 
@@ -175,7 +201,8 @@ ROS 도메인은 main의 FMS(`fms.sh`) · 로봇과 같은 **10**을 쓴다. ESP
 | 화면 전체가 검게 꽉 참 | 명암(V0)이 너무 진함 | V0–GND 저항을 키우거나 가변저항으로 바꿔 옅어지는 쪽으로 맞춘다 |
 | 윗줄에만 검은 네모 | LCD 초기화 실패: 신호선 배선이나 펌웨어 | RW(5번)→GND, D4~D7이 LCD **11~14번**(7~10번 아님), ESP 핀 D21·D22·D23·D27·D32·D33, GND 공통, 헤더 납땜을 확인. 이 보드에 `lcd_esp`가 올라가 있는지 확인 |
 | `CONNECTING WIFI`에서 안 바뀜 | Wi-Fi 접속 실패 | SSID · 비밀번호, 2.4 GHz인지 확인 |
-| `WAITING FOR PC`에서 안 바뀜 | agent에 못 붙음, 또는 붙었는데 브리지가 없음 | `start_farm_io.sh`가 켜져 있는지, `FARM_AGENT_IP`가 그 PC IP인지, 도메인이 10인지 확인 |
+| `WAITING FOR PC`에서 안 바뀜 | agent에 못 붙음, 또는 붙었는데 브리지가 없음, 또는 agent가 막힘 | `fms.sh`(또는 `start_farm_io.sh`)가 켜져 있는지, `FARM_AGENT_IP`가 그 PC IP인지, 도메인이 10인지 확인. `ss -uln \| grep 8888`에서 Recv-Q가 계속 쌓이면 예전 agent가 막힌 것이다 (12-18): 그 agent를 끄고(`pgrep -af micro_ros_agent`로 찾아 `kill -9`) 다시 켠다 |
+| 지붕이 GUI 버튼과 다르게 움직임 · 왔다 갔다 함 | 서버(FM)가 두 대 켜져 서로 다른 값을 보냄 | 같은 도메인에 `fms.sh`를 한 대만 켠다 (`ros2 node list`에 `/fm`이 둘이면 두 대) |
 | `PC LINK LOST` | agent와 끊김, 또는 5초 넘게 LCD 글자를 못 받음 | agent · 브리지를 다시 켜면 스스로 다시 붙는다 |
 | 윗줄 `--C --%` | ESP1 값이 8초 넘게 안 들어옴 | ESP1 전원 · 리셋, 시리얼 로그(115200)로 Wi-Fi · agent 접속 확인 |
 
