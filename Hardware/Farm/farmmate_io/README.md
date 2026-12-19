@@ -1,22 +1,54 @@
-# Farmmate IO — 재배지 온습도·조도 센서와 LCD (micro-ROS)
+# Farmmate IO — 재배지 온습도·조도 센서, LCD, 지붕 서보 (micro-ROS)
 
-재배지(딸기 비닐하우스)에 다는 IO 장치 폴더다. ESP32 두 대가 Wi-Fi로 PC의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
-최종 목표는 **FMS PC에서 `fms.sh`만 켜면 IO도 같이 동작**하는 것이다. ESP는 전원만 넣어 두면 된다.
+재배지(딸기 비닐하우스)에 다는 IO 장치 폴더다. ESP32 세 대가 Wi-Fi로 PC의 micro-ROS agent에 붙고, 값은 ROS 2 토픽으로 오간다.
+**ESP의 Agent 주소와 ROS 도메인을 맞춘 뒤** 서버 PC에서 `fms.sh`를 실행하면 IO 브리지도 함께 시작한다. Agent를 자동으로 띄우려면 Docker가 필요하다.
 
-- 됨: 온습도(DHT11) · 조도(CdS) 측정, 1602 LCD 표시, FMS 메시지(`FarmStatus` 발행, `FarmDisplayState` 수신), ESP 자동 재접속, 실행 스크립트 `start_farm_io.sh`
-- 아직: FM 서버의 재배지 기능(판단 · 웹 표시), `fms.sh`에서 같이 켜기, 지붕 서보 2개(코드에 자리만 있고 잠금 상태) → 맨 아래 [FMS 연동: 할 일 나누기](#fms-연동-할-일-나누기)
-- 확인: 2026-12-17 ESP1·ESP2 실물, ROS 도메인 10. `start_farm_io.sh`로 켜서 ESP가 스스로 붙고, `/farm1/status`가 나가고, 가짜 `display_state`로 LCD 아랫줄이 바뀌는 것까지 확인했다(FM 서버의 재배지 기능은 아직 없음)
+- 됨 (2026-12-19 main, PR #14): 온습도(DHT11) · 조도(CdS) → FM, FM 판단(온도 자동 · GUI 수동) → LCD 표시 + 지붕 서보 2개 개폐, ESP 자동 재접속, `fms.sh`에서 같이 켜기
+- 지붕 기준: **27°C 이상 열림 / 26°C 이하 닫힘** (FM `Servers/FM/site_io.py` 기본값, `FM_CLIMATE`로 바꿈). 에어컨 · 히터는 LCD 표시만
+- 확인: 2026-12-18 실물 3대, ROS 도메인 10. GUI 열기/닫기 → FM → 브리지 → 지붕 ESP 서보 동작
+
+## 서버 PC에서 켜기
+
+1. 깨끗한 작업 사본의 저장소 루트에서 최신 `main`을 받는다.
+
+   ```
+   git switch main && git pull --ff-only origin main
+   ```
+
+2. FMS 켜기 (로봇 번호는 그날 쓰는 것으로, 예: mate2)
+
+   ```
+   ROS_DOMAIN_ID=10 Servers/FM/fms.sh 2
+   ```
+
+   - 재배지 IO(`FARM_IO=1` 기본)도 같이 켜진다: micro-ROS agent(UDP 8888, Docker 이미지 `microros/micro-ros-agent:jazzy`) + 브리지
+   - UDP 8888이 비어 있으면 Docker로 Agent를 시작한다. 포트가 이미 열려 있으면 런처는 재사용하므로, **실제 micro-ROS Agent가 그 포트를 사용 중인지** 확인한다. Docker를 쓰지 않으면 맞는 Agent를 미리 실행해 둔다.
+
+3. Agent IP·포트·ROS 도메인이 맞는 ESP 3대(센서·LCD·지붕)에 전원을 넣는다. 보드가 연결될 때까지 기다린다.
+4. LCD 윗줄의 온습도와 관리자 화면 모니터링 탭의 "재배지 1"을 확인한다. 지붕 버튼은 목표만 보낸다. **기본값은 서보 잠금**이라 실제 움직임은 지붕 전용 ESP에서 하드웨어 확인 뒤 잠금을 풀었을 때만 가능하다.
+
+주의:
+- **ESP는 정해진 IP의 agent에만 붙는다** (`farmmate_config.h`의 `FARM_AGENT_IP`·`FARM_AGENT_PORT`). 서버 PC가 바뀌면 해당 설정을 갱신한다. `FARM_DOMAIN_ID`와 서버의 `ROS_DOMAIN_ID`도 같아야 한다(팀 시연 기본 10).
+- **서버는 같은 도메인(10)에 한 대만** 켠다. 두 대면 FM · 브리지가 둘이 되어 로봇 명령과 지붕 열림/닫힘이 섞인다 (12-18 시험 때 겪음)
+- 서버 PC에서 `start_farm_io.sh`를 따로 켜지 않는다 (브리지가 둘이 됨). `start_farm_io.sh`는 FMS 없이 IO만 시험할 때 쓴다
+- LCD가 "WAITING FOR PC"에서 안 벗어나면 Agent 접속과 브리지 실행을 둘 다 확인한다. 아래 [문제 해결](#문제-해결) 참고
+
+## 서버 연결 검증
+
+ROS 2 Jazzy 로컬 격리 환경에서 실제 FM 코드와 IO 브리지를 연결했다. 가상 온도 28°C에서 지붕 목표 100%, 26.5°C에서 유지, 25°C에서 0%와 LCD 갱신을 확인했다. 수동 우선과 센서 끊김 후 자동 지붕 명령 중단도 확인했다. 이 재검증에는 실물 ESP·서보나 관리자 웹 화면이 포함되지 않는다.
 
 ## 구성
 
 ```
 ESP1 sensor_esp ── DHT11 · CdS ──▶ /farmmate/sensor/* ──┐                         ┌──▶ /farm1/status (FarmStatus) ──▶ FM
                                                          ├─ Wi-Fi UDP 8888 ─ agent ─ 브리지
-ESP2 lcd_esp    ◀── /farmmate/display/lcd ───────────────┘   (start_farm_io.sh)     └◀── /farm1/display_state (FarmDisplayState) ◀── FM
+ESP2 lcd_esp    ◀── /farmmate/display/lcd ───────────────┤                       └◀── /farm1/display_state (FarmDisplayState) ◀── FM
+ESP3 roof_esp   ◀── /farmmate/roof/set_percent ──────────┘
 ```
 
 - **ESP1 (입력)**: 2.5초마다 온도, 습도, 조도(원시값)를 발행만 한다. USB 시리얼(115200)에 Wi-Fi · agent 접속 과정과 측정값을 찍는다.
-- **ESP2 (출력)**: 브리지가 보낸 두 줄 글자를 LCD에 띄운다.
+- **ESP2 (표시)**: 브리지가 보낸 두 줄 글자를 LCD에 띄운다.
+- **ESP3 (지붕)**: `/farmmate/roof/set_percent`를 받고 지붕을 제어한다. `/farmmate/roof/output_percent`는 서보 목표값이지 실측 위치가 아니다.
 - **브리지** `host/farmmate_bridge.py`: 센서값으로 LCD 두 줄을 만들어 1초마다 보낸다. `--enable-fms`면 센서값을 `FarmStatus`로 FM에 보내고, FM이 보낸 지붕 · 에어컨 · 히터 상태를 LCD 아랫줄에 넣는다.
 - **ESP 자동 재접속**: agent가 ESP보다 늦게 켜지거나 재시작돼도 ESP가 1초마다 확인해서 스스로 다시 붙는다. EN 버튼을 누를 필요가 없다.
 
@@ -26,7 +58,8 @@ ESP2 lcd_esp    ◀── /farmmate/display/lcd ──────────�
 |---|---|
 | `start_farm_io.sh` | agent + 브리지를 같이 켜는 스크립트. Ctrl+C로 둘 다 끈다 |
 | `firmware/sensor_esp/` | ESP1: DHT11 · CdS 값을 ROS 2 토픽으로 발행 |
-| `firmware/lcd_esp/` | ESP2: `/farmmate/display/lcd` 글자를 1602 LCD에 표시 (지붕 서보 코드는 잠금) |
+| `firmware/lcd_esp/` | ESP2: 1602 LCD 표시 |
+| `firmware/roof_esp/` | ESP3: 지붕 명령 수신·서보 제어 |
 | `firmware/sensor_serial_check/` | micro-ROS 없이 USB 시리얼로만 센서값을 찍는 배선 확인용 스케치 (115200 baud) |
 | `firmware/*/farmmate_config.example.h` | Wi-Fi · agent 주소 · 도메인 예시. `farmmate_config.h`로 복사해서 쓴다 |
 | `host/farmmate_bridge.py` | 센서 ↔ LCD ↔ FM 브리지 (추정 PPFD · lux 계산 포함) |
@@ -35,7 +68,7 @@ ESP2 lcd_esp    ◀── /farmmate/display/lcd ──────────�
 
 ## 배선
 
-두 보드 모두 ESP32 Dev Module(보드 인쇄 `D숫자` = GPIO 번호) 기준이다. 아래는 2026-12-17 실물 시험에서 동작을 확인한 배선이다.
+세 보드 모두 ESP32 Dev Module(보드 인쇄 `D숫자` = GPIO 번호) 기준이다. 아래는 2026-12-17 실물 시험에서 동작을 확인한 배선이다.
 
 ### ESP1 — 센서 보드 (온습도 + 조도)
 
@@ -137,7 +170,7 @@ ESP2 lcd_esp    ◀── /farmmate/display/lcd ──────────�
    cp farmmate_config.example.h farmmate_config.h
    ```
    SSID · 비밀번호 · agent를 돌릴 PC의 Wi-Fi IP(`ip -4 addr`로 확인)를 채운다. FMS와 붙일 때는 FMS PC IP다(공유기에서 고정해 두기). Wi-Fi는 2.4 GHz여야 한다. `FARM_DOMAIN_ID`는 10 그대로 둔다(main의 FMS · 로봇과 같은 번호). `farmmate_config.h`는 `.gitignore`로 빠져 있으니 **비밀번호가 든 파일을 커밋하지 않는다**.
-   `lcd_esp`의 `ROOF_MOTORS_ENABLED`는 `0` 그대로 둔다(서보 잠금).
+   실제 지붕은 `roof_esp`만 담당하며 기본은 잠금이다. 이전 `lcd_esp` 펌웨어를 사용하는 보드에 서보 설정이 남아 있다면 `ROOF_MOTORS_ENABLED=0`을 유지한다.
 
 ## 실행 순서
 
@@ -175,7 +208,8 @@ ROS 도메인은 main의 FMS(`fms.sh`) · 로봇과 같은 **10**을 쓴다. ESP
 | 화면 전체가 검게 꽉 참 | 명암(V0)이 너무 진함 | V0–GND 저항을 키우거나 가변저항으로 바꿔 옅어지는 쪽으로 맞춘다 |
 | 윗줄에만 검은 네모 | LCD 초기화 실패: 신호선 배선이나 펌웨어 | RW(5번)→GND, D4~D7이 LCD **11~14번**(7~10번 아님), ESP 핀 D21·D22·D23·D27·D32·D33, GND 공통, 헤더 납땜을 확인. 이 보드에 `lcd_esp`가 올라가 있는지 확인 |
 | `CONNECTING WIFI`에서 안 바뀜 | Wi-Fi 접속 실패 | SSID · 비밀번호, 2.4 GHz인지 확인 |
-| `WAITING FOR PC`에서 안 바뀜 | agent에 못 붙음, 또는 붙었는데 브리지가 없음 | `start_farm_io.sh`가 켜져 있는지, `FARM_AGENT_IP`가 그 PC IP인지, 도메인이 10인지 확인 |
+| `WAITING FOR PC`에서 안 바뀜 | agent에 못 붙음, 또는 붙었는데 브리지가 없음, 또는 agent가 막힘 | `fms.sh`(또는 `start_farm_io.sh`)가 켜져 있는지, `FARM_AGENT_IP`가 그 PC IP인지, 도메인이 10인지 확인. `ss -uln \| grep 8888`에서 Recv-Q가 계속 쌓이면 예전 agent가 막힌 것이다 (12-18): 그 agent를 끄고(`pgrep -af micro_ros_agent`로 찾아 `kill -9`) 다시 켠다 |
+| 지붕이 GUI 버튼과 다르게 움직임 · 왔다 갔다 함 | 서버(FM)가 두 대 켜져 서로 다른 값을 보냄 | 같은 도메인에 `fms.sh`를 한 대만 켠다 (`ros2 node list`에 `/fm`이 둘이면 두 대) |
 | `PC LINK LOST` | agent와 끊김, 또는 5초 넘게 LCD 글자를 못 받음 | agent · 브리지를 다시 켜면 스스로 다시 붙는다 |
 | 윗줄 `--C --%` | ESP1 값이 8초 넘게 안 들어옴 | ESP1 전원 · 리셋, 시리얼 로그(115200)로 Wi-Fi · agent 접속 확인 |
 
