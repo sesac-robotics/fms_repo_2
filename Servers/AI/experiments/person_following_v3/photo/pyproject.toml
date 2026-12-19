@@ -1,0 +1,9 @@
+# 파이썬(host/) 검사·정리 규칙: ruff check host/ && black host/
+[tool.black]
+line-length = 120
+
+[tool.ruff]
+line-length = 120
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
