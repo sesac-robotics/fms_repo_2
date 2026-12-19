@@ -58,7 +58,7 @@ ESP3 roof_esp   ◀── /farmmate/roof/set_percent ─────────
 |---|---|
 | `start_farm_io.sh` | agent + 브리지를 같이 켜는 스크립트. Ctrl+C로 둘 다 끈다 |
 | `firmware/sensor_esp/` | ESP1: DHT11 · CdS 값을 ROS 2 토픽으로 발행 |
-| `firmware/lcd_esp/` | ESP2: 1602 LCD 표시. 기존 지붕 코드는 잠금 유지 |
+| `firmware/lcd_esp/` | ESP2: 1602 LCD 표시 |
 | `firmware/roof_esp/` | ESP3: 지붕 명령 수신·서보 제어 |
 | `firmware/sensor_serial_check/` | micro-ROS 없이 USB 시리얼로만 센서값을 찍는 배선 확인용 스케치 (115200 baud) |
 | `firmware/*/farmmate_config.example.h` | Wi-Fi · agent 주소 · 도메인 예시. `farmmate_config.h`로 복사해서 쓴다 |
@@ -170,7 +170,7 @@ ESP3 roof_esp   ◀── /farmmate/roof/set_percent ─────────
    cp farmmate_config.example.h farmmate_config.h
    ```
    SSID · 비밀번호 · agent를 돌릴 PC의 Wi-Fi IP(`ip -4 addr`로 확인)를 채운다. FMS와 붙일 때는 FMS PC IP다(공유기에서 고정해 두기). Wi-Fi는 2.4 GHz여야 한다. `FARM_DOMAIN_ID`는 10 그대로 둔다(main의 FMS · 로봇과 같은 번호). `farmmate_config.h`는 `.gitignore`로 빠져 있으니 **비밀번호가 든 파일을 커밋하지 않는다**.
-   `lcd_esp`의 기존 서보 잠금은 `0`으로 유지한다. 실제 지붕은 `roof_esp`만 담당하며, 이 보드도 기본은 잠금이다.
+   실제 지붕은 `roof_esp`만 담당하며 기본은 잠금이다. 이전 `lcd_esp` 펌웨어를 사용하는 보드에 서보 설정이 남아 있다면 `ROOF_MOTORS_ENABLED=0`을 유지한다.
 
 ## 실행 순서
 
