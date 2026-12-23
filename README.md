@@ -63,9 +63,9 @@
 
 작업 하나는 세 단계를 거쳐 로봇에게 전달됩니다.
 
-1. **작업 배정:** 배터리가 충분한 로봇 중에서 이동 거리의 합이 가장 작은 조합을 헝가리안 알고리즘으로 찾습니다. 급한 작업(추종 > 상하차 > 순찰)이 먼저입니다.
+1. **작업 배정:** 급한 작업(추종 > 상하차 > 순찰)부터, 배터리가 충분한 로봇 중 이동 거리의 합이 가장 작은 조합을 헝가리안 알고리즘으로 찾습니다. 오래 밀린 작업은 우선순위를 올립니다.
 2. **경로 계획:** 지점 59개와 길 64개로 된 그래프에서 A\*로 길을 찾고, 로봇끼리 겹치면 CBS로 기다리거나 돌아가게 합니다.
-3. **교통 관리:** 로봇은 앞의 지점을 예약해야 들어갈 수 있습니다. 서로 막히면 비용이 작은 로봇이 비켜 줍니다.
+3. **교통 관리:** 로봇은 앞의 지점을 예약해야 들어갈 수 있습니다. 서로 막히면 비용이 작은 로봇이 비켜 줍니다. 급한 작업을 맡은 로봇일수록 덜 양보합니다.
 
 | 기다리기 | 돌아가기 |
 |---|---|
@@ -145,7 +145,7 @@ ROS_DOMAIN_ID=10 Servers/FM/fms.sh 1 2
 | `Servers/FM/` | 관제 서버: 작업 배정, 경로 계획, 교통 관리 | [README](Servers/FM/README.md) |
 | `Servers/Web/` | 웹 서버: 로그인, 화면 제공 | [README](Servers/Web/README.md) |
 | `Servers/AI/follow/` | 사진 카드 추종 서버 | [README](Servers/AI/follow/README.md) |
-| `GUI/` | 관리자와 작업자 화면 | [README](GUI/README.md) |
+| `GUI/` | 관리자와 작업자 화면 (전체 화면 캡처) | [README](GUI/README.md) |
 | `Hardware/Mate/farmmate/` | 로봇 설치, 설정, 실행 | [README](Hardware/Mate/farmmate/README.md) |
 | `Hardware/Mate/pinky_autonomy/` | 비전 주행, 도킹, 임무 실행 | [README](Hardware/Mate/pinky_autonomy/README.md) |
 | `Hardware/Mate/person_following_v3/` | 작업자 추종 | [README](Hardware/Mate/person_following_v3/README.md) |
